@@ -103,3 +103,16 @@ test("interpret queue enqueue + PATCH report rows_written (the interpret contain
   assert.equal(p.result.data.rows_written, p.rowsWritten);
   assert.ok(p.rowsWritten >= 3, `PATCH cost ${p.rowsWritten}`);
 });
+
+test("a malformed item is skipped (and counted in items_processed) instead of failing the whole batch", async () => {
+  const r = await h.call("POST", "/api/knowledge/discoveries", {
+    static_colors: [{ r: 1, g: 2, b: 3, name: "No Key" }, { key: "wb_ok1", r: 4, g: 5, b: 6, name: "Ok One" }, { key: "wb_norgb", name: "No Rgb" }],
+    narrative: { mood: [{ key: "" }, { key: "wb_mood_ok", value: "ok" }] },
+    motion: [{ motion_level: 1 }],
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.items_processed, 6, "skipped items still advance items_processed");
+  assert.equal((await h.db.prepare("SELECT count FROM static_colors WHERE color_key = 'wb_ok1'").first()).count, 1);
+  assert.equal(await h.db.prepare("SELECT 1 FROM static_colors WHERE color_key = 'wb_norgb'").first(), null);
+  assert.ok(await h.db.prepare("SELECT 1 FROM narrative_entries WHERE entry_key = 'wb_mood_ok'").first());
+});

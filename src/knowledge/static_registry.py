@@ -237,30 +237,108 @@ def static_registry_path(config: dict[str, Any] | None, aspect: str) -> Path:
     return get_static_registry_dir(config) / fname
 
 
+def load_registry_json(path: Path, default_factory) -> dict[str, Any]:
+    """Read a registry JSON file. A missing file is the empty registry.
+
+    Loops share these files across containers, so a read can race a writer: retry a few times before giving up,
+    because treating a half-read file as "empty" and then saving would wipe every entry in it.
+    """
+    import json
+    import time
+    if not path.exists():
+        return default_factory()
+    last: Exception | None = None
+    for attempt in range(5):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+            break
+        except (ValueError, OSError) as e:
+            last = e
+            time.sleep(0.05 * (attempt + 1))
+    import logging
+    logging.getLogger(__name__).warning("registry %s unreadable (%s); using an empty registry", path, last)
+    return default_factory()
+
+
+def atomic_dump_json(path: Path, data: Any) -> Path:
+    """Write JSON via temp file + os.replace so readers never see a truncated file."""
+    import json
+    import os
+    import time
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    for _ in range(40):  # Windows hosts: the destination can be briefly held open by a reader
+        try:
+            os.replace(tmp, path)
+            return path
+        except PermissionError:
+            time.sleep(0.05)
+    os.replace(tmp, path)
+    return path
+
+
 def load_static_registry(aspect: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Load static registry for one aspect. Returns structure with _meta and aspect data."""
-    path = static_registry_path(config, aspect)
-    if not path.exists():
-        return _empty_static_registry(aspect)
-    try:
-        with open(path, encoding="utf-8") as f:
-            import json
-            return json.load(f)
-    except (Exception, OSError):
-        return _empty_static_registry(aspect)
+    return load_registry_json(static_registry_path(config, aspect), lambda: _empty_static_registry(aspect))
 
 
 def save_static_registry(aspect: str, data: dict[str, Any], config: dict[str, Any] | None = None) -> Path:
-    """Save static registry with human-readable structure."""
-    from .registry import get_registry_dir
-    get_registry_dir(config).mkdir(parents=True, exist_ok=True)
-    static_dir = get_static_registry_dir(config)
-    static_dir.mkdir(parents=True, exist_ok=True)
+    """Save static registry with human-readable structure (atomic)."""
+    return atomic_dump_json(static_registry_path(config, aspect), data)
+
+
+def save_static_registry_merged(
+    aspect: str,
+    data: dict[str, Any],
+    base_counts: dict[str, int],
+    config: dict[str, Any] | None = None,
+) -> Path:
+    """Save a registry that was loaded earlier and changed in memory, merging with what other loops wrote since.
+
+    ``base_counts`` is key -> count as loaded. Under a lock, the file on disk is re-read; keys only on disk are kept,
+    keys only in ``data`` are appended, and shared keys get disk count + our increment. Without this, a loop that
+    holds the registry for a whole clip would overwrite every entry another container added meanwhile.
+    """
     path = static_registry_path(config, aspect)
-    import json
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    return path
+    from .color_cells import _FileLock
+
+    def _merge_and_write() -> Path:
+        disk = load_static_registry(aspect, config)
+        disk_entries = disk.get("entries") or []
+        by_key = {e.get("key"): e for e in disk_entries if isinstance(e, dict) and e.get("key")}
+        for e in data.get("entries") or []:
+            k = e.get("key") if isinstance(e, dict) else None
+            if not k:
+                continue
+            d = by_key.get(k)
+            if d is None:
+                disk_entries.append(e)
+                by_key[k] = e
+                continue
+            if d is e:
+                continue
+            inc = int(e.get("count") or 0) - int(base_counts.get(k, 0))
+            if inc > 0:
+                d["count"] = int(d.get("count") or 0) + inc
+            for field in ("depth_breakdown", "name"):
+                if not d.get(field) and e.get(field):
+                    d[field] = e[field]
+            if e.get("evidence_tier") and e.get("evidence_tier") != d.get("evidence_tier"):
+                from .evidence import best_tier
+                d["evidence_tier"] = best_tier(d.get("evidence_tier"), e.get("evidence_tier"))
+        merged = {**disk, "entries": disk_entries, "count": len(disk_entries)}
+        return atomic_dump_json(path, merged)
+
+    try:
+        with _FileLock(path.with_name(f"{path.name}.lock")):
+            return _merge_and_write()
+    except TimeoutError:
+        return _merge_and_write()
 
 
 def _empty_static_registry(aspect: str) -> dict[str, Any]:

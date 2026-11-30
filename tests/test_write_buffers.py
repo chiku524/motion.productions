@@ -409,3 +409,30 @@ def test_failed_bump_flush_keeps_the_counts(monkeypatch):
     p.fail = None
     s.flush("http://api", poster=p)
     assert posted_items(p)[-1][1]["count_delta"] == 3
+
+
+def test_spool_truncation_is_mapped_through_the_worker_category_order():
+    """Spool order (colors, sound, motion, blends, narrative) differs from the Worker's (static_colors, static_sound,
+    narrative, colors, ...): items_processed must mark the Worker's prefix as done, not the spool's."""
+    s = wbuf.DiscoverySpool("explorer")
+    s.add({
+        "static_colors": [color("sc")],
+        "colors": [color("lc")],
+        "narrative": {"mood": [{"key": "n1"}]},
+    })
+    p = Poster()
+    # Worker processed static_colors then narrative, and stopped before learned colors.
+    p.resp = {"results": {"static_colors": 1, "narrative": 1}, "truncated": True, "items_processed": 2}
+    res = s.flush("http://api", poster=p)
+    assert res["posted"] == 2
+    left = sorted((e["cat"], e["item"]["key"]) for e in s._entries.values())
+    assert left == [("colors", "lc")]  # the learned colour the Worker never saw is still queued
+
+
+def test_spool_cap_drops_held_count_bumps_before_novel_items(monkeypatch):
+    monkeypatch.setenv("DISCOVERY_BUMP_FLUSH_INTERVAL_S", "3600")
+    s = wbuf.DiscoverySpool("explorer", max_spool_items=2)
+    s._known = dict.fromkeys(["static_colors||old"])
+    s.add({"static_colors": [color("old", count_delta=9), color("new1")], "narrative": {"mood": [{"key": "n1"}]}})
+    keys = sorted(e["item"]["key"] for e in s._entries.values())
+    assert keys == ["n1", "new1"]  # the known key's count bump went first; both novel discoveries survive

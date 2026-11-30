@@ -116,6 +116,21 @@ def discovery_identity(category: str, aspect: str | None, item: Any) -> str:
     return f"{category}|{aspect or ''}|{ident}"
 
 
+def _in_worker_order(part: list[tuple[str, dict[str, Any]]]) -> list[tuple[str, dict[str, Any]]]:
+    """Spool entries in the order the Worker processes them (category order, then payload order within one)."""
+    from .remote_sync import _WORKER_DISCOVERY_ORDER
+
+    rank = {k: i for i, k in enumerate(_WORKER_DISCOVERY_ORDER)}
+    last = len(rank)
+
+    def pos(e: dict[str, Any]) -> int:
+        if e["cat"] == "narrative":
+            return rank.get(("narrative", e.get("aspect") or "themes"), last)
+        return rank.get((e["cat"], None), last)
+
+    return sorted(part, key=lambda kv: pos(kv[1]))  # stable: keeps payload order inside a category
+
+
 class DiscoverySpool:
     """Persistent merge/dedupe buffer for ``/api/knowledge/discoveries`` payloads."""
 
@@ -234,8 +249,15 @@ class DiscoverySpool:
 
     def _trim(self) -> None:
         over = len(self._entries) - self.max_spool_items
-        if over > 0:  # drop the least valuable (lowest rank, then smallest count, then oldest)
-            worst = sorted(self._entries.items(), key=lambda kv: self._rank(kv[1]), reverse=True)[:over]
+        if over > 0:
+            # Drop the least valuable first: held count bumps of keys D1 already has (only a count is lost), then
+            # novel items by rank / smallest count / newest. A dropped novel item is never re-sent, because the local
+            # registry that produced it already marks it known, so novel discoveries must be the last to go.
+            worst = sorted(
+                self._entries.items(),
+                key=lambda kv: (1 if self._is_bump(kv[1]) else 0, *self._rank(kv[1])),
+                reverse=True,
+            )[:over]
             for ident, _ in worst:
                 self._entries.pop(ident, None)
             logger.warning("discovery spool full: dropped %d lowest-priority items", over)
@@ -290,7 +312,7 @@ class DiscoverySpool:
         not acknowledged stay in the spool. ``job_id`` rides on the last chunk only when the spool drains fully.
         """
         from ..api_client import APIError, WriteBudgetSkipped, api_request_with_retry
-        from .remote_sync import _flatten_discovery_items, _max_items, _post_stats
+        from .remote_sync import _max_items, _post_stats
 
         post = poster or api_request_with_retry
         out: dict[str, Any] = {"status": "recorded", "results": {}, "posted": 0, "deferred": 0, "chunks": 0, "skipped": None}
@@ -328,9 +350,10 @@ class DiscoverySpool:
                 n_part = len(part)
                 done = part
                 if isinstance(resp, dict) and resp.get("truncated"):
+                    # The Worker counts items_processed in ITS category order (_WORKER_DISCOVERY_ORDER), not in the
+                    # spool's priority order, so map the count back through that order before dropping anything.
                     processed = max(0, int(resp.get("items_processed") or 0))
-                    flat = _flatten_discovery_items(self._payload([e for _, e in part]))
-                    done = part[: min(processed, len(flat), n_part)]
+                    done = _in_worker_order(part)[: min(processed, n_part)]
                     sent_all = False
                 for ident, _ in done:
                     self._entries.pop(ident, None)

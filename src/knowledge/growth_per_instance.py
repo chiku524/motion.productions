@@ -59,6 +59,61 @@ def evidence_scope(tier: str | None):
         _EVIDENCE_OVERRIDE.reset(token)
 
 
+# Seeding only needs to add the primitives that are missing. Re-seeding used to bump every primitive's count and append
+# "primitive_seed" to its sources on every clip (hundreds of registry load+save cycles per clip, files growing forever).
+_SEED_MISSING_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("seed_missing_only", default=False)
+_SEEDED_DIRS: set[tuple[str, str]] = set()
+MAX_SOURCES = 5  # sample prompts kept per entry; counts carry the frequency
+
+
+def _add_source(entry: dict[str, Any], source_prompt: str) -> None:
+    if source_prompt:
+        sources = entry.setdefault("sources", [])
+        if len(sources) < MAX_SOURCES:
+            sources.append(source_prompt[:80])
+
+
+def _seed_memo_key(kind: str, config: dict[str, Any] | None) -> tuple[str, str]:
+    from .registry import get_registry_dir
+    return (kind, str(get_registry_dir(config)))
+
+
+def _static_cached(aspect: str, config: dict[str, Any] | None, cache: dict[str, Any] | None) -> dict[str, Any]:
+    """Registry data for this aspect: from the per-clip cache when given (loaded once), else from disk."""
+    if cache is None:
+        return load_static_registry(aspect, config)
+    if aspect not in cache:
+        data = load_static_registry(aspect, config)
+        cache[aspect] = data
+        cache.setdefault("_base", {})[aspect] = {
+            e.get("key"): int(e.get("count") or 0) for e in data.get("entries", []) if isinstance(e, dict) and e.get("key")
+        }
+        cache.setdefault("_index", {})[aspect] = {
+            e.get("key"): e for e in data.get("entries", []) if isinstance(e, dict) and e.get("key")
+        }
+        cache.setdefault("_names", {})[aspect] = {
+            e.get("name") for e in data.get("entries", []) if isinstance(e, dict) and e.get("name")
+        }
+    return cache[aspect]
+
+
+def _static_save(aspect: str, data: dict[str, Any], config: dict[str, Any] | None, cache: dict[str, Any] | None) -> None:
+    if cache is None:
+        save_static_registry(aspect, data, config)
+    else:
+        cache.setdefault("_dirty", set()).add(aspect)
+
+
+def flush_static_cache(cache: dict[str, Any] | None, config: dict[str, Any] | None = None) -> None:
+    """Write every registry changed through ``cache`` once, merged with what other containers wrote meanwhile."""
+    if not cache:
+        return
+    from .static_registry import save_static_registry_merged
+    for aspect in sorted(cache.get("_dirty") or ()):
+        save_static_registry_merged(aspect, cache[aspect], (cache.get("_base") or {}).get(aspect, {}), config)
+    cache["_dirty"] = set()
+
+
 def _static_sound_key(sound: dict[str, Any]) -> str:
     """
     Standard key for pure sound (one instant): amplitude_tone_timbre.
@@ -140,6 +195,7 @@ def record_spec_discovery_values(
     added: dict[str, Any] | None = None,
     out_colors: list[dict[str, Any]] | None = None,
     out_sounds: list[dict[str, Any]] | None = None,
+    registry_cache: dict[str, Any] | None = None,
 ) -> None:
     """
     Store the unique color bins and sound this video was stamped with.
@@ -164,6 +220,7 @@ def record_spec_discovery_values(
             source_prompt=prompt,
             config=config,
             out_novel=out_colors,
+            registry_cache=registry_cache,
         ):
             counts["static_colors"] = int(counts.get("static_colors") or 0) + 1
     for sound in payload.get("sounds") or []:
@@ -174,6 +231,7 @@ def record_spec_discovery_values(
             source_prompt=prompt,
             config=config,
             out_novel=out_sounds,
+            registry_cache=registry_cache,
         ):
             counts["static_sound"] = int(counts.get("static_sound") or 0) + 1
 
@@ -272,9 +330,11 @@ def ensure_static_color_in_registry(
     config: dict[str, Any] | None = None,
     out_novel: list[dict[str, Any]] | None = None,
     force_novel: bool = False,
+    registry_cache: dict[str, Any] | None = None,
 ) -> str | None:
     """
     If this color is not in the static registry, add it with a sensible name.
+    With registry_cache, the registry is loaded once per cache and written by flush_static_cache().
     Returns the assigned name if added, else None (already present).
     If out_novel is provided and the color was added, appends the API payload to out_novel.
     When force_novel=True, always append the API payload (for D1 primitive reseed).
@@ -282,9 +342,14 @@ def ensure_static_color_in_registry(
     key = _static_color_key(color)
     if not key:
         return None
-    data = load_static_registry("color", config)
+    data = _static_cached("color", config, registry_cache)
     entries = data.get("entries", [])
-    existing = {e.get("key", "") for e in entries if e.get("key")}
+    if registry_cache is not None:
+        entries_by_key = registry_cache["_index"]["color"]
+    else:
+        entries_by_key = {e.get("key"): e for e in entries if e.get("key")}
+    if key in entries_by_key and _SEED_MISSING_ONLY.get() and not force_novel:
+        return None
     r_val = max(0, min(255, float(color.get("r", 0))))
     g_val = max(0, min(255, float(color.get("g", 0))))
     b_val = max(0, min(255, float(color.get("b", 0))))
@@ -295,18 +360,16 @@ def ensure_static_color_in_registry(
         **{k: round(v * 100) for k, v in origin_colors.items()},
         "opacity": round(opacity_val * 100),
     }
-    if key in existing:
-        entries_by_key = {e.get("key"): e for e in entries if e.get("key")}
+    if key in entries_by_key:
         e = entries_by_key.get(key)
         name = (e or {}).get("name") or ""
         if e is not None:
             e["count"] = e.get("count", 0) + 1
-            if source_prompt and len(e.get("sources", [])) < 5:
-                e.setdefault("sources", []).append(source_prompt[:80])
+            _add_source(e, source_prompt)
             if not e.get("depth_breakdown"):
                 e["depth_breakdown"] = depth_breakdown
             name = e.get("name") or name
-        save_static_registry("color", data, config)
+        _static_save("color", data, config, registry_cache)
         if force_novel and out_novel is not None:
             out_novel.append({
                 "key": key,
@@ -317,7 +380,9 @@ def ensure_static_color_in_registry(
                 "name": name,
             })
         return None
-    names = {e.get("name", "") for e in data.get("entries", []) if e.get("name")}
+    names = registry_cache["_names"]["color"] if registry_cache is not None else {
+        e.get("name", "") for e in data.get("entries", []) if e.get("name")
+    }
     name = generate_sensible_name("color", key, existing_names=names, rgb_hint=(r_val, g_val, b_val))
     # Static = pure only: R, G, B, opacity; depth_breakdown = weights of origin + opaque level
     entry: dict[str, Any] = {
@@ -333,7 +398,10 @@ def ensure_static_color_in_registry(
     }
     data.setdefault("entries", []).append(entry)
     data["count"] = len(data["entries"])
-    save_static_registry("color", data, config)
+    if registry_cache is not None:
+        registry_cache["_index"]["color"][key] = entry
+        registry_cache["_names"]["color"].add(name)
+    _static_save("color", data, config, registry_cache)
     if out_novel is not None:
         out_novel.append({
             "key": key,
@@ -359,16 +427,41 @@ def ensure_static_primitives_seeded(
     When out_colors/out_sounds are set (optionally with force_novel), collect API payloads for D1.
     """
     added = {"static_colors": 0, "static_sound": 0}
+    collecting = force_novel or out_colors is not None or out_sounds is not None
+    memo = _seed_memo_key("static", config)
+    if not collecting and memo in _SEEDED_DIRS:
+        return added
+    cache: dict[str, Any] = {}
+    token = _SEED_MISSING_ONLY.set(not force_novel)
+    try:
+        added = _seed_static(config, cache, out_colors, out_sounds, force_novel)
+    finally:
+        _SEED_MISSING_ONLY.reset(token)
+        flush_static_cache(cache, config)
+    _SEEDED_DIRS.add(memo)
+    return added
+
+
+def _seed_static(
+    config: dict[str, Any] | None,
+    cache: dict[str, Any],
+    out_colors: list[dict[str, Any]] | None,
+    out_sounds: list[dict[str, Any]] | None,
+    force_novel: bool,
+) -> dict[str, int]:
+    added = {"static_colors": 0, "static_sound": 0}
     for color in STATIC_COLOR_PRIMITIVES:
         if ensure_static_color_in_registry(
-            color, source_prompt="primitive_seed", config=config, out_novel=out_colors, force_novel=force_novel
+            color, source_prompt="primitive_seed", config=config, out_novel=out_colors, force_novel=force_novel,
+            registry_cache=cache,
         ):
             added["static_colors"] += 1
         elif force_novel:
             added["static_colors"] += 0  # payload forced into out_colors
     for sound in STATIC_SOUND_PRIMITIVES:
         if ensure_static_sound_in_registry(
-            sound, source_prompt="primitive_seed", config=config, out_novel=out_sounds, force_novel=force_novel
+            sound, source_prompt="primitive_seed", config=config, out_novel=out_sounds, force_novel=force_novel,
+            registry_cache=cache,
         ):
             added["static_sound"] += 1
     return added
@@ -380,9 +473,22 @@ def ensure_dynamic_primitives_seeded(
     novel_for_sync: dict[str, list[dict[str, Any]]] | None = None,
     force_novel: bool = False,
 ) -> dict[str, int]:
-    """Seed the dynamic grid. Everything seeded is tier "declared": it is a spec grid, never coverage."""
-    with evidence_scope(DECLARED):
-        return _ensure_dynamic_primitives_seeded(config, novel_for_sync=novel_for_sync, force_novel=force_novel)
+    """Seed the dynamic grid. Everything seeded is tier "declared": it is a spec grid, never coverage.
+
+    Only missing primitives are added (existing ones are not re-counted), and once per process per registry dir
+    unless payloads are being collected for a D1 reseed."""
+    collecting = force_novel or novel_for_sync is not None
+    memo = _seed_memo_key("dynamic", config)
+    if not collecting and memo in _SEEDED_DIRS:
+        return {}
+    token = _SEED_MISSING_ONLY.set(not force_novel)
+    try:
+        with evidence_scope(DECLARED):
+            out = _ensure_dynamic_primitives_seeded(config, novel_for_sync=novel_for_sync, force_novel=force_novel)
+    finally:
+        _SEED_MISSING_ONLY.reset(token)
+    _SEEDED_DIRS.add(memo)
+    return out
 
 
 def _ensure_dynamic_primitives_seeded(
@@ -622,9 +728,11 @@ def ensure_static_sound_in_registry(
     config: dict[str, Any] | None = None,
     out_novel: list[dict[str, Any]] | None = None,
     force_novel: bool = False,
+    registry_cache: dict[str, Any] | None = None,
 ) -> str | None:
     """
     Record a pure sound (one instant/frame) in the mesh (static_sound registry).
+    With registry_cache, the registry is loaded once per cache and written by flush_static_cache().
     The mesh holds origin/primitive values (seeded) plus discovered blends. This value
     is stored as a blend of primitives (depth_breakdown = origin_noises). If novel,
     add with a sensible name so the mesh grows. Returns the assigned name if added,
@@ -636,9 +744,14 @@ def ensure_static_sound_in_registry(
     key = _static_sound_key(sound)
     if not key:
         return None
-    data = load_static_registry("sound", config)
+    data = _static_cached("sound", config, registry_cache)
     entries = data.get("entries", [])
-    existing = {e.get("key", "") for e in entries if e.get("key")}
+    if registry_cache is not None:
+        entries_by_key = registry_cache["_index"]["sound"]
+    else:
+        entries_by_key = {e.get("key"): e for e in entries if e.get("key")}
+    if key in entries_by_key and _SEED_MISSING_ONLY.get() and not force_novel:
+        return None
     amp = float(sound.get("amplitude") or sound.get("weight") or 0)
     from .blend_depth import compute_sound_depth, normalize_tone_to_primitive
     raw_tone = (sound.get("tone") or "mid").strip()
@@ -653,20 +766,18 @@ def ensure_static_sound_in_registry(
     strength_pct = depth_breakdown.get("strength_pct") if isinstance(depth_breakdown, dict) else amp
     # Only a sound the extractor measured from a decoded clip carries evidence_tier; spec/seed sounds are declared.
     tier = _EVIDENCE_OVERRIDE.get() or sound.get("evidence_tier") or DECLARED
-    if key in existing:
-        entries_by_key = {e.get("key"): e for e in entries if e.get("key")}
+    if key in entries_by_key:
         e = entries_by_key.get(key)
         name = (e or {}).get("name") or ""
         if e is not None:
             e["evidence_tier"] = best_tier(entry_tier("static_sound", e), tier)
             e["count"] = e.get("count", 0) + 1
-            if source_prompt:
-                e.setdefault("sources", []).append(source_prompt[:80])
+            _add_source(e, source_prompt)
             if not e.get("depth_breakdown"):
                 e["depth_breakdown"] = depth_breakdown
             name = e.get("name") or name
             strength_pct = e.get("strength_pct", strength_pct)
-        save_static_registry("sound", data, config)
+        _static_save("sound", data, config, registry_cache)
         if force_novel and out_novel is not None:
             out_novel.append({
                 "key": key,
@@ -680,7 +791,9 @@ def ensure_static_sound_in_registry(
                 "name": name,
             })
         return None
-    names = {e.get("name", "") for e in entries if e.get("name")}
+    names = registry_cache["_names"]["sound"] if registry_cache is not None else {
+        e.get("name", "") for e in entries if e.get("name")
+    }
     name = generate_sensible_name("sound", key, existing_names=names)
     entry = {
         "key": key,
@@ -698,7 +811,10 @@ def ensure_static_sound_in_registry(
     }
     data.setdefault("entries", []).append(entry)
     data["count"] = len(data["entries"])
-    save_static_registry("sound", data, config)
+    if registry_cache is not None:
+        registry_cache["_index"]["sound"][key] = entry
+        registry_cache["_names"]["sound"].add(name)
+    _static_save("sound", data, config, registry_cache)
     if out_novel is not None:
         out_novel.append({
             "key": key,
@@ -764,15 +880,20 @@ def grow_static_sound_from_audio_segments(
     novel_list: list[dict[str, Any]] = []
     ensure_static_primitives_seeded(config)
     out_novel = novel_list if collect_novel_for_sync else None
-    for sound in audio_segments:
-        if ensure_static_sound_in_registry(
-            sound,
-            source_prompt=prompt,
-            config=config,
-            out_novel=out_novel,
-            force_novel=force_novel,
-        ):
-            added["static_sound"] += 1
+    cache: dict[str, Any] = {}
+    try:
+        for sound in audio_segments:
+            if ensure_static_sound_in_registry(
+                sound,
+                source_prompt=prompt,
+                config=config,
+                out_novel=out_novel,
+                force_novel=force_novel,
+                registry_cache=cache,
+            ):
+                added["static_sound"] += 1
+    finally:
+        flush_static_cache(cache, config)
     added["sound_v2"] = grow_sound_v2_from_segments(
         audio_segments, prompt=prompt, config=config,
         out_sound=novel_list if collect_novel_for_sync else None, targets=v2_targets,
@@ -809,6 +930,8 @@ def _ensure_dynamic_in_registry(
         if registry_cache is not None:
             registry_cache[aspect] = data
     existing = _entries_keys(data)
+    if key in existing and _SEED_MISSING_ONLY.get() and not force_novel:
+        return None
     tier = _EVIDENCE_OVERRIDE.get() or window_tiers(window or {}).get(aspect, OBSERVED)
     if api_payload is not None:
         api_payload = {**api_payload, "evidence_tier": tier}
@@ -818,8 +941,7 @@ def _ensure_dynamic_in_registry(
             if e.get("key") == key:
                 e["evidence_tier"] = best_tier(entry_tier(aspect, e), tier)
                 e["count"] = e.get("count", 0) + 1
-                if source_prompt:
-                    e.setdefault("sources", []).append(source_prompt[:80])
+                _add_source(e, source_prompt)
                 name = e.get("name") or ""
                 break
         save_dynamic_registry(aspect, data, config)
@@ -1210,31 +1332,36 @@ def grow_from_video(
 
     # Static only: every frame (color + sound); primitives already seeded above
     v2_sounds: list[dict[str, Any]] = []
-    for frame in extract_static_per_frame(
-        path, max_frames=max_frames, sample_every=sample_every
-    ):
-        v2_sounds.append(frame.get("sound", {}))
-        if ensure_static_color_in_registry(
-            frame.get("color", {}),
-            source_prompt=prompt,
+    cache: dict[str, Any] = {}
+    try:
+        for frame in extract_static_per_frame(
+            path, max_frames=max_frames, sample_every=sample_every
+        ):
+            v2_sounds.append(frame.get("sound", {}))
+            if ensure_static_color_in_registry(
+                frame.get("color", {}),
+                source_prompt=prompt,
+                config=config,
+                out_novel=out_static_colors,
+                registry_cache=cache,
+            ):
+                added["static_colors"] += 1
+            if ensure_static_sound_in_registry(
+                frame.get("sound", {}), source_prompt=prompt, config=config, out_novel=out_sound, registry_cache=cache
+            ):
+                added["static_sound"] += 1
+        record_spec_discovery_values(
+            spec,
+            prompt=prompt,
             config=config,
-            out_novel=out_static_colors,
-        ):
-            added["static_colors"] += 1
-        if ensure_static_sound_in_registry(
-            frame.get("sound", {}), source_prompt=prompt, config=config, out_novel=out_sound
-        ):
-            added["static_sound"] += 1
+            added=added,
+            out_colors=out_static_colors,
+            out_sounds=out_sound,
+            registry_cache=cache,
+        )
+    finally:
+        flush_static_cache(cache, config)
     added["sound_v2"] = grow_sound_v2_from_segments(v2_sounds, prompt=prompt, config=config, out_sound=out_sound)
-
-    record_spec_discovery_values(
-        spec,
-        prompt=prompt,
-        config=config,
-        added=added,
-        out_colors=out_static_colors,
-        out_sounds=out_sound,
-    )
 
     # Spec-derived sound (mood/tempo/presence) is recorded in DYNAMIC, not static.
     # See grow_dynamic_from_video: derive_audio_semantic_from_spec with mood/tempo.
@@ -1444,6 +1571,7 @@ def grow_all_from_video(
     do_static_color = do_frame and (static_focus in ("both", "color"))
     do_static_sound = do_frame and (static_focus in ("both", "sound"))
     v2_sounds: list[dict[str, Any]] = []
+    cache: dict[str, Any] = {}  # static registries loaded once per clip, written once (merged) at the end
     if do_frame:
         for frame in _extract_static_from_preloaded(frames, fps, audio_segments):
             if do_static_sound:
@@ -1453,10 +1581,11 @@ def grow_all_from_video(
                 source_prompt=prompt,
                 config=config,
                 out_novel=out_static_colors,
+                registry_cache=cache,
             ):
                 added["static_colors"] += 1
             if do_static_sound and ensure_static_sound_in_registry(
-                frame.get("sound", {}), source_prompt=prompt, config=config, out_novel=out_sound
+                frame.get("sound", {}), source_prompt=prompt, config=config, out_novel=out_sound, registry_cache=cache
             ):
                 added["static_sound"] += 1
         if do_static_sound:
@@ -1465,7 +1594,7 @@ def grow_all_from_video(
         if do_static_sound and spec and added["static_sound"] == 0:
             spec_sound = derive_static_sound_from_spec(spec)
             if spec_sound and ensure_static_sound_in_registry(
-                spec_sound, source_prompt=prompt, config=config, out_novel=out_sound
+                spec_sound, source_prompt=prompt, config=config, out_novel=out_sound, registry_cache=cache
             ):
                 added["static_sound"] += 1
 
@@ -1476,6 +1605,7 @@ def grow_all_from_video(
         added=added,
         out_colors=out_static_colors,
         out_sounds=out_sound,
+        registry_cache=cache,
     )
 
     out_motion = novel_for_sync["motion"] if (collect_novel_for_sync and do_window) else None
@@ -1507,6 +1637,7 @@ def grow_all_from_video(
                     source_prompt=prompt,
                     config=config,
                     out_novel=out_static_colors,
+                    registry_cache=cache,
                 ):
                     added["static_colors"] += 1
             if ensure_dynamic_motion_in_registry(window, source_prompt=prompt, config=config, out_novel=out_motion, registry_cache=registry_cache):
@@ -1541,6 +1672,8 @@ def grow_all_from_video(
             fake_window = {"audio_semantic": audio_semantic}
             if ensure_dynamic_audio_semantic_in_registry(fake_window, source_prompt=prompt, config=config, out_novel=out_audio_semantic, registry_cache=registry_cache):
                 added["dynamic_audio_semantic"] += 1
+
+    flush_static_cache(cache, config)
 
     try:
         from .pixel_emergence import grow_emergence_from_frames

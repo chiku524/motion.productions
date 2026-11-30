@@ -72,6 +72,9 @@ export function deltaOf(item: AnyItem | undefined): number {
   const n = Math.floor(Number(item?.count_delta));
   return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_COUNT_DELTA) : 1;
 }
+/** A row key the upsert can bind: a non-empty string or number (undefined makes D1 reject the whole batch). */
+const hasKey = (v: unknown): boolean => (typeof v === "string" && v.trim() !== "") || (typeof v === "number" && Number.isFinite(v));
+const hasRgb = (c: AnyItem): boolean => [c?.r, c?.g, c?.b].every((x) => x !== null && x !== "" && Number.isFinite(Number(x)));
 const depthOf = (d: unknown): string | null => (d && typeof d === "object" ? JSON.stringify(d) : null);
 const SOUND_V2_TIERS = ["observed", "verified", "declared"];
 /** v2 cell rows keep the first depth blob; a later "verified" observation upgrades it (same single-row upsert). */
@@ -227,6 +230,8 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
   outer: {
     for (const c of body.static_colors || []) {
       if (!take("static_colors")) break outer;
+      // One malformed item must not fail the atomic batch (the client would re-send it, and everything queued behind it, forever).
+      if (!hasKey(c?.key) || !hasRgb(c)) { itemsProcessed++; continue; }
       const family = classifyColorFamily(c.r, c.g, c.b);
       const cols: Record<string, unknown> = {
         r: c.r, g: c.g, b: c.b,
@@ -248,10 +253,12 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
       done("static_colors");
     }
     for (const s of body.static_sound || []) {
+      if (!take("static_sound")) break outer;
+      if (!hasKey(s?.key)) { itemsProcessed++; continue; }
       const rawKey = String(s.key || "");
       const v2 = hasSoundV2Prefix(rawKey);
-      if (v2 && !isSoundV2Key(rawKey)) continue; // malformed sound v2 key: never becomes a row
-      if (!take("static_sound")) break outer;
+      // Skipped items still count toward items_processed: clients map that number back onto their payload order.
+      if (v2 && !isSoundV2Key(rawKey)) { itemsProcessed++; continue; } // malformed sound v2 key: never becomes a row
       const key = v2 ? rawKey : sanitizePureSoundKey(rawKey);
       let depthJson: string | null = s.depth_breakdown ? JSON.stringify(s.depth_breakdown) : null;
       if (v2) {
@@ -276,7 +283,7 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
       for (const item of body.narrative?.[aspect] || []) {
         if (!take("narrative")) break outer;
         const key = (item.key || "").trim().toLowerCase();
-        if (!key) continue;
+        if (!key) { itemsProcessed++; continue; }
         const valueStr = String(item.value ?? item.key ?? key).slice(0, 200);
         plan(planned, seen, {
           cat: "narrative", table: "narrative_entries", keyCols: ["aspect", "entry_key"], keyVals: [aspect, key],
@@ -287,6 +294,7 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
     }
     for (const c of body.colors || []) {
       if (!take("colors")) break outer;
+      if (!hasKey(c?.key) || !hasRgb(c)) { itemsProcessed++; continue; }
       plan(planned, seen, {
         cat: "colors", table: "learned_colors", keyCols: ["color_key"], keyVals: [c.key],
         cols: { r: c.r, g: c.g, b: c.b, depth_breakdown_json: depthOf(c.depth_breakdown) },
@@ -308,6 +316,7 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
     const simple = (cat: string, table: string, keyCol: string, list: AnyItem[] | undefined, cols: (i: AnyItem) => Record<string, unknown>, extra: string[] = [], meta?: (i: AnyItem) => Planned["meta"]) => {
       for (const i of list || []) {
         if (!take(cat)) return false;
+        if (!hasKey(i?.key)) { itemsProcessed++; continue; }
         plan(planned, seen, { cat, table, keyCols: [keyCol], keyVals: [i.key], cols: cols(i), sources: src(i.source_prompt), providedName: nm(i.name), autoName: "semantic", extraUpdate: extra, meta: meta?.(i), delta: deltaOf(i) });
         done(cat);
       }
