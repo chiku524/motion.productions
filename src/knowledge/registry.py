@@ -71,8 +71,8 @@ def save_registry(name: str, data: dict[str, Any], config: dict[str, Any] | None
     reg_dir = get_registry_dir(config)
     reg_dir.mkdir(parents=True, exist_ok=True)
     path = _registry_path(reg_dir, name)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    from .static_registry import atomic_dump_json
+    atomic_dump_json(path, data)
     _update_manifest(name, data, config)
     return path
 

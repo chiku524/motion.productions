@@ -44,28 +44,14 @@ def dynamic_registry_path(config: dict[str, Any] | None, aspect: str) -> Path:
 
 def load_dynamic_registry(aspect: str, config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Load dynamic registry for one aspect."""
-    path = dynamic_registry_path(config, aspect)
-    if not path.exists():
-        return _empty_dynamic_registry(aspect)
-    try:
-        with open(path, encoding="utf-8") as f:
-            import json
-            return json.load(f)
-    except (Exception, OSError):
-        return _empty_dynamic_registry(aspect)
+    from .static_registry import load_registry_json
+    return load_registry_json(dynamic_registry_path(config, aspect), lambda: _empty_dynamic_registry(aspect))
 
 
 def save_dynamic_registry(aspect: str, data: dict[str, Any], config: dict[str, Any] | None = None) -> Path:
     """Save dynamic registry with human-readable structure."""
-    from .registry import get_registry_dir
-    get_registry_dir(config).mkdir(parents=True, exist_ok=True)
-    dynamic_dir = get_dynamic_registry_dir(config)
-    dynamic_dir.mkdir(parents=True, exist_ok=True)
-    path = dynamic_registry_path(config, aspect)
-    import json
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
-    return path
+    from .static_registry import atomic_dump_json
+    return atomic_dump_json(dynamic_registry_path(config, aspect), data)
 
 
 def _empty_dynamic_registry(aspect: str) -> dict[str, Any]:
