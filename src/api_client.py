@@ -479,8 +479,42 @@ def api_post_binary(api_base: str, path: str, body: bytes, content_type: str = "
 
 
 def loop_upload_videos_enabled() -> bool:
-    """Loop clips are NOT stored in R2 by default (free tier: 10 GB). Set LOOP_UPLOAD_VIDEOS=1 to upload them."""
+    """Upload EVERY loop clip to R2 (LOOP_UPLOAD_VIDEOS=1). Off by default: at ~5k clips/day that cannot fit the 10 GB free tier."""
     return (os.environ.get("LOOP_UPLOAD_VIDEOS") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+DEFAULT_SHOWCASE_EVERY_SECONDS = 1800.0
+_last_showcase_at: float | None = None
+
+
+def loop_showcase_every_seconds() -> float:
+    """
+    Seconds between showcase uploads per loop process (LOOP_SHOWCASE_EVERY_SECONDS, default 1800; 0 disables).
+
+    Without any uploaded loop clips the website library has nothing playable, so each loop container publishes one
+    clip per interval. ~4 loop containers x 48/day x ~3 MB x 7-day retention stays well under the Worker's 8 GB budget
+    (which also evicts oldest-first and answers 507 when full).
+    """
+    raw = (os.environ.get("LOOP_SHOWCASE_EVERY_SECONDS") or "").strip()
+    if not raw:
+        return DEFAULT_SHOWCASE_EVERY_SECONDS
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return DEFAULT_SHOWCASE_EVERY_SECONDS
+
+
+def _showcase_due(now: float | None = None) -> bool:
+    every = loop_showcase_every_seconds()
+    if every <= 0:
+        return False
+    now = time.monotonic() if now is None else now
+    return _last_showcase_at is None or now - _last_showcase_at >= every
+
+
+def reset_showcase_timer() -> None:
+    global _last_showcase_at
+    _last_showcase_at = None
 
 
 def finish_loop_job(
@@ -492,16 +526,31 @@ def finish_loop_job(
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict:
     """
-    Complete a loop-owned job. Uploads the clip only when LOOP_UPLOAD_VIDEOS is truthy; otherwise marks the job
+    Complete a loop-owned job. Uploads the clip when LOOP_UPLOAD_VIDEOS is truthy, or when a showcase upload is due
+    (one per LOOP_SHOWCASE_EVERY_SECONDS, so the website library has playable loop videos); otherwise marks the job
     completed with POST /api/jobs/{id}/complete (no R2 write). Web-submitted jobs keep using the upload route.
+    A refused showcase upload (R2 budget full, too large) falls back to /complete so the job never stays pending.
     """
-    if loop_upload_videos_enabled() and video_path is not None:
+    global _last_showcase_at
+    upload_all = loop_upload_videos_enabled()
+    showcase = not upload_all and _showcase_due()
+    if (upload_all or showcase) and video_path is not None and os.path.isfile(video_path):
         with open(video_path, "rb") as f:
             body = f.read()
-        return api_request_with_retry(
-            api_base, "POST", f"/api/jobs/{job_id}/upload",
-            raw_body=body, content_type="video/mp4", timeout=timeout, max_retries=max_retries,
-        )
+        try:
+            out = api_request_with_retry(
+                api_base, "POST", f"/api/jobs/{job_id}/upload",
+                raw_body=body, content_type="video/mp4", timeout=timeout, max_retries=max_retries,
+            )
+            if showcase:
+                _last_showcase_at = time.monotonic()
+            return out
+        except APIError as e:
+            if upload_all or e.status_code not in (413, 507):
+                raise
+            # Budget full / oversized: try again next interval, complete this job without storing it.
+            _last_showcase_at = time.monotonic()
+            logger.info("showcase upload refused (%s); completing job without video", e.status_code)
     return api_request_with_retry(
         api_base, "POST", f"/api/jobs/{job_id}/complete", data={}, timeout=60, max_retries=max_retries,
     )

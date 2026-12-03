@@ -11,11 +11,50 @@ import { hitRateLimit } from "../rateLimit";
 import { slimAnalysis, slimSpec } from "../learningSlim";
 import { maybeRunRetention } from "../retention";
 import { rowsWrittenOf } from "../d1Meta";
-import { checkDeclaredSize, recordPut, reserveUpload } from "../r2Budget";
+import { checkDeclaredSize, r2Config, recordPut, reserveUpload } from "../r2Budget";
 
 /** jobs.r2_key sentinels: no R2 object exists (loops delete renders after discovery; retention may expire others). */
 export const R2_KEY_SKIPPED = "skipped:no-upload";
 export const hasR2Object = (k: string | null | undefined): k is string => !!k && !k.startsWith("skipped:") && !k.startsWith("expired:");
+
+/**
+ * Library listing: only jobs whose video can still be downloaded. Loop clips are completed with the
+ * `skipped:no-upload` sentinel and R2 deletes `jobs/` objects after R2_RETENTION_DAYS (bucket lifecycle rule +
+ * sweep) without touching D1, so "completed AND r2_key IS NOT NULL" listed mostly unplayable rows.
+ * STORED_JOBS_FLOOR must match the partial index in migrations/0027_jobs_stored_index.sql exactly.
+ */
+export const STORED_JOBS_FLOOR = "2026-11-26 00:00:00";
+/** Rows scanned by the fallback query when migration 0027 is not applied yet (bounded D1 reads). */
+const STORED_JOBS_FALLBACK_WINDOW = 3000;
+
+/** SQLite datetime('now') format, `days` ago (minus a 6 h margin so a card never points at an object that just expired). */
+export function storedJobsCutoff(retentionDays: number, now = Date.now()): string {
+  const ms = now - retentionDays * 86_400_000 + 6 * 3_600_000;
+  const iso = new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  return iso > STORED_JOBS_FLOOR ? iso : STORED_JOBS_FLOOR;
+}
+
+/** Parse a single `bytes=` range (multi-range requests fall back to a full 200 response). */
+export function parseByteRange(h: string | null): R2Range | null {
+  const m = h ? /^bytes=(\d*)-(\d*)$/.exec(h.trim()) : null;
+  if (!m || (m[1] === "" && m[2] === "")) return null;
+  if (m[1] === "") return { suffix: Number(m[2]) };
+  const offset = Number(m[1]);
+  return m[2] === "" ? { offset } : { offset, length: Number(m[2]) - offset + 1 };
+}
+
+/** Clamp a parsed range to the object size; null when unsatisfiable (416). */
+export function resolveRange(r: R2Range, size: number): { start: number; end: number } | null {
+  if ("suffix" in r && r.suffix !== undefined) {
+    if (r.suffix <= 0 || size === 0) return null;
+    return { start: Math.max(0, size - r.suffix), end: size - 1 };
+  }
+  const start = (r as { offset?: number }).offset ?? 0;
+  const length = (r as { length?: number }).length;
+  if (start >= size || (length !== undefined && length <= 0)) return null;
+  const end = length === undefined ? size - 1 : Math.min(size - 1, start + length - 1);
+  return { start, end };
+}
 
 /** GET /api/jobs: per-client cap and snapshot TTLs (free-tier D1 read budget, see docs/D1_FREE_TIER.md). */
 const JOBS_LIST_RATE_PER_MIN = 120;
@@ -63,34 +102,47 @@ if (path === "/api/jobs" && request.method === "GET") {
   const okMin = minD != null && !Number.isNaN(minD) ? minD : null;
   const okMax = maxD != null && !Number.isNaN(maxD) ? maxD : null;
   // Normalised key: arbitrary query strings (cache-busters like &_=123) must not fan out into distinct D1 reads.
-  const cacheKey = `jobs:list:v1:completed:${limit}:${okMin ?? ""}:${okMax ?? ""}:${likedOnly ? "liked" : "all"}`;
+  const cacheKey = `jobs:list:v2:completed:${limit}:${okMin ?? ""}:${okMax ?? ""}:${likedOnly ? "liked" : "all"}`;
   const snap = await getSnapshot<{ jobs: unknown[] }>(
     env,
     cacheKey,
     { softTtlSec: JOBS_COMPLETED_SOFT_TTL_SEC, hardTtlSec: 86400 },
     async () => {
-      let sql = likedOnly
-        ? `SELECT j.id, j.prompt, j.duration_seconds, j.created_at, j.updated_at, j.workflow_type
-           FROM jobs j
-           INNER JOIN feedback f ON f.job_id = j.id AND f.rating = 2
-           WHERE j.status = 'completed' AND j.r2_key IS NOT NULL`
-        : "SELECT id, prompt, duration_seconds, created_at, updated_at, workflow_type FROM jobs WHERE status = 'completed' AND r2_key IS NOT NULL";
-      const binds: (string | number)[] = [];
-      const durCol = likedOnly ? "j.duration_seconds" : "duration_seconds";
-      const orderCol = likedOnly ? "j.rowid" : "rowid";
+      type Row = { id: string; prompt: string; duration_seconds: number | null; created_at: string; updated_at: string; workflow_type: string | null };
+      const cutoff = storedJobsCutoff(r2Config(env).retentionDays);
+      const p = likedOnly ? "j." : "";
+      // Same text as the partial index predicate (0027) so SQLite can use it; the cutoff narrows to the retention window.
+      const stored = `${p}status = 'completed' AND ${p}r2_key LIKE 'jobs/%' AND ${p}updated_at >= '${STORED_JOBS_FLOOR}' AND ${p}updated_at >= ?`;
+      const durCol = `${p}duration_seconds`;
+      let filters = "";
+      const binds: (string | number)[] = [cutoff];
       if (okMin != null) {
-        sql += ` AND ${durCol} IS NOT NULL AND ${durCol} >= ?`;
+        filters += ` AND ${durCol} IS NOT NULL AND ${durCol} >= ?`;
         binds.push(okMin);
       }
       if (okMax != null) {
-        sql += ` AND ${durCol} IS NOT NULL AND ${durCol} <= ?`;
+        filters += ` AND ${durCol} IS NOT NULL AND ${durCol} <= ?`;
         binds.push(okMax);
       }
-      sql += ` ORDER BY ${orderCol} DESC LIMIT ?`;
-      binds.push(limit);
-      const rows = await db.prepare(sql)
-        .bind(...binds)
-        .all<{ id: string; prompt: string; duration_seconds: number | null; created_at: string; updated_at: string; workflow_type: string | null }>();
+      const cols = `${p}id AS id, ${p}prompt AS prompt, ${p}duration_seconds AS duration_seconds, ${p}created_at AS created_at, ${p}updated_at AS updated_at, ${p}workflow_type AS workflow_type`;
+      const from = likedOnly
+        ? (hint: string) => `FROM jobs j ${hint} INNER JOIN feedback f ON f.job_id = j.id AND f.rating = 2`
+        : (hint: string) => `FROM jobs ${hint}`;
+      let rows: D1Result<Row>;
+      try {
+        // INDEXED BY fails loudly instead of silently scanning every job when the index is missing.
+        rows = await db.prepare(`SELECT ${cols} ${from("INDEXED BY idx_jobs_stored_recent")} WHERE ${stored}${filters} ORDER BY ${p}updated_at DESC LIMIT ?`)
+          .bind(...binds, limit)
+          .all<Row>();
+      } catch (e) {
+        if (!/no such index|idx_jobs_stored_recent/i.test(String(e))) throw e;
+        // Migration 0027 not applied: walk only the newest rows by rowid (bounded reads).
+        rows = await db.prepare(
+          `SELECT ${cols} ${from("")} WHERE ${stored}${filters} AND ${p}rowid > (SELECT max(rowid) FROM jobs) - ? ORDER BY ${p}rowid DESC LIMIT ?`,
+        )
+          .bind(...binds, STORED_JOBS_FALLBACK_WINDOW, limit)
+          .all<Row>();
+      }
       const jobs = (rows.results || []).map((r) => ({
         id: r.id,
         prompt: r.prompt,
@@ -234,22 +286,48 @@ if (completeMatch && request.method === "POST") {
 
 // GET /api/jobs/:id/download — stream video from R2
 const downloadMatch = path.match(/^\/api\/jobs\/([a-f0-9-]+)\/download$/);
-if (downloadMatch && request.method === "GET") {
+if (downloadMatch && (request.method === "GET" || request.method === "HEAD")) {
   const id = downloadMatch[1];
   const row = await db.prepare("SELECT r2_key FROM jobs WHERE id = ? AND status = 'completed'")
     .bind(id)
     .first<{ r2_key: string | null }>();
   if (!row?.r2_key) return err("Not found", 404);
   if (!hasR2Object(row.r2_key)) return err("Video not stored", 404);
-  const obj = await env.VIDEOS.get(row.r2_key);
+  // <video> elements send Range requests; Safari will not play a source that answers them with a plain 200.
+  const range = parseByteRange(request.headers.get("Range"));
+  let obj: R2Object | R2ObjectBody | null;
+  let unsatisfiable = false;
+  try {
+    obj = request.method === "HEAD"
+      ? await env.VIDEOS.head(row.r2_key)
+      : await env.VIDEOS.get(row.r2_key, range ? { range } : undefined);
+  } catch (e) {
+    // R2 rejects a range past the end of the object; answer 416 with the real size.
+    if (!range) throw e;
+    obj = await env.VIDEOS.head(row.r2_key);
+    unsatisfiable = true;
+  }
   if (!obj) return err("Video not found", 404);
-  return new Response(obj.body, {
-    headers: {
-      "Content-Type": obj.httpMetadata?.contentType ?? "video/mp4",
-      "Content-Length": String(obj.size),
-      ...corsHeaders,
-    },
-  });
+  const headers: Record<string, string> = {
+    "Content-Type": obj.httpMetadata?.contentType ?? "video/mp4",
+    "Accept-Ranges": "bytes",
+    // Objects under jobs/{id}/ never change; browsers can reuse bytes across range requests and page loads.
+    "Cache-Control": "public, max-age=86400, immutable",
+    ETag: obj.httpEtag,
+    ...corsHeaders,
+  };
+  const body = "body" in obj ? (obj as R2ObjectBody).body : null;
+  if (range) {
+    const r = unsatisfiable ? null : resolveRange(range, obj.size);
+    if (!r) {
+      return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${obj.size}` } });
+    }
+    headers["Content-Range"] = `bytes ${r.start}-${r.end}/${obj.size}`;
+    headers["Content-Length"] = String(r.end - r.start + 1);
+    return new Response(request.method === "HEAD" ? null : body, { status: 206, headers });
+  }
+  headers["Content-Length"] = String(obj.size);
+  return new Response(request.method === "HEAD" ? null : body, { headers });
 }
 
 // POST /api/learning — log a run for learning (D1)

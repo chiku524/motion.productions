@@ -56,7 +56,7 @@ describe("GET /api/jobs: cached, bounded, rate limited", () => {
     const stmts = [];
     for (let i = 0; i < 400; i++) {
       stmts.push(h.db.prepare("INSERT INTO jobs (id, prompt, status, r2_key, duration_seconds, workflow_type) VALUES (?, ?, ?, ?, ?, ?)")
-        .bind(`job${i}`, `prompt ${i}`, i % 10 === 0 ? "pending" : "completed", i % 10 === 0 ? null : `videos/job${i}.mp4`, 4 + (i % 5), i % 20 === 0 ? "web" : null));
+        .bind(`job${i}`, `prompt ${i}`, i % 10 === 0 ? "pending" : "completed", i % 10 === 0 ? null : i % 3 === 0 ? "skipped:no-upload" : i % 7 === 0 ? "expired:retention" : `jobs/job${i}/video.mp4`, 4 + (i % 5), i % 20 === 0 ? "web" : null));
     }
     for (let i = 0; i < stmts.length; i += 80) await h.db.batch(stmts.slice(i, i + 80));
   });
@@ -67,6 +67,11 @@ describe("GET /api/jobs: cached, bounded, rate limited", () => {
     const a = await h.measure(() => h.call("GET", "/api/jobs?status=completed&limit=12", undefined, ip));
     assert.equal(a.result.status, 200);
     assert.equal(a.result.data.jobs.length, 12);
+    // Only jobs whose video is in R2: loop clips completed without upload / expired ones would be blank <video> cards.
+    for (const j of a.result.data.jobs) {
+      const i = Number(j.id.slice(3));
+      assert.ok(i % 10 !== 0 && i % 3 !== 0 && i % 7 !== 0, `listed unplayable job ${j.id}`);
+    }
     assert.ok(a.statements >= 1);
     assert.ok(a.rowsRead <= 40, `bounded read: ${a.rowsRead} rows`);
     assert.equal(a.result.headers.get("x-cache"), "MISS");
@@ -113,6 +118,27 @@ describe("GET /api/jobs: cached, bounded, rate limited", () => {
     assert.ok(Number(limited.headers.get("retry-after")) >= 1);
     const other = await h.call("GET", "/api/jobs?status=completed&limit=3", undefined, { "cf-connecting-ip": "198.51.100.5" });
     assert.equal(other.status, 200, "another client is unaffected");
+  });
+});
+
+describe("GET /api/jobs?status=completed without migration 0027 falls back to a bounded rowid window", () => {
+  let h;
+  before(async () => {
+    h = await createHarness({ bindings: { RETENTION_DISABLED: "1" } });
+    await h.db.prepare("DROP INDEX IF EXISTS idx_jobs_stored_recent").run();
+    const stmts = [];
+    for (let i = 0; i < 300; i++) {
+      stmts.push(h.db.prepare("INSERT INTO jobs (id, prompt, status, r2_key) VALUES (?, ?, 'completed', ?)")
+        .bind(`fb${i}`, `p ${i}`, i % 4 === 0 ? `jobs/fb${i}/video.mp4` : "skipped:no-upload"));
+    }
+    for (let i = 0; i < stmts.length; i += 100) await h.db.batch(stmts.slice(i, i + 100));
+  });
+  after(async () => { await h?.dispose(); });
+
+  test("lists only stored videos, newest first", async () => {
+    const r = await h.call("GET", "/api/jobs?status=completed&limit=5", undefined, { "cf-connecting-ip": "198.51.100.9" });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.deepEqual(r.data.jobs.map((j) => j.id), ["fb296", "fb292", "fb288", "fb284", "fb280"]);
   });
 });
 

@@ -45,6 +45,15 @@ Loop clips are deleted after discovery, so loops call `POST /api/jobs/{id}/compl
 `r2_key = "skipped:no-upload"`, no R2 op). Set `LOOP_UPLOAD_VIDEOS=1` to upload them anyway (web jobs always upload).
 At ~3 MB per clip, 5,760 clips/day would be ~17 GB/day, so uploading loop clips can never fit the free tier.
 
+**Showcase uploads (Dec 2026):** with no loop clip stored, the website library had nothing playable. Each loop process
+now uploads one clip per `LOOP_SHOWCASE_EVERY_SECONDS` (default 1800; `0` disables): ~4 containers x 48/day x ~3 MB
+x 7-day retention is about 4 GB, inside the 8 GB budget (a refused upload, 507/413, falls back to `/complete`).
+
+**Library listing:** `GET /api/jobs?status=completed` lists only jobs with `r2_key LIKE 'jobs/%'` updated inside the
+retention window (the lifecycle rule deletes objects without touching D1). Apply migration `0027_jobs_stored_index.sql`
+(partial index, one entry per stored video) so the listing reads ~LIMIT rows; without it the Worker falls back to
+scanning the newest 3,000 jobs. `/api/jobs/:id/download` answers `Range` with `206` (Safari will not play otherwise).
+
 Worker env (all optional, wrangler `vars`):
 
 | Var | Default | Meaning |

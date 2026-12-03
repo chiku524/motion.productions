@@ -34,7 +34,9 @@ def index_counts():
     for f in sorted(glob.glob(str(ROOT / "cloudflare" / "migrations" / "*.sql"))):
         db.executescript(Path(f).read_text(encoding="utf-8"))
     tables = [r[0] for r in db.execute("select name from sqlite_master where type='table' and name not like 'sqlite_%'")]
-    return {t: len(db.execute(f"pragma index_list('{t}')").fetchall()) for t in tables}
+    # Partial indexes (column 4 of index_list) only cost a write when a row matches their WHERE; INSERTs priced here
+    # never do (e.g. idx_jobs_stored_recent only covers completed+uploaded jobs, priced in UPDATE_ROWS["jobs_upload"]).
+    return {t: sum(1 for r in db.execute(f"pragma index_list('{t}')").fetchall() if not r[4]) for t in tables}
 
 
 def test_default_budget_is_50000_real_rows(monkeypatch):

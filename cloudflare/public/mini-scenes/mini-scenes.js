@@ -84,7 +84,7 @@ async function loadMiniScenes() {
         const likedClass = job.liked || likedOnly ? " library-card--liked" : "";
         return `
         <article class="library-card${likedClass}" data-job-id="${id}">
-          <video class="library-video" src="${url}" controls playsinline preload="metadata"></video>
+          <video class="library-video" src="${url}#t=0.1" controls playsinline preload="metadata"></video>
           <div class="library-card-body">
             <span class="library-badge library-badge--main">${escapeHtml(label)}</span>
             <p class="library-prompt" title="${escapeHtml(fullPrompt)}">${escapeHtml(displayPrompt)}</p>
@@ -105,6 +105,10 @@ async function loadMiniScenes() {
         const rating = parseInt(btn.getAttribute("data-rating") || "0", 10);
         submitFeedback(jobId, rating, btn);
       });
+    });
+    // Drop cards whose video has left storage (retention/eviction) instead of showing a blank player.
+    listEl.querySelectorAll("video.library-video").forEach((v) => {
+      v.addEventListener("error", () => v.closest(".library-card")?.remove(), { once: true });
     });
   } catch {
     loadingEl?.remove();
