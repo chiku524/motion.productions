@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -66,8 +67,11 @@ class TestLoopUploadDefaultOff(unittest.TestCase):
     def setUp(self):
         api_client.reset_free_tier_cooldown()
 
+    def tearDown(self):
+        api_client.reset_showcase_timer()
+
     def test_default_calls_complete_without_reading_the_clip(self):
-        with mock.patch.dict("os.environ", {}, clear=False) as env:
+        with mock.patch.dict("os.environ", {"LOOP_SHOWCASE_EVERY_SECONDS": "0"}, clear=False) as env:
             env.pop("LOOP_UPLOAD_VIDEOS", None)
             with mock.patch("src.api_client.api_request_with_retry", return_value={"stored": False}) as call:
                 out = api_client.finish_loop_job("http://x", "job1", "does-not-exist.mp4")
@@ -85,6 +89,58 @@ class TestLoopUploadDefaultOff(unittest.TestCase):
                 api_client.finish_loop_job("http://x", "job2", f.name)
         self.assertEqual(call.call_args.args[2], "/api/jobs/job2/upload")
         self.assertEqual(call.call_args.kwargs["raw_body"], b"abc")
+
+
+class TestLoopShowcaseUploads(unittest.TestCase):
+    """One loop clip per LOOP_SHOWCASE_EVERY_SECONDS is uploaded so the website library has playable videos."""
+
+    def setUp(self):
+        import tempfile
+
+        api_client.reset_free_tier_cooldown()
+        api_client.reset_showcase_timer()
+        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as f:
+            f.write(b"clip")
+        self.clip = f.name
+
+    def tearDown(self):
+        api_client.reset_showcase_timer()
+        os.unlink(self.clip)
+
+    def _env(self, every="1800"):
+        env = {"LOOP_SHOWCASE_EVERY_SECONDS": every}
+        return mock.patch.dict("os.environ", env)
+
+    def test_first_clip_is_uploaded_then_completes_until_interval(self):
+        with self._env(), mock.patch.dict("os.environ", {}) as env:
+            env.pop("LOOP_UPLOAD_VIDEOS", None)
+            with mock.patch("src.api_client.api_request_with_retry", return_value={}) as call:
+                api_client.finish_loop_job("http://x", "a", self.clip)
+                api_client.finish_loop_job("http://x", "b", self.clip)
+        paths = [c.args[2] for c in call.call_args_list]
+        self.assertEqual(paths, ["/api/jobs/a/upload", "/api/jobs/b/complete"])
+
+    def test_upload_again_after_interval(self):
+        with self._env(), mock.patch("src.api_client.api_request_with_retry", return_value={}) as call:
+            with mock.patch("src.api_client.time.monotonic", side_effect=[1000.0, 1000.0, 1000.0 + 1801, 1000.0 + 1801]):
+                api_client.finish_loop_job("http://x", "a", self.clip)
+                api_client.finish_loop_job("http://x", "b", self.clip)
+        self.assertEqual([c.args[2] for c in call.call_args_list], ["/api/jobs/a/upload", "/api/jobs/b/upload"])
+
+    def test_budget_full_falls_back_to_complete(self):
+        def fake(api_base, method, path, **kw):
+            if path.endswith("/upload"):
+                raise api_client.APIError("full", status_code=507, path=path)
+            return {"stored": False}
+
+        with self._env(), mock.patch("src.api_client.api_request_with_retry", side_effect=fake):
+            out = api_client.finish_loop_job("http://x", "a", self.clip)
+        self.assertFalse(out["stored"])
+
+    def test_zero_disables(self):
+        with self._env("0"), mock.patch("src.api_client.api_request_with_retry", return_value={}) as call:
+            api_client.finish_loop_job("http://x", "a", self.clip)
+        self.assertEqual(call.call_args.args[2], "/api/jobs/a/complete")
 
 
 class TestChunking(unittest.TestCase):

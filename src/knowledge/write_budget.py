@@ -93,7 +93,7 @@ INSERT_ROWS: dict[str, int] = {
     "interpret_queue": 4,      # POST /api/interpret/queue: an interpretations insert
 }
 # UPDATEs: only the touched columns' indexes count. jobs complete: status + completed_at; interpret PATCH: status.
-UPDATE_ROWS = {"jobs_complete": 2, "jobs_upload": 3, "interpretation_patch": 3, "count_bump": 1}
+UPDATE_ROWS = {"jobs_complete": 2, "jobs_upload": 4, "interpretation_patch": 3, "count_bump": 1}
 UNKNOWN_WRITE_ROWS = 5  # any other non-GET: a typical 1 + 4 indexes insert
 
 _DISCOVERY_CATEGORY_TABLE = {

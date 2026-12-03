@@ -188,7 +188,9 @@ def mix_audio_to_video(
         audio.export(tmp_wav, format="wav")
         try:
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav, "-c:v", "copy", "-c:a", "aac", "-shortest", str(output_path)],
+                ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav, "-c:v", "copy", "-c:a", "aac", "-shortest",
+                 # moov atom at the front: browsers can start playback after the first range request.
+                 "-movflags", "+faststart", str(output_path)],
                 capture_output=True,
                 check=True,
             )

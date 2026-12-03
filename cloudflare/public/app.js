@@ -218,7 +218,7 @@ async function loadLibrary() {
       const badge = `<span class="library-badge ${badgeClass}">${escapeHtml(label)}</span>`;
       return `
         <article class="library-card">
-          <video class="library-video" src="${url}" controls playsinline preload="metadata" data-has-audio="true"></video>
+          <video class="library-video" src="${url}#t=0.1" controls playsinline preload="metadata" data-has-audio="true"></video>
           <div class="library-card-body">
             ${badge}
             <p class="library-prompt" title="${escapeHtml(fullPrompt)}">${escapeHtml(displayPrompt)}</p>
@@ -227,6 +227,15 @@ async function loadLibrary() {
           </div>
         </article>`;
     }).join('');
+    // A video can still disappear from storage (retention/eviction): drop its card instead of showing a blank player.
+    libraryList.querySelectorAll('video.library-video').forEach((v) => {
+      v.addEventListener('error', () => {
+        v.closest('.library-card')?.remove();
+        if (!libraryList.querySelector('.library-card')) {
+          libraryList.innerHTML = '<p class="library-empty">No videos yet. Generate one above or wait for the loop.</p>';
+        }
+      }, { once: true });
+    });
   } catch {
     libraryLoading?.remove();
     libraryList.innerHTML = '<p class="library-empty">Could not load library. Refresh to try again.</p>';

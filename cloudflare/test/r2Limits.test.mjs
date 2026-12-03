@@ -42,6 +42,33 @@ test("accepted upload: 1 video put + 1 usage-counter put, never list()", async (
   assert.equal(usage.data.config.budgetBytes, BUDGET);
 });
 
+test("download answers Range requests with 206 (Safari <video> needs it), HEAD, and 416 past the end", async () => {
+  const id = await newJob();
+  const bytes = new Uint8Array(1000).map((_, i) => i % 251);
+  assert.equal((await h.callRaw("POST", `/api/jobs/${id}/upload`, bytes, { "content-type": "video/mp4" })).status, 200);
+  const full = await h.callRaw("GET", `/api/jobs/${id}/download`);
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get("accept-ranges"), "bytes");
+  assert.equal(full.headers.get("content-length"), "1000");
+  assert.equal(full.headers.get("content-type"), "video/mp4");
+  const probe = await h.callRaw("GET", `/api/jobs/${id}/download`, undefined, { range: "bytes=0-1" });
+  assert.equal(probe.status, 206);
+  assert.equal(probe.headers.get("content-range"), "bytes 0-1/1000");
+  assert.equal(probe.headers.get("content-length"), "2");
+  const open = await h.callRaw("GET", `/api/jobs/${id}/download`, undefined, { range: "bytes=990-" });
+  assert.equal(open.status, 206);
+  assert.equal(open.headers.get("content-range"), "bytes 990-999/1000");
+  const tail = await h.callRaw("GET", `/api/jobs/${id}/download`, undefined, { range: "bytes=-5000" });
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get("content-range"), "bytes 0-999/1000");
+  const past = await h.callRaw("GET", `/api/jobs/${id}/download`, undefined, { range: "bytes=5000-" });
+  assert.equal(past.status, 416);
+  assert.equal(past.headers.get("content-range"), "bytes */1000");
+  const head = await h.callRaw("HEAD", `/api/jobs/${id}/download`);
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), "1000");
+});
+
 test("over-budget upload: one rate-limited emergency sweep, then 507", async () => {
   const b = await newJob();
   assert.equal((await upload(b, 90_000)).status, 200); // 180k used
