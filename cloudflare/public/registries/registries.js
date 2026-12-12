@@ -45,6 +45,30 @@
   };
 
   let searchTimer = null;
+  /** Exact 8-bit colour coverage (GET /api/coverage/color); null until loaded or when unavailable. */
+  let exactColorCoverage = null;
+  let exactColorCoverageRequested = false;
+
+  async function loadExactColorCoverage() {
+    if (exactColorCoverageRequested) return;
+    exactColorCoverageRequested = true;
+    try {
+      const res = await fetch(`${API_BASE}/api/coverage/color`);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || !data.available || !data.total_cells) return;
+      exactColorCoverage = { covered: Number(data.covered || 0), total: Number(data.total_cells), pct: Number(data.covered_pct || 0) };
+      if (state.tab === 'colors') renderAll();
+    } catch {
+      /* optional line; the explorer works without it */
+    }
+  }
+
+  function exactColorCoverageLabel() {
+    if (state.tab !== 'colors' || !exactColorCoverage) return '';
+    const pct = exactColorCoverage.pct >= 99.95 ? '100' : exactColorCoverage.pct.toFixed(1);
+    return ` Exact colours verified: ${formatCount(exactColorCoverage.covered)} of ${formatCount(exactColorCoverage.total)} (${pct}%); named colours group them into ${formatCount(11 * 11 * 11)} cells.`;
+  }
   let lastExportBundle = null;
   let syncingUrl = false;
 
@@ -122,6 +146,7 @@
       const res = await fetch(buildBrowseUrl(offset));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (state.tab === 'colors') loadExactColorCoverage();
       state.facets = data.facets || {};
       state.total = data.total || 0;
       state.registry_total = Number(data.registry_total || 0);
@@ -374,6 +399,10 @@
   }
 
   function valuesInViewLabel() {
+    return baseValuesInViewLabel() + exactColorCoverageLabel();
+  }
+
+  function baseValuesInViewLabel() {
     const sample = state.total;
     const reg = state.registry_total;
     if (reg > sample && sample > 0) {
