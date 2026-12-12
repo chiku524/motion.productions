@@ -184,6 +184,7 @@ const pendingCounts = { static_colors: 0, static_sound: 0, learned_colors: 0 };
 /** Test hook. */
 export function __resetRegistryCountsMemory(): void {
   countsMemory = null;
+  lastRecountAttempt = 0;
   pendingCounts.static_colors = pendingCounts.static_sound = pendingCounts.learned_colors = 0;
 }
 
@@ -195,6 +196,41 @@ function withPending(c: RegistryCounts | null): RegistryCounts | null {
     learned_colors: Math.max(0, c.learned_colors + pendingCounts.learned_colors),
     updated_at: c.updated_at,
   };
+}
+
+/**
+ * Exact counts older than this are recounted from D1 on the next read. Without it the KV copy only refreshed on
+ * ?fresh=1 (bump deltas are memory-only), so the explorer's "N in registry" froze for weeks (Nov 30 -> Dec 12, 2026).
+ * Cost per recount: three COUNT(*)s over small tables (~10k rows today).
+ */
+export const REGISTRY_COUNTS_STALE_SEC = 6 * 3600;
+/** One recount attempt per isolate per this interval, even if it fails (D1 limit) or KV write is gated. */
+const REGISTRY_COUNTS_RECOUNT_MIN_SEC = 15 * 60;
+let lastRecountAttempt = 0;
+
+export function registryCountsAreStale(c: RegistryCounts | null, now = Date.now()): boolean {
+  if (!c) return true;
+  const t = Date.parse(c.updated_at || "");
+  if (!Number.isFinite(t)) return true;
+  return now - t > REGISTRY_COUNTS_STALE_SEC * 1000;
+}
+
+async function recountRegistryCounts(env: Env): Promise<RegistryCounts | null> {
+  const db = getPrimaryDb(env);
+  if (!db) return null;
+  try {
+    const one = async (sql: string) => Number((await db.prepare(sql).first<{ c: number }>())?.c ?? 0);
+    const [static_colors, static_sound, learned_colors] = await Promise.all([
+      one("SELECT COUNT(*) as c FROM static_colors"),
+      one("SELECT COUNT(*) as c FROM static_sound WHERE sound_key NOT LIKE 's2.%'"),
+      one("SELECT COUNT(*) as c FROM learned_colors"),
+    ]);
+    const counts: RegistryCounts = { static_colors, static_sound, learned_colors, updated_at: new Date().toISOString() };
+    await writeRegistryCounts(env, counts);
+    return counts;
+  } catch {
+    return null; // D1 limit/outage: keep serving the stale copy
+  }
 }
 
 export async function readRegistryCounts(env: Env): Promise<RegistryCounts | null> {
@@ -213,6 +249,11 @@ export async function readRegistryCounts(env: Env): Promise<RegistryCounts | nul
       /* KV read failure/limit: fall back to memory */
       if (countsMemory) return withPending(countsMemory.counts);
     }
+  }
+  if (counts && registryCountsAreStale(counts) && Date.now() - lastRecountAttempt > REGISTRY_COUNTS_RECOUNT_MIN_SEC * 1000) {
+    lastRecountAttempt = Date.now();
+    const fresh = await recountRegistryCounts(env);
+    if (fresh) return withPending(fresh); // writeRegistryCounts already reset pending + memory
   }
   countsMemory = { at: Date.now(), counts };
   return withPending(counts);
