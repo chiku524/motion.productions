@@ -29,7 +29,13 @@ def test_opacity_plane_mark_save_reload(tmp_path):
     assert op.mark("declared", ids) == 0
     op.save()
     c = opacity_plane.OpacityPlane(tmp_path).counts()
-    assert c["declared"] == 2 and c["covered"] == 2
+    assert c["declared"] == 2 and c["covered"] == 0  # declared alone is never coverage
+    assert sum(c["per_alpha_level"]) == 0
+    op.mark("verified", ids[:1])
+    op.mark("observed", ids[1:])
+    op.save()
+    c = opacity_plane.OpacityPlane(tmp_path).counts()
+    assert c["verified"] == 1 and c["observed"] == 1 and c["covered"] == 2
     assert c["per_alpha_level"][15] == 1 and c["per_alpha_level"][8] == 1
     with pytest.raises(ValueError):
         op.mark("nope", [1])

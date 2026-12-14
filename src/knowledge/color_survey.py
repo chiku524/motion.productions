@@ -360,10 +360,24 @@ def run_survey_iteration(api_base: str = "", clips: int | None = None, sync: boo
             summary.update(covered=last.covered, pct_covered=last.pct_covered, profile=last.profile,
                            total_clips=last.total_clips,
                            stride=[queue.index, queue.count], elapsed_s=round(last.elapsed_s * summary["clips"], 1))
-        if sync and summary["clips"] and api_base:
+        if sync and api_base:
+            # Also when this iteration ran no clips: the last clips before the stride ran out are only in the local
+            # store until the next due sync. Gating on clips > 0 left the tail unsynced forever (D1 froze at 99.5% on
+            # 2026-10-29). maybe_sync is interval-gated and sends only changed chunks, so idle calls cost nothing.
             from .color_sync import maybe_sync
 
             summary["sync"] = maybe_sync(store, api_base, clips_done=summary["clips"])
+        if summary.get("exhausted"):
+            # Exact opaque colours are done for this stride: spend the survey slot on colour x opacity cells.
+            from . import opacity_survey
+
+            if opacity_survey.survey_enabled():
+                summary["opacity"] = opacity_survey.run_opacity_iteration()
+                if summary["opacity"].get("clips") and api_base:
+                    from . import axes_sync
+
+                    if axes_sync.enabled():
+                        summary["opacity"]["axes_sync"] = axes_sync.maybe_sync(api_base)
     except Exception as e:  # the survey must never break the creative loop
         logger.warning("colour survey iteration failed: %s", e)
         summary["error"] = str(e)[:200]

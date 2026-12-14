@@ -459,6 +459,13 @@ def run_color_survey_step(api_base: str) -> dict | None:
             summary.get("clips"), summary.get("total_clips"), summary.get("targets"), summary.get("verified"), summary.get("covered"),
             summary.get("pct_covered"), summary.get("stride"), (summary.get("sync") or {}).get("status"),
         )
+        op = summary.get("opacity") or {}
+        if op:
+            logger.info(
+                "Opacity survey: clips=%s targets=%s verified=%s unrecoverable=%s covered=%s (%s%% of 524,288)%s",
+                op.get("clips"), op.get("targets"), op.get("verified"), op.get("unrecoverable"), op.get("covered"),
+                op.get("pct_covered"), " exhausted" if op.get("exhausted") else "",
+            )
         return summary
     except Exception as e:
         logger.warning("Colour survey step skipped: %s", e)

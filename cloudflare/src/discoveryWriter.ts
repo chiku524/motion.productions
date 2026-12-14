@@ -431,8 +431,8 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
       /* reserve is best-effort, like before */
     }
   }
-  if (novel.static_colors || novel.static_sound || novel.learned_colors) {
-    await bumpRegistryCounts(env, novel);
+  if (novel.static_colors || novel.static_sound || novel.learned_colors || novel.sound_v2) {
+    await bumpRegistryCounts(env, { ...novel, static_sound_v2: novel.sound_v2 || 0 });
   }
   const resp: Record<string, unknown> = { status: "recorded", results, items_processed: itemsProcessed, unique_rows: planned.length + blends.length, deduped_blends: dupBlends, new_blends: newBlends, novel, rows_written: rowsWritten };
   if (truncated) resp.truncated = true;

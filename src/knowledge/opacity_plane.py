@@ -6,8 +6,16 @@ plane), so this slice records opacity on a coarse but exact-to-the-bin grid:
 * colour: 5 bits per channel (32,768 RGB bins; bin = channel >> 3)
 * opacity: 16 levels (alpha >> 4; alpha 0..255)
 
-= 524,288 cells = one 64 KiB plane per tier (``declared``: a spec asked for it; ``observed``: measured in output).
-Local only (``<store>/opacity_{tier}.bits`` next to the colour planes); nothing is posted to D1 in this slice.
+= 524,288 cells = one 64 KiB plane per tier:
+
+* ``declared``: a spec asked for it (never counts as coverage),
+* ``observed``: measured in output,
+* ``verified``: render-verified by the opacity survey (``opacity_survey.py``): the cell was composited over a black and
+  a white backdrop, encoded losslessly, decoded, and the colour bin AND alpha level were recovered from the decoded
+  pixels alone.
+
+Coverage = observed OR verified. Planes live locally (``<store>/opacity_{tier}.bits`` next to the colour planes); the
+counts reach D1 through ``axes_sync`` (axis_coverage rows ``opacity.total`` / ``opacity.level.N``).
 """
 from __future__ import annotations
 
@@ -24,7 +32,8 @@ ALPHA_LEVELS = 16
 RGB_BINS = 1 << (3 * RGB_BITS)          # 32,768
 SPACE_SIZE = RGB_BINS * ALPHA_LEVELS     # 524,288
 PLANE_BYTES = SPACE_SIZE // 8            # 65,536
-TIERS = ("declared", "observed")
+TIERS = ("declared", "observed", "verified")
+COVERAGE_TIERS = ("observed", "verified")
 
 
 def alpha_level(alpha: float | int) -> int:
@@ -83,15 +92,25 @@ class OpacityPlane:
                 np.bitwise_or(self.planes[t], disk, out=self.planes[t])
                 atomic_write_bytes(self._path(t), self.planes[t].tobytes())
 
+    def covered_plane(self) -> np.ndarray:
+        return self.planes["observed"] | self.planes["verified"]
+
+    def covered_mask(self, ids: np.ndarray) -> np.ndarray:
+        ids = np.asarray(ids, dtype=np.int64)
+        cov = self.covered_plane()
+        return ((cov[ids >> 3] >> (ids & 7).astype(np.uint8)) & 1).astype(bool)
+
     def counts(self) -> dict:
-        d, o = self.planes["declared"], self.planes["observed"]
+        """``covered`` (and ``per_alpha_level``) count measured cells only: declared alone is never coverage."""
+        d, o, v = self.planes["declared"], self.planes["observed"], self.planes["verified"]
+        cov = o | v
         per_level = []
         lvl_bytes = RGB_BINS // 8
         for lv in range(ALPHA_LEVELS):
             sl = slice(lv * lvl_bytes, (lv + 1) * lvl_bytes)
-            per_level.append(popcount(d[sl] | o[sl]))
+            per_level.append(popcount(cov[sl]))
         return {"space": SPACE_ID, "size": SPACE_SIZE, "declared": popcount(d), "observed": popcount(o),
-                "covered": popcount(d | o), "per_alpha_level": per_level}
+                "verified": popcount(v), "covered": popcount(cov), "per_alpha_level": per_level}
 
 
 def ids_from_layers(layers: list[dict] | None) -> list[int]:
