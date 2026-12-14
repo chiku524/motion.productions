@@ -128,8 +128,32 @@ All three are local-only and opt-in; none adds D1 writes of its own.
 
 Hook: `run_mission_extras()` in `scripts/automate_loop.py`, right after video extraction. Tests: `tests/test_mission_phase_next.py`.
 
+## Opacity survey (2026-12-14)
+
+When a container's exact-colour stride is exhausted, its survey slot runs **opacity survey clips** instead
+(`src/knowledge/opacity_survey.py`, on by default, `LOOP_OPACITY_SURVEY=0` turns it off, `LOOP_OPACITY_SURVEY_CLIPS`
+per iteration, default 4). It fills the `verified` tier of the opacity plane `color.L1.a4o` (5-bit RGB x 16 alpha
+levels = 524,288 cells):
+
+* each target is drawn as two flat tiles, the bin-centre colour at the level-centre alpha composited with the
+  renderer's own "over" (`bg * (1 - a) + fg * a`, truncated to uint8) onto black and onto white;
+* the clip is encoded with the lossless profile and decoded;
+* the cell is **recovered from the two decoded medians alone** (`a = 1 - mean(white - black) / 255`,
+  `colour = black / a`) and is verified only if the recovered colour bin and alpha level equal the target.
+
+3,072 cells per 1 s clip (~0.2 s each), so the whole plane is 171 clips. About 90% of the plane is recoverable: at
+alpha level 0 (~3%) a channel has only ~9 distinct composite values and at level 1 about half the cells collide, so
+8-bit video cannot tell those cells apart. Each is tried once (the lossless round trip is deterministic) and parked
+in the local `opacity_attempted.bits`. Opacity coverage counts only `observed | verified` (declared never counts) and
+reaches D1 through `axes_sync` (`axis_coverage` rows `opacity.total`, `opacity.level.N`); the registry page's opacity
+panel reads them from `GET /api/coverage/axes`.
+
+The exact-colour sync now also runs when an iteration surveyed no clips. Before, `maybe_sync` was only called after
+clips, so the last clips before a stride ran out never reached D1 (the D1 copy froze at 99.5% on 2026-10-29).
+
 ### Deferred
-* Opacity **observed** tier: needs the renderer to emit per-layer alpha (or an RGBA intermediate); output MP4 has none.
+* Opacity **observed** tier from creative clips: needs the renderer to emit per-layer alpha (or an RGBA intermediate);
+  output MP4 has none. (The survey's render-verified tier above is not affected.)
 * Exact 8-bit RGBA (2^32 cells) - not feasible as a dense bitset; would need a sparse/hierarchical store.
 * Syncing the opacity plane and cross-axis tables to D1 / the API and showing them in the coverage UI (needs a migration + Worker route; write-budget review first).
 * Using `missing_combinations()` to steer creative prompt selection (cross-axis work queue).
