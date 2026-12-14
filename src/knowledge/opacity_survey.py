@@ -34,7 +34,7 @@ import numpy as np
 
 from .color_cells import _FileLock, atomic_write_bytes, worker_identity
 from .color_tiles import grid_tile_colors
-from .opacity_plane import ALPHA_LEVELS, PLANE_BYTES, RGB_BINS, RGB_BITS, SPACE_SIZE, OpacityPlane
+from .opacity_plane import PLANE_BYTES, RGB_BINS, RGB_BITS, SPACE_SIZE, OpacityPlane
 
 logger = logging.getLogger(__name__)
 
