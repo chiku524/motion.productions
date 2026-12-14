@@ -45,6 +45,8 @@
   };
 
   let searchTimer = null;
+  /** Measured sound cells from the sound browse response ({ covered, total }); null when absent. */
+  let measuredSoundCells = null;
   /** Exact 8-bit colour coverage (GET /api/coverage/color); null until loaded or when unavailable. */
   let exactColorCoverage = null;
   let exactColorCoverageRequested = false;
@@ -150,6 +152,10 @@
       state.facets = data.facets || {};
       state.total = data.total || 0;
       state.registry_total = Number(data.registry_total || 0);
+      if (state.tab === 'sound') {
+        const mc = data.measured_cells;
+        measuredSoundCells = mc && Number(mc.total) > 0 ? { covered: Number(mc.covered || 0), total: Number(mc.total) } : null;
+      }
       state.scanned = Number(data.scanned || state.total || 0);
       state.truncated = !!data.truncated;
       state.offset = offset + (data.items || []).length;
@@ -399,7 +405,13 @@
   }
 
   function valuesInViewLabel() {
-    return baseValuesInViewLabel() + exactColorCoverageLabel();
+    return baseValuesInViewLabel() + exactColorCoverageLabel() + measuredSoundCellsLabel();
+  }
+
+  function measuredSoundCellsLabel() {
+    if (state.tab !== 'sound' || !measuredSoundCells) return '';
+    const pct = (100 * measuredSoundCells.covered / measuredSoundCells.total).toFixed(1);
+    return ` Measured sound cells: ${formatCount(measuredSoundCells.covered)} of ${formatCount(measuredSoundCells.total)} (${pct}%). New sounds land here; the everyday sound set is full.`;
   }
 
   function baseValuesInViewLabel() {
@@ -544,6 +556,9 @@
     const bars = [
       { label: 'Static colors', pct: cov.static_colors_coverage_pct, n: cov.static_colors_count },
       { label: 'Sound primitives', pct: cov.static_sound_coverage_pct, n: cov.static_sound_primitive_count },
+      ...(cov.sound_v2 && cov.sound_v2.space_size
+        ? [{ label: 'Measured sound cells', pct: cov.sound_v2.coverage_pct, n: cov.sound_v2.covered }]
+        : []),
     ].filter((b) => b.pct != null || b.n != null);
     if (!bars.length) {
       els.coverage.hidden = true;

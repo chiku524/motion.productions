@@ -172,20 +172,25 @@ export type RegistryCounts = {
   static_colors: number;
   static_sound: number;
   learned_colors: number;
+  /**
+   * Measured sound cells (`s2.` keys, out of SOUND_V2_SPACE_SIZE). Since Dec 2026 nearly all new sounds land here;
+   * the v1 everyday-sound set (amplitude x band x origin) is at its reachable ceiling. Optional: older KV copies lack it.
+   */
+  static_sound_v2?: number;
   updated_at: string;
 };
 
-type CountDelta = Partial<Pick<RegistryCounts, "static_colors" | "static_sound" | "learned_colors">>;
+type CountDelta = Partial<Pick<RegistryCounts, "static_colors" | "static_sound" | "learned_colors" | "static_sound_v2">>;
 
 /** Isolate-local state: last known counts (from KV or an exact recount) + not-yet-persisted deltas. */
 let countsMemory: { at: number; counts: RegistryCounts | null } | null = null;
-const pendingCounts = { static_colors: 0, static_sound: 0, learned_colors: 0 };
+const pendingCounts = { static_colors: 0, static_sound: 0, learned_colors: 0, static_sound_v2: 0 };
 
 /** Test hook. */
 export function __resetRegistryCountsMemory(): void {
   countsMemory = null;
   lastRecountAttempt = 0;
-  pendingCounts.static_colors = pendingCounts.static_sound = pendingCounts.learned_colors = 0;
+  pendingCounts.static_colors = pendingCounts.static_sound = pendingCounts.learned_colors = pendingCounts.static_sound_v2 = 0;
 }
 
 function withPending(c: RegistryCounts | null): RegistryCounts | null {
@@ -194,6 +199,9 @@ function withPending(c: RegistryCounts | null): RegistryCounts | null {
     static_colors: Math.max(0, c.static_colors + pendingCounts.static_colors),
     static_sound: Math.max(0, c.static_sound + pendingCounts.static_sound),
     learned_colors: Math.max(0, c.learned_colors + pendingCounts.learned_colors),
+    ...(typeof c.static_sound_v2 === "number"
+      ? { static_sound_v2: Math.max(0, c.static_sound_v2 + pendingCounts.static_sound_v2) }
+      : {}),
     updated_at: c.updated_at,
   };
 }
@@ -210,6 +218,8 @@ let lastRecountAttempt = 0;
 
 export function registryCountsAreStale(c: RegistryCounts | null, now = Date.now()): boolean {
   if (!c) return true;
+  // KV copies written before static_sound_v2 existed are recounted once so the explorer can show measured sound cells.
+  if (typeof c.static_sound_v2 !== "number") return true;
   const t = Date.parse(c.updated_at || "");
   if (!Number.isFinite(t)) return true;
   return now - t > REGISTRY_COUNTS_STALE_SEC * 1000;
@@ -220,12 +230,19 @@ async function recountRegistryCounts(env: Env): Promise<RegistryCounts | null> {
   if (!db) return null;
   try {
     const one = async (sql: string) => Number((await db.prepare(sql).first<{ c: number }>())?.c ?? 0);
-    const [static_colors, static_sound, learned_colors] = await Promise.all([
+    const [static_colors, static_sound, learned_colors, static_sound_v2] = await Promise.all([
       one("SELECT COUNT(*) as c FROM static_colors"),
       one("SELECT COUNT(*) as c FROM static_sound WHERE sound_key NOT LIKE 's2.%'"),
       one("SELECT COUNT(*) as c FROM learned_colors"),
+      // Same rule as missionStats.loadSoundV2Stats: declared (seeded, never measured) cells are not coverage.
+      one(
+        "SELECT COUNT(*) as c FROM static_sound WHERE sound_key LIKE 's2.%' AND COALESCE(CASE WHEN json_valid(depth_breakdown_json) " +
+          "THEN json_extract(depth_breakdown_json, '$.tier') END, '') != 'declared'",
+      ),
     ]);
-    const counts: RegistryCounts = { static_colors, static_sound, learned_colors, updated_at: new Date().toISOString() };
+    const counts: RegistryCounts = {
+      static_colors, static_sound, learned_colors, static_sound_v2, updated_at: new Date().toISOString(),
+    };
     await writeRegistryCounts(env, counts);
     return counts;
   } catch {
@@ -264,7 +281,7 @@ export async function readRegistryCounts(env: Env): Promise<RegistryCounts | nul
  * most once per REGISTRY_COUNTS_PERSIST_MIN_SEC (read-before-write gate, so many isolates cannot multiply writes).
  */
 export async function writeRegistryCounts(env: Env, counts: RegistryCounts): Promise<void> {
-  pendingCounts.static_colors = pendingCounts.static_sound = pendingCounts.learned_colors = 0;
+  pendingCounts.static_colors = pendingCounts.static_sound = pendingCounts.learned_colors = pendingCounts.static_sound_v2 = 0;
   countsMemory = { at: Date.now(), counts };
   if (!env.MOTION_KV) return;
   try {
@@ -288,6 +305,7 @@ export async function bumpRegistryCounts(_env: Env, delta: CountDelta): Promise<
   pendingCounts.static_colors += delta.static_colors || 0;
   pendingCounts.static_sound += delta.static_sound || 0;
   pendingCounts.learned_colors += delta.learned_colors || 0;
+  pendingCounts.static_sound_v2 += delta.static_sound_v2 || 0;
 }
 
 /**

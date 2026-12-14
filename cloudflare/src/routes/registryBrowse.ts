@@ -21,6 +21,7 @@ import {
   BROWSE_SOUND_CACHE_KEY,
 } from "../browseCache";
 import { SOUND_ORIGIN_PRIMARIES } from "../naming";
+import { SOUND_V2_SPACE_SIZE } from "../soundKeyspace";
 import { loadMissionStats } from "../missionStats";
 
 // Free-tier D1: keep ORDER BY count scans small; serve from KV when warm.
@@ -326,9 +327,14 @@ async function browseStaticSound(request: Request, env: Env): Promise<Response> 
     );
   }
   const page = pageItems(filtered, offset, limit);
-  const registryTotal = (await readRegistryCounts(env))?.static_sound ?? all.length;
+  const regCounts = await readRegistryCounts(env);
+  const registryTotal = regCounts?.static_sound ?? all.length;
   return json({
     kind: "static_sound",
+    // Measured sound cells (sound.L1, `s2.` keys): where new sound discoveries land now that the everyday set is full.
+    ...(typeof regCounts?.static_sound_v2 === "number"
+      ? { measured_cells: { covered: regCounts.static_sound_v2, total: SOUND_V2_SPACE_SIZE } }
+      : {}),
     facets: { families, shades: [], primitives: [] },
     filters: { family, q: q || null },
     items: page.items,
