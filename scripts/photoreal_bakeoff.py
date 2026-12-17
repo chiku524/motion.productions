@@ -146,6 +146,8 @@ def main() -> int:
     ap.add_argument("--frames", type=int, default=81, help="model frames (4k+1); 81 at 16 fps = 5 s")
     ap.add_argument("--steps", type=int, default=30)
     ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--cond-scale", type=float, default=None,
+                    help="override VACE conditioning scale for layout/depth candidates")
     ap.add_argument("--match", type=float, default=0.6, help="colour-match strength 0..1")
     ap.add_argument("--cache-dir", default=None, help="Hugging Face cache dir (default: HF_HOME)")
     ap.add_argument("--guides-only", action="store_true", help="render procedural guides and prompts, no GPU")
@@ -194,6 +196,8 @@ def main() -> int:
     # 2) Models, one candidate loaded at a time
     for name in names:
         cand = CANDIDATES[name]
+        if args.cond_scale is not None and cand.mode in ("layout", "depth"):
+            cand.kwargs["conditioning_scale"] = args.cond_scale
         todo = [(d, m) for d, m in clips if (name, d.name) not in done]
         if not todo:
             continue

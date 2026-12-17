@@ -226,7 +226,7 @@ CANDIDATES: dict[str, Candidate] = {
     "vace14_depth": Candidate(
         "vace14_depth", "Wan-AI/Wan2.1-VACE-14B-diffusers", "depth",
         "Wan 2.1 VACE 14B, structural depth guide as control, weights streamed from system RAM", 0.0,
-        offload="group", kwargs={"conditioning_scale": 1.0},
+        offload="group", kwargs={"conditioning_scale": 0.8},
     ),
     "vace14_layout": Candidate(
         "vace14_layout", "Wan-AI/Wan2.1-VACE-14B-diffusers", "layout",

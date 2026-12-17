@@ -98,7 +98,10 @@ def _ground_depth(h: int, w: int, horizon: float | None, ground: str) -> np.ndar
         xs = np.linspace(-1, 1, w, dtype=np.float32)[None, :]
         side = np.abs(xs)
         opening = 0.08 + 1.1 * np.abs(ys - horizon)
-        wall = side > opening
+        # Rooflines step down toward the vanishing point so sky stays visible above the street.
+        band = np.floor(side * 6) / 6
+        roof = horizon - (0.12 + 0.2 * ((band * 7.3) % 1.0)) * side
+        wall = (side > opening) & (ys > roof)
         d = np.where(wall, 0.12 + 0.8 * np.clip((side - 0.08) / 0.92, 0, 1), d)
     elif ground == "forest":  # a row of trunks at mid distance
         xs = np.arange(w)[None, :]
