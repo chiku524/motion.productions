@@ -162,7 +162,8 @@ def _lab_to_srgb(lab: np.ndarray) -> np.ndarray:
 def color_match(frames: np.ndarray, reference: np.ndarray, strength: float = 0.6) -> np.ndarray:
     """Pull the model output's colour statistics (Lab mean/std, whole clip) toward the guide's, so the
     registry palette the prompt asked for survives the model. strength 0 = untouched, 1 = full transfer.
-    Luminance is matched at half strength so the model's lighting detail is kept."""
+    Luminance keeps its own contrast (only its mean moves, at half strength) and chroma contrast may
+    change at most 25% either way: stretching contrast to a flat guide drew harsh outlines on detail."""
     if strength <= 0:
         return np.asarray(frames)
     src = _srgb_to_lab(np.asarray(frames))
@@ -170,7 +171,9 @@ def color_match(frames: np.ndarray, reference: np.ndarray, strength: float = 0.6
     axes = tuple(range(src.ndim - 1))
     s_mu, s_sd = src.mean(axis=axes), src.std(axis=axes) + 1e-5
     r_mu, r_sd = ref.mean(axis=axes), ref.std(axis=axes) + 1e-5
-    moved = (src - s_mu) / s_sd * r_sd + r_mu
+    ratio = np.clip(r_sd / s_sd, 0.8, 1.25)
+    ratio[0] = 1.0
+    moved = (src - s_mu) * ratio + r_mu
     w = np.array([strength * 0.5, strength, strength], np.float32)
     return _lab_to_srgb(src + (moved - src) * w)
 
