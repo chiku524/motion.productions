@@ -206,6 +206,7 @@ def main() -> int:
             from src.photoreal.model_render import ModelRunner
 
             runner = ModelRunner(cand, cache_dir=args.cache_dir)
+            results = [x for x in results if not (x["candidate"] == name and x["clip"] == "*")]
         except Exception as e:  # noqa: BLE001
             print(f"[{name}] load failed: {e}")
             results.append({"candidate": name, "clip": "*", "status": "load_failed", "error": str(e)[:500]})
