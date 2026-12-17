@@ -16,6 +16,8 @@ from typing import Any
 
 import numpy as np
 
+from .model_render import _box_blur
+
 # Layout per environment: horizon height (0 = top, 1 = bottom; None = no horizon), ground kind.
 _ENVIRONMENTS: list[tuple[tuple[str, ...], dict[str, Any]]] = [
     (("underwater", "reef", "coral"), {"horizon": None, "ground": "seabed"}),
@@ -153,12 +155,14 @@ def _silhouette(h: int, w: int, subj: dict[str, Any], cx: float, phase: float) -
 
 def render_structure_guide(
     prompt: str, spec: Any | None, *, width: int, height: int, num_frames: int, fps: float = 16.0,
+    soft: bool = True,
 ) -> np.ndarray:
     """(num_frames, height, width, 3) uint8 depth video: bright near, dark far."""
     lay = layout_from_prompt(prompt, spec)
     pad = 0.15  # draw a larger canvas so camera moves have room
     H, W = int(height * (1 + 2 * pad)), int(width * (1 + 2 * pad))
     ground = _ground_depth(H, W, lay.horizon, lay.ground)
+    soft_r = max(2, int(min(H, W) * 0.025))
     frames = np.empty((num_frames, height, width, 3), np.uint8)
     for i in range(num_frames):
         t = i / max(1, num_frames - 1)
@@ -167,7 +171,12 @@ def render_structure_guide(
             cx = 0.5 + (0.28 * (t - 0.5) if lay.moving else 0.0)
             mask = _silhouette(H, W, lay.subject, cx, phase=2 * np.pi * 1.6 * i / fps)
             near = 0.55 + 0.4 * float(lay.subject["y"])
-            d = np.where(mask > 0, np.maximum(d, near), d)
+            if soft:
+                # A hard mannequin outline gets copied as a featureless silhouette (stage 2, figures).
+                # Feather it and keep it only a little nearer than the ground so the model shapes it.
+                mask = _box_blur(_box_blur(mask[..., None], soft_r), soft_r)[..., 0]
+                near = 0.35 + 0.45 * float(lay.subject["y"])
+            d = np.maximum(d, mask * near)
         # Camera: crop a moving / scaling window out of the padded canvas.
         scale = 1.0
         ox = oy = 0.0
