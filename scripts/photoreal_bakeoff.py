@@ -148,6 +148,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cond-scale", type=float, default=None,
                     help="override VACE conditioning scale for layout/depth candidates")
+    ap.add_argument("--no-subject", action="store_true",
+                    help="structure guide controls environment + camera only; subject comes from the prompt")
     ap.add_argument("--no-palette-words", action="store_true",
                     help="leave registry colour words out of the model prompt (palette applied by colour match only)")
     ap.add_argument("--match", type=float, default=0.6, help="colour-match strength 0..1")
@@ -225,14 +227,15 @@ def main() -> int:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
             guide = guide[:num_frames]
             if cand.mode == "depth":
-                spath = d / "structure.mp4"
+                spath = d / ("structure_nosubj.mp4" if args.no_subject else "structure.mp4")
                 if spath.exists():
                     control = read_video(spath)[:num_frames]
                 else:
                     sspec = SimpleNamespace(camera_motion=meta.get("camera"), shot_type=meta.get("shot"),
                                             setting=meta.get("setting"))
                     control = render_structure_guide(meta["user_prompt"], sspec, width=args.width,
-                                                     height=args.height, num_frames=num_frames, fps=args.fps)
+                                                     height=args.height, num_frames=num_frames, fps=args.fps,
+                                                     draw_subject=not args.no_subject)
                     write_video(spath, control, args.fps)
             else:
                 control = guide_to_layout(guide)

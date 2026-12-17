@@ -156,8 +156,12 @@ def _silhouette(h: int, w: int, subj: dict[str, Any], cx: float, phase: float) -
 def render_structure_guide(
     prompt: str, spec: Any | None, *, width: int, height: int, num_frames: int, fps: float = 16.0,
     soft: bool = True,
+    draw_subject: bool = True,
 ) -> np.ndarray:
-    """(num_frames, height, width, 3) uint8 depth video: bright near, dark far."""
+    """(num_frames, height, width, 3) uint8 depth video: bright near, dark far.
+
+    draw_subject=False controls only the environment and camera and leaves people/animals to the
+    prompt: stage 2 showed blob-shaped subject depth gets rendered as a literal blob object."""
     lay = layout_from_prompt(prompt, spec)
     pad = 0.15  # draw a larger canvas so camera moves have room
     H, W = int(height * (1 + 2 * pad)), int(width * (1 + 2 * pad))
@@ -167,7 +171,7 @@ def render_structure_guide(
     for i in range(num_frames):
         t = i / max(1, num_frames - 1)
         d = ground.copy()
-        if lay.subject is not None:
+        if lay.subject is not None and draw_subject:
             cx = 0.5 + (0.28 * (t - 0.5) if lay.moving else 0.0)
             mask = _silhouette(H, W, lay.subject, cx, phase=2 * np.pi * 1.6 * i / fps)
             near = 0.55 + 0.4 * float(lay.subject["y"])
