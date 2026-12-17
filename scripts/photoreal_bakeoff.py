@@ -148,6 +148,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cond-scale", type=float, default=None,
                     help="override VACE conditioning scale for layout/depth candidates")
+    ap.add_argument("--no-palette-words", action="store_true",
+                    help="leave registry colour words out of the model prompt (palette applied by colour match only)")
     ap.add_argument("--match", type=float, default=0.6, help="colour-match strength 0..1")
     ap.add_argument("--cache-dir", default=None, help="Hugging Face cache dir (default: HF_HOME)")
     ap.add_argument("--guides-only", action="store_true", help="render procedural guides and prompts, no GPU")
@@ -213,6 +215,11 @@ def main() -> int:
             write_report(out, results)
             continue
         for d, meta in todo:
+            prompt = meta["model_prompt"]
+            if args.no_palette_words:
+                prompt = build_model_prompt(meta["user_prompt"], SimpleNamespace(
+                    shot_type=meta.get("shot"), camera_motion=meta.get("camera"),
+                    lighting_preset=meta.get("lighting"), palette_colors=None))
             guide = read_video(d / "guide.mp4")
             if len(guide) < num_frames:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
@@ -231,7 +238,7 @@ def main() -> int:
                 control = guide_to_layout(guide)
             try:
                 raw, stats = runner.render(
-                    meta["model_prompt"], control, width=args.width, height=args.height,
+                    prompt, control, width=args.width, height=args.height,
                     num_frames=num_frames, steps=args.steps, seed=args.seed,
                     progress=lambda i, n: print(f"\r  {d.name}: step {i}/{n}", end="", flush=True),
                 )
