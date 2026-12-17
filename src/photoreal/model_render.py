@@ -1,0 +1,311 @@
+"""
+Route A photoreal render: procedural guide clip -> open-weight video model -> registry colour match.
+
+The procedural engine still decides *what* is on screen (palette, setting, lighting, camera,
+timing). A video model only supplies photoreal detail. Everything here that does not need a GPU
+(prompt building, guide preparation, colour matching) is plain NumPy so it can be unit-tested on
+CPU; the model runners import torch/diffusers lazily.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+
+from ..knowledge.mission_targets import classify_color_family_rgb
+
+# ---------------------------------------------------------------------------
+# Prompt building (SceneSpec + registries -> model text prompt)
+# ---------------------------------------------------------------------------
+
+_LIGHTING = {
+    "golden_hour": "warm golden hour sunlight, long soft shadows",
+    "noir": "high-contrast low-key lighting, deep shadows",
+    "neon": "neon light reflections, saturated night lighting",
+    "documentary": "natural available light",
+    "moody": "moody overcast light, soft diffusion",
+    "neutral": "soft natural daylight",
+}
+_SHOT = {
+    "wide": "wide establishing shot",
+    "medium": "medium shot",
+    "close": "close-up shot",
+    "pov": "first-person point of view shot",
+    "handheld": "handheld camera shot",
+}
+_CAMERA = {
+    "static": "locked-off camera",
+    "zoom": "slow push-in",
+    "zoom_out": "slow pull-back",
+    "pan": "slow lateral pan",
+    "rotate": "gentle rolling camera move",
+    "dolly": "smooth dolly move",
+    "crane": "rising crane shot",
+    "tracking": "tracking shot following the subject",
+}
+
+PHOTOREAL_SUFFIX = (
+    "photorealistic, shot on a cinema camera, 35mm lens, natural skin and material texture, "
+    "realistic physics, high detail, sharp focus"
+)
+NEGATIVE_PROMPT = (
+    "cartoon, anime, illustration, painting, CGI render, abstract, blurry, low quality, "
+    "jpeg artifacts, watermark, subtitles, text, deformed, extra fingers, poorly drawn hands, "
+    "poorly drawn faces, static still picture, overexposed"
+)
+
+
+def _rgb_phrase(rgb: tuple[int, int, int]) -> str:
+    r, g, b = (float(x) for x in rgb)
+    fam = classify_color_family_rgb(r, g, b)
+    if fam in ("white", "black", "gray"):
+        return fam
+    lum = (max(r, g, b) + min(r, g, b)) / 510.0
+    shade = "deep" if lum < 0.3 else ("pale" if lum > 0.7 else "")
+    return f"{shade} {fam}".strip()
+
+
+def palette_phrase(colors: list[tuple[int, int, int]] | None, max_colors: int = 3) -> str:
+    """Name the dominant registry colours in plain words (deduplicated, order kept)."""
+    if not colors:
+        return ""
+    seen: list[str] = []
+    for c in colors:
+        try:
+            p = _rgb_phrase((int(c[0]), int(c[1]), int(c[2])))
+        except (TypeError, ValueError, IndexError):
+            continue
+        if p not in seen:
+            seen.append(p)
+        if len(seen) >= max_colors:
+            break
+    if not seen:
+        return ""
+    if len(seen) == 1:
+        return f"{seen[0]} colour palette"
+    return ", ".join(seen[:-1]) + f" and {seen[-1]} colour palette"
+
+
+def build_model_prompt(user_prompt: str, spec: Any | None) -> str:
+    """User words first, then registry/spec-controlled values, then the photoreal look."""
+    parts: list[str] = [user_prompt.strip().rstrip(".")]
+    if spec is not None:
+        shot = _SHOT.get(str(getattr(spec, "shot_type", "") or ""))
+        cam = _CAMERA.get(str(getattr(spec, "camera_motion", "") or ""))
+        light = _LIGHTING.get(str(getattr(spec, "lighting_preset", "") or ""))
+        pal = palette_phrase(getattr(spec, "palette_colors", None))
+        for p in (shot, cam, light, pal):
+            if p:
+                parts.append(p)
+    parts.append(PHOTOREAL_SUFFIX)
+    return ", ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Guide preparation and colour matching (NumPy only)
+# ---------------------------------------------------------------------------
+
+def _box_blur(img: np.ndarray, radius: int) -> np.ndarray:
+    if radius <= 0:
+        return img
+    k = 2 * radius + 1
+    pad = np.pad(img.astype(np.float32), ((radius, radius), (radius, radius), (0, 0)), mode="edge")
+    c = pad.cumsum(axis=0)
+    c = np.concatenate([np.zeros_like(c[:1]), c], axis=0)
+    v = (c[k:] - c[:-k]) / k
+    c = v.cumsum(axis=1)
+    c = np.concatenate([np.zeros_like(c[:, :1]), c], axis=1)
+    return (c[:, k:] - c[:, :-k]) / k
+
+
+def guide_to_layout(frames: np.ndarray, blur_frac: float = 0.04) -> np.ndarray:
+    """Soften a procedural guide into a colour/light layout: keeps where colour and light sit and how
+    they move, drops the pixel-field slabs and grain a model would otherwise copy as texture."""
+    frames = np.asarray(frames)
+    h, w = frames.shape[1:3]
+    radius = max(1, int(round(min(h, w) * blur_frac)))
+    out = np.empty_like(frames)
+    for i, f in enumerate(frames):
+        # Two box passes approximate a Gaussian.
+        out[i] = np.clip(_box_blur(_box_blur(f, radius), radius), 0, 255).astype(frames.dtype)
+    return out
+
+
+def _srgb_to_lab(rgb: np.ndarray) -> np.ndarray:
+    x = rgb.astype(np.float32) / 255.0
+    x = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]], np.float32)
+    xyz = x @ m.T / np.array([0.95047, 1.0, 1.08883], np.float32)
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    L = 116 * f[..., 1] - 16
+    a = 500 * (f[..., 0] - f[..., 1])
+    b = 200 * (f[..., 1] - f[..., 2])
+    return np.stack([L, a, b], axis=-1)
+
+
+def _lab_to_srgb(lab: np.ndarray) -> np.ndarray:
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    fy = (L + 16) / 116
+    fx = fy + a / 500
+    fz = fy - b / 200
+    f = np.stack([fx, fy, fz], axis=-1)
+    xyz = np.where(f ** 3 > 0.008856, f ** 3, (f - 16 / 116) / 7.787)
+    xyz = xyz * np.array([0.95047, 1.0, 1.08883], np.float32)
+    m = np.array([[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]], np.float32)
+    x = np.clip(xyz @ m.T, 0, 1)
+    x = np.where(x <= 0.0031308, 12.92 * x, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+    return np.clip(x * 255.0 + 0.5, 0, 255).astype(np.uint8)
+
+
+def color_match(frames: np.ndarray, reference: np.ndarray, strength: float = 0.6) -> np.ndarray:
+    """Pull the model output's colour statistics (Lab mean/std, whole clip) toward the guide's, so the
+    registry palette the prompt asked for survives the model. strength 0 = untouched, 1 = full transfer.
+    Luminance is matched at half strength so the model's lighting detail is kept."""
+    if strength <= 0:
+        return np.asarray(frames)
+    src = _srgb_to_lab(np.asarray(frames))
+    ref = _srgb_to_lab(np.asarray(reference))
+    axes = tuple(range(src.ndim - 1))
+    s_mu, s_sd = src.mean(axis=axes), src.std(axis=axes) + 1e-5
+    r_mu, r_sd = ref.mean(axis=axes), ref.std(axis=axes) + 1e-5
+    moved = (src - s_mu) / s_sd * r_sd + r_mu
+    w = np.array([strength * 0.5, strength, strength], np.float32)
+    return _lab_to_srgb(src + (moved - src) * w)
+
+
+def mean_lab_distance(a: np.ndarray, b: np.ndarray) -> float:
+    """Distance between clip-average Lab colours: a cheap 'did the palette survive' score."""
+    axes_a = tuple(range(np.asarray(a).ndim - 1))
+    axes_b = tuple(range(np.asarray(b).ndim - 1))
+    return float(np.linalg.norm(_srgb_to_lab(a).mean(axis=axes_a) - _srgb_to_lab(b).mean(axis=axes_b)))
+
+
+def snap_num_frames(n: int) -> int:
+    """Wan models need 4k+1 frames."""
+    n = max(5, int(n))
+    return ((n - 1) // 4) * 4 + 1
+
+
+# ---------------------------------------------------------------------------
+# Model candidates (GPU; torch/diffusers imported lazily)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class Candidate:
+    name: str
+    model_id: str
+    mode: str  # "t2v" | "layout" (VACE control video) | "v2v" (denoise from guide)
+    description: str
+    approx_download_gb: float
+    offload: str = "model"  # "model" | "group" (for weights larger than VRAM)
+    kwargs: dict[str, Any] = field(default_factory=dict)
+
+
+CANDIDATES: dict[str, Candidate] = {
+    "vace13_t2v": Candidate(
+        "vace13_t2v", "Wan-AI/Wan2.1-VACE-1.3B-diffusers", "t2v",
+        "Wan 2.1 VACE 1.3B, registry-built prompt only (baseline)", 19.0,
+    ),
+    "vace13_layout": Candidate(
+        "vace13_layout", "Wan-AI/Wan2.1-VACE-1.3B-diffusers", "layout",
+        "Wan 2.1 VACE 1.3B, softened procedural guide as control video", 0.0,
+        kwargs={"conditioning_scale": 0.6},
+    ),
+    "wan13_v2v": Candidate(
+        "wan13_v2v", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers", "v2v",
+        "Wan 2.1 T2V 1.3B, denoise starting from the softened guide (strength 0.8)", 29.0,
+        kwargs={"strength": 0.8},
+    ),
+    "vace14_layout": Candidate(
+        "vace14_layout", "Wan-AI/Wan2.1-VACE-14B-diffusers", "layout",
+        "Wan 2.1 VACE 14B, softened guide as control, weights streamed from system RAM", 75.0,
+        offload="group", kwargs={"conditioning_scale": 0.6},
+    ),
+}
+
+
+class ModelRunner:
+    """Loads one candidate pipeline and renders clips with it."""
+
+    def __init__(self, cand: Candidate, *, cache_dir: str | None = None):
+        import torch
+        from diffusers import AutoencoderKLWan
+        from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler
+
+        self.cand = cand
+        self.torch = torch
+        if cand.mode == "v2v":
+            from diffusers import WanVideoToVideoPipeline as Pipe
+        else:
+            from diffusers import WanVACEPipeline as Pipe
+        vae = AutoencoderKLWan.from_pretrained(
+            cand.model_id, subfolder="vae", torch_dtype=torch.float32, cache_dir=cache_dir,
+        )
+        pipe = Pipe.from_pretrained(cand.model_id, vae=vae, torch_dtype=torch.bfloat16, cache_dir=cache_dir)
+        pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=3.0)
+        if cand.offload == "group":
+            # Streams transformer blocks from pinned system RAM; needs ~2x weight size in RAM.
+            pipe.enable_group_offload(
+                onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
+                offload_type="leaf_level", use_stream=True,
+            )
+        else:
+            pipe.enable_model_cpu_offload()
+        try:
+            pipe.vae.enable_tiling()
+        except Exception:
+            pass
+        self.pipe = pipe
+
+    def render(
+        self,
+        prompt: str,
+        guide_layout: np.ndarray,
+        *,
+        width: int,
+        height: int,
+        num_frames: int,
+        steps: int,
+        seed: int,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        from PIL import Image
+
+        torch = self.torch
+        torch.cuda.reset_peak_memory_stats()
+        gen = torch.Generator(device="cpu").manual_seed(int(seed))
+        frames = [Image.fromarray(f) for f in guide_layout[:num_frames]]
+        kw: dict[str, Any] = dict(
+            prompt=prompt, negative_prompt=NEGATIVE_PROMPT, height=height, width=width,
+            num_inference_steps=steps, guidance_scale=5.0, generator=gen, output_type="np",
+        )
+        if self.cand.mode == "v2v":
+            kw.update(video=frames, strength=float(self.cand.kwargs.get("strength", 0.8)))
+        else:
+            kw["num_frames"] = num_frames
+            if self.cand.mode == "layout":
+                kw.update(
+                    video=frames,
+                    mask=[Image.new("L", (width, height), 255)] * num_frames,
+                    conditioning_scale=float(self.cand.kwargs.get("conditioning_scale", 0.6)),
+                )
+        if progress is not None:
+            def _cb(pipe, i, t, cb_kwargs):  # noqa: ANN001
+                progress(i + 1, steps)
+                return cb_kwargs
+            kw["callback_on_step_end"] = _cb
+        t0 = time.time()
+        out = self.pipe(**kw).frames[0]
+        secs = time.time() - t0
+        arr = np.clip(np.asarray(out) * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        stats = {
+            "render_seconds": round(secs, 1),
+            "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2),
+        }
+        return arr, stats
+
+    def close(self) -> None:
+        del self.pipe
+        self.torch.cuda.empty_cache()

@@ -1,0 +1,68 @@
+# Photoreal bake-off (route A, phase P0)
+
+Route A keeps the procedural engine in charge of what is on screen and lets an open-weight video model
+add photoreal detail:
+
+```
+prompt -> interpretation + registries -> SceneSpec -> procedural guide clip (CPU)
+       -> softened guide + registry-built text prompt -> video model (GPU)
+       -> colour match back to the guide's registry palette -> mp4
+```
+
+Code: `src/photoreal/model_render.py` (prompt builder, guide softening, Lab colour match, model runners)
+and `scripts/photoreal_bakeoff.py` (the harness). Prompts: `config/photoreal_bakeoff_prompts.txt`.
+
+## Candidates
+
+| Name | Model | How the guide is used | Download |
+| --- | --- | --- | --- |
+| `vace13_t2v` | Wan 2.1 VACE 1.3B | Not used; registry-built prompt only (baseline) | 19 GB |
+| `vace13_layout` | Wan 2.1 VACE 1.3B | Softened guide as VACE control video | shares the above |
+| `wan13_v2v` | Wan 2.1 T2V 1.3B | Denoise starting from the softened guide (strength 0.8) | 29 GB |
+| `vace14_layout` | Wan 2.1 VACE 14B | Softened guide as control; weights streamed from system RAM | 75 GB, needs 64 GB RAM |
+
+Raw procedural guides are abstract colour fields, so edge or depth control would copy their slabs as
+structure. The harness blurs the guide into a colour/light layout instead, and the bake-off measures how
+much of the palette survives (`palette drift`, Lab distance of clip-average colour, before and after the
+colour match).
+
+All four together need about 123 GB of disk (sizes from the Hugging Face repos, 2026-12-17).
+
+## Setup on Windows (RTX 50-series)
+
+Needs Python 3.11 or 3.12, an NVIDIA driver that supports CUDA 12.8, and the repo checked out.
+
+```powershell
+cd C:\dev\motion.productions
+git fetch origin claude/project-thread-5lc9vw
+git checkout claude/project-thread-5lc9vw
+py -3.12 -m venv .venv-gpu
+.\.venv-gpu\Scripts\Activate.ps1
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements-photoreal-gpu.txt
+python scripts\photoreal_bakeoff.py --check
+```
+
+Models download to the Hugging Face cache (`%USERPROFILE%\.cache\huggingface`). Set `HF_HOME` or pass
+`--cache-dir D:\hf` to put them on another drive.
+
+## Run
+
+```powershell
+# Small models, all 20 prompts (resumable; re-run the same command after a stop)
+python scripts\photoreal_bakeoff.py --candidates vace13_t2v,vace13_layout,wan13_v2v
+# Large model on the first 4 prompts only (slow: weights stream from RAM)
+python scripts\photoreal_bakeoff.py --candidates vace14_layout --limit 4
+```
+
+Output goes to `output\photoreal_bakeoff\`: per prompt a folder with `guide.mp4`, `<candidate>.mp4`
+(colour matched), `<candidate>_raw.mp4` and `compare_<candidate>.mp4` (guide left, result right), plus
+`results.md` / `results.json` with render time, seconds of render per second of video, peak VRAM and
+palette drift.
+
+## What to judge
+
+1. Does it look photoreal (faces, hands, water, foliage, motion)?
+2. Does it match the prompt?
+3. Does it keep the registry palette and lighting (palette drift, and by eye in `compare_*.mp4`)?
+4. Is it fast enough: render seconds per video second on this GPU.
