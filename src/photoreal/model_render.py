@@ -250,17 +250,36 @@ class ModelRunner:
             from diffusers import WanVideoToVideoPipeline as Pipe
         else:
             from diffusers import WanVACEPipeline as Pipe
-        vae = AutoencoderKLWan.from_pretrained(
-            cand.model_id, subfolder="vae", torch_dtype=torch.float32, cache_dir=cache_dir,
-        )
-        pipe = Pipe.from_pretrained(cand.model_id, vae=vae, torch_dtype=torch.bfloat16, cache_dir=cache_dir)
-        pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=3.0)
-        if cand.offload == "group":
-            # Streams transformer blocks from pinned system RAM; needs ~2x weight size in RAM.
-            pipe.enable_group_offload(
-                onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
-                offload_type="leaf_level", use_stream=True,
+        def _load():
+            vae = AutoencoderKLWan.from_pretrained(
+                cand.model_id, subfolder="vae", torch_dtype=torch.float32, cache_dir=cache_dir,
             )
+            p = Pipe.from_pretrained(cand.model_id, vae=vae, torch_dtype=torch.bfloat16, cache_dir=cache_dir)
+            p.scheduler = UniPCMultistepScheduler.from_config(p.scheduler.config, flow_shift=3.0)
+            return p
+
+        pipe = _load()
+        self.offload_opts: dict[str, Any] = {"model_cpu_offload": True}
+        if cand.offload == "group":
+            # Stream weights from system RAM. Pinning every weight up front (use_stream alone) fails on
+            # Windows/WDDM with "resource already mapped" for 14B + T5, so pin lazily first, then fall
+            # back to unpinned transfers. A failed attempt can leave hooks behind, so reload between tries.
+            attempts = ({"use_stream": True, "low_cpu_mem_usage": True}, {"use_stream": False})
+            for n, opts in enumerate(attempts):
+                try:
+                    pipe.enable_group_offload(
+                        onload_device=torch.device("cuda"), offload_device=torch.device("cpu"),
+                        offload_type="leaf_level", **opts,
+                    )
+                    self.offload_opts = opts
+                    break
+                except Exception as e:  # noqa: BLE001
+                    print(f"[{cand.name}] group offload {opts} failed: {e}")
+                    if n == len(attempts) - 1:
+                        raise
+                    del pipe
+                    torch.cuda.empty_cache()
+                    pipe = _load()
         else:
             pipe.enable_model_cpu_offload()
         try:
