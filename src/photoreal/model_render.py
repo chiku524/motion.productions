@@ -196,7 +196,7 @@ def snap_num_frames(n: int) -> int:
 class Candidate:
     name: str
     model_id: str
-    mode: str  # "t2v" | "layout" (VACE control video) | "v2v" (denoise from guide)
+    mode: str  # "t2v" | "layout" | "depth" (VACE control video) | "v2v" (denoise from guide)
     description: str
     approx_download_gb: float
     offload: str = "model"  # "model" | "group" (for weights larger than VRAM)
@@ -217,6 +217,16 @@ CANDIDATES: dict[str, Candidate] = {
         "wan13_v2v", "Wan-AI/Wan2.1-T2V-1.3B-Diffusers", "v2v",
         "Wan 2.1 T2V 1.3B, denoise starting from the softened guide (strength 0.8)", 29.0,
         kwargs={"strength": 0.8},
+    ),
+    "vace13_depth": Candidate(
+        "vace13_depth", "Wan-AI/Wan2.1-VACE-1.3B-diffusers", "depth",
+        "Wan 2.1 VACE 1.3B, structural depth guide (horizon, ground, subject, camera) as control", 0.0,
+        kwargs={"conditioning_scale": 1.0},
+    ),
+    "vace14_depth": Candidate(
+        "vace14_depth", "Wan-AI/Wan2.1-VACE-14B-diffusers", "depth",
+        "Wan 2.1 VACE 14B, structural depth guide as control, weights streamed from system RAM", 0.0,
+        offload="group", kwargs={"conditioning_scale": 1.0},
     ),
     "vace14_layout": Candidate(
         "vace14_layout", "Wan-AI/Wan2.1-VACE-14B-diffusers", "layout",
@@ -262,7 +272,7 @@ class ModelRunner:
     def render(
         self,
         prompt: str,
-        guide_layout: np.ndarray,
+        control: np.ndarray,
         *,
         width: int,
         height: int,
@@ -276,7 +286,7 @@ class ModelRunner:
         torch = self.torch
         torch.cuda.reset_peak_memory_stats()
         gen = torch.Generator(device="cpu").manual_seed(int(seed))
-        frames = [Image.fromarray(f) for f in guide_layout[:num_frames]]
+        frames = [Image.fromarray(f) for f in control[:num_frames]]
         kw: dict[str, Any] = dict(
             prompt=prompt, negative_prompt=NEGATIVE_PROMPT, height=height, width=width,
             num_inference_steps=steps, guidance_scale=5.0, generator=gen, output_type="np",
@@ -285,7 +295,7 @@ class ModelRunner:
             kw.update(video=frames, strength=float(self.cand.kwargs.get("strength", 0.8)))
         else:
             kw["num_frames"] = num_frames
-            if self.cand.mode == "layout":
+            if self.cand.mode in ("layout", "depth"):
                 kw.update(
                     video=frames,
                     mask=[Image.new("L", (width, height), 255)] * num_frames,

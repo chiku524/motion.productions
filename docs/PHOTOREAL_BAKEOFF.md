@@ -19,6 +19,8 @@ and `scripts/photoreal_bakeoff.py` (the harness). Prompts: `config/photoreal_bak
 | `vace13_t2v` | Wan 2.1 VACE 1.3B | Not used; registry-built prompt only (baseline) | 19 GB |
 | `vace13_layout` | Wan 2.1 VACE 1.3B | Softened guide as VACE control video | shares the above |
 | `wan13_v2v` | Wan 2.1 T2V 1.3B | Denoise starting from the softened guide (strength 0.8) | 29 GB |
+| `vace13_depth` | Wan 2.1 VACE 1.3B | Structural depth guide (`src/photoreal/structure_guide.py`): horizon, ground, subject silhouette, camera path | shares the above |
+| `vace14_depth` | Wan 2.1 VACE 14B | Structural depth guide | shares the 14B download |
 | `vace14_layout` | Wan 2.1 VACE 14B | Softened guide as control; weights streamed from system RAM | 75 GB, needs 64 GB RAM |
 
 Raw procedural guides are abstract colour fields, so edge or depth control would copy their slabs as
@@ -27,6 +29,14 @@ much of the palette survives (`palette drift`, Lab distance of clip-average colo
 colour match).
 
 All four together need about 123 GB of disk (sizes from the Hugging Face repos, 2026-12-17).
+
+### Stage 1 finding (2026-12-17)
+
+On 5 prompts the prompt-only baseline gave the most photo-like clips. Feeding the procedural pixel
+field in as layout was ignored or made clips smeary, and video-to-video from it never became a scene.
+The pixel field carries palette but no geometry. `vace13_depth` replaces it with a structural depth
+guide drawn from the prompt and SceneSpec, so the engine controls composition and camera, and the
+registry palette is applied by the prompt words and the colour match.
 
 ## Setup on Windows (RTX 50-series)
 

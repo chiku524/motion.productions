@@ -24,6 +24,8 @@ import sys
 import time
 from pathlib import Path
 
+from types import SimpleNamespace
+
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -127,6 +129,7 @@ def write_report(out: Path, results: list[dict]) -> None:
 
 
 def main() -> int:
+    from src.photoreal.structure_guide import render_structure_guide
     from src.photoreal.model_render import (
         CANDIDATES, build_model_prompt, color_match, guide_to_layout, mean_lab_distance, snap_num_frames,
     )
@@ -209,10 +212,21 @@ def main() -> int:
             if len(guide) < num_frames:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
             guide = guide[:num_frames]
-            layout = guide_to_layout(guide)
+            if cand.mode == "depth":
+                spath = d / "structure.mp4"
+                if spath.exists():
+                    control = read_video(spath)[:num_frames]
+                else:
+                    sspec = SimpleNamespace(camera_motion=meta.get("camera"), shot_type=meta.get("shot"),
+                                            setting=meta.get("setting"))
+                    control = render_structure_guide(meta["user_prompt"], sspec, width=args.width,
+                                                     height=args.height, num_frames=num_frames, fps=args.fps)
+                    write_video(spath, control, args.fps)
+            else:
+                control = guide_to_layout(guide)
             try:
                 raw, stats = runner.render(
-                    meta["model_prompt"], layout, width=args.width, height=args.height,
+                    meta["model_prompt"], control, width=args.width, height=args.height,
                     num_frames=num_frames, steps=args.steps, seed=args.seed,
                     progress=lambda i, n: print(f"\r  {d.name}: step {i}/{n}", end="", flush=True),
                 )
@@ -221,7 +235,9 @@ def main() -> int:
                 write_video(d / f"{name}_raw.mp4", raw, args.fps)
                 write_video(d / f"{name}.mp4", matched, args.fps)
                 n = min(len(matched), len(guide))
-                write_video(d / f"compare_{name}.mp4", np.concatenate([guide[:n], matched[:n]], axis=2), args.fps)
+                left = control if cand.mode == "depth" else guide
+                n = min(n, len(left))
+                write_video(d / f"compare_{name}.mp4", np.concatenate([left[:n], matched[:n]], axis=2), args.fps)
                 r = {"candidate": name, "clip": d.name, "status": "ok", "video_seconds": round(seconds, 2),
                      "palette_drift_raw": round(mean_lab_distance(raw, guide), 2),
                      "palette_drift_matched": round(mean_lab_distance(matched, guide), 2), **stats}

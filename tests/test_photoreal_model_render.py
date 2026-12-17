@@ -70,5 +70,19 @@ def test_frames_snap_to_4k_plus_1():
 
 def test_candidates_well_formed():
     for c in CANDIDATES.values():
-        assert c.mode in ("t2v", "layout", "v2v")
+        assert c.mode in ("t2v", "layout", "depth", "v2v")
         assert c.model_id.startswith("Wan-AI/")
+
+
+def test_structure_guide_layouts():
+    from src.photoreal.structure_guide import layout_from_prompt, render_structure_guide
+
+    spec = SimpleNamespace(camera_motion="static", shot_type="medium", setting=None)
+    fox = layout_from_prompt("A red fox trotting across fresh snow", spec)
+    assert fox.subject["kind"] == "quadruped" and fox.moving and fox.horizon is not None
+    assert layout_from_prompt("Underwater coral reef", spec).horizon is None
+    assert layout_from_prompt("Neon city street, slow pan", spec).camera == "pan"
+    v = render_structure_guide("A woman walks through a forest", spec, width=96, height=64, num_frames=9)
+    assert v.shape == (9, 64, 96, 3) and v.dtype == np.uint8
+    assert v[0, 2].mean() < v[0, -2].mean()  # sky far (dark), ground near (bright)
+    assert not np.array_equal(v[0], v[-1])  # the walking subject moves
