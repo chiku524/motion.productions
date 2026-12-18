@@ -30,6 +30,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -95,17 +96,33 @@ def caption_from(title: str, description: str, theme: str, max_len: int = 220) -
     return base
 
 
-def api_get(params: dict, retries: int = 4) -> dict:
+def api_get(params: dict, retries: int = 5) -> dict:
+    """GET the Commons API. Commons throttles with HTTP 200 + {"error": ...}, so treat that as a retry."""
     q = urllib.parse.urlencode({**params, "format": "json", "formatversion": "2"})
     req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": USER_AGENT})
     for attempt in range(retries):
+        wait = 2 ** attempt * 5
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
-                return json.load(r)
+                data = json.load(r)
+            if "error" not in data:
+                return data
+            err = data["error"]
+            if attempt == retries - 1:
+                raise RuntimeError(f"API error: {err.get('code')}: {err.get('info')}")
+        except urllib.error.HTTPError as e:
+            if attempt == retries - 1:
+                raise
+            try:
+                wait = max(wait, int(e.headers.get("Retry-After") or 0))
+            except ValueError:
+                pass
+        except RuntimeError:
+            raise
         except Exception:
             if attempt == retries - 1:
                 raise
-            time.sleep(2 ** attempt * 2)
+        time.sleep(wait)
     return {}
 
 
@@ -223,7 +240,7 @@ def main() -> int:
             kept += 1
             if not args.dry_run:
                 save()
-        time.sleep(1.0)
+        time.sleep(5.0)
 
     if not args.dry_run:
         save()
