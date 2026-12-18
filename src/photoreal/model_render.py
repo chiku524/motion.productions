@@ -88,14 +88,18 @@ def palette_phrase(colors: list[tuple[int, int, int]] | None, max_colors: int = 
     return ", ".join(seen[:-1]) + f" and {seen[-1]} colour palette"
 
 
-def build_model_prompt(user_prompt: str, spec: Any | None) -> str:
-    """User words first, then registry/spec-controlled values, then the photoreal look."""
+def build_model_prompt(user_prompt: str, spec: Any | None, *, palette_words: bool = False) -> str:
+    """User words first, then registry/spec-controlled values, then the photoreal look.
+
+    Colour words are off by default: in the bake-off they pushed clips toward a CG look with strong
+    casts AND drifted further from the registry palette than leaving colour to color_match()
+    (palette drift 37.8 -> 27.0 raw, 22.0 -> 17.7 matched, 1.3B, 5 prompts)."""
     parts: list[str] = [user_prompt.strip().rstrip(".")]
     if spec is not None:
         shot = _SHOT.get(str(getattr(spec, "shot_type", "") or ""))
         cam = _CAMERA.get(str(getattr(spec, "camera_motion", "") or ""))
         light = _LIGHTING.get(str(getattr(spec, "lighting_preset", "") or ""))
-        pal = palette_phrase(getattr(spec, "palette_colors", None))
+        pal = palette_phrase(getattr(spec, "palette_colors", None)) if palette_words else ""
         for p in (shot, cam, light, pal):
             if p:
                 parts.append(p)

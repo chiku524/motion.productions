@@ -19,10 +19,16 @@ from src.photoreal.model_render import (
 def test_prompt_keeps_user_words_and_adds_registry_values():
     spec = SimpleNamespace(shot_type="wide", camera_motion="pan", lighting_preset="golden_hour",
                            palette_colors=[(20, 80, 40), (230, 130, 40)])
-    p = build_model_prompt("A fox in the snow.", spec)
+    p = build_model_prompt("A fox in the snow.", spec, palette_words=True)
     assert p.startswith("A fox in the snow,")
     assert "wide establishing shot" in p and "slow lateral pan" in p and "golden hour" in p
     assert "green" in p and "orange" in p and "photorealistic" in p
+
+
+def test_prompt_leaves_colour_words_out_by_default():
+    spec = SimpleNamespace(shot_type="wide", camera_motion="pan", lighting_preset="golden_hour",
+                           palette_colors=[(130, 70, 190)])
+    assert "purple" not in build_model_prompt("A street", spec)
 
 
 def test_prompt_without_spec():

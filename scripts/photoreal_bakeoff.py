@@ -151,7 +151,9 @@ def main() -> int:
     ap.add_argument("--no-subject", action="store_true",
                     help="structure guide controls environment + camera only; subject comes from the prompt")
     ap.add_argument("--no-palette-words", action="store_true",
-                    help="leave registry colour words out of the model prompt (palette applied by colour match only)")
+                    help="(default now) leave registry colour words out of the model prompt")
+    ap.add_argument("--palette-words", action="store_true",
+                    help="put registry colour words in the model prompt (stage 1-2 behaviour)")
     ap.add_argument("--match", type=float, default=0.6, help="colour-match strength 0..1")
     ap.add_argument("--cache-dir", default=None, help="Hugging Face cache dir (default: HF_HOME)")
     ap.add_argument("--guides-only", action="store_true", help="render procedural guides and prompts, no GPU")
@@ -217,11 +219,10 @@ def main() -> int:
             write_report(out, results)
             continue
         for d, meta in todo:
-            prompt = meta["model_prompt"]
-            if args.no_palette_words:
-                prompt = build_model_prompt(meta["user_prompt"], SimpleNamespace(
-                    shot_type=meta.get("shot"), camera_motion=meta.get("camera"),
-                    lighting_preset=meta.get("lighting"), palette_colors=None))
+            prompt = build_model_prompt(meta["user_prompt"], SimpleNamespace(
+                shot_type=meta.get("shot"), camera_motion=meta.get("camera"),
+                lighting_preset=meta.get("lighting"), palette_colors=meta.get("palette")),
+                palette_words=args.palette_words and not args.no_palette_words)
             guide = read_video(d / "guide.mp4")
             if len(guide) < num_frames:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
