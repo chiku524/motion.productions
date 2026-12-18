@@ -110,3 +110,13 @@ python scripts\photoreal_bakeoff.py --candidates vace13_t2v --lora models\lora\p
 The pilot trains on model outputs, so it cannot add realism: it proves prep, training and loading work
 end to end on a 16 GB card, and how long a step takes. Measured on the RTX 5060 Ti: ~52 s per step at
 832x480, 49 frames, with layer offload (default; ~10 GB VRAM). 480 steps took about 7 hours.
+
+### Pilot result (2026-12-18)
+
+The LoRA loads cleanly (600 keys, all 30 DiT blocks) and clearly changes the output (mean pixel
+difference 9 to 55 per clip against the same seed), at +4% render time. It made 4 of 5 clips worse
+and 1 about even: blown-out suns, green lens flares, oversaturation and lost detail (the waves clip
+lost its foam and rocks). Palette drift was unchanged (27.0/17.7 before, 29.1/18.4 after). Training
+on model output amplified that output's artefacts, as expected. Do not use the pilot LoRA. Real
+realism needs real camera footage: about 200 to 500 licensed clips through `--src`, roughly 1 to 3
+days of training on this PC.
