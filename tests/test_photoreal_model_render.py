@@ -110,3 +110,41 @@ def test_fidelity_slider_moves_colour_further():
     assert d1 < d5 < d0
     assert d1 < 6
     assert not palette_words_for_fidelity(0.0) and palette_words_for_fidelity(1.0)
+
+
+def test_finetune_caption_uses_registry_vocabulary(tmp_path):
+    import json as _json
+
+    from scripts.photoreal_finetune_prep import (
+        dominant_colors, light_phrase, load_registry_colors, motion_phrase, registry_caption,
+    )
+
+    frames = np.zeros((9, 32, 48, 3), np.uint8)
+    frames[..., 0] = 230
+    frames[..., 1] = 120
+    frames[..., 2] = 30  # orange, static, mid-bright
+    assert dominant_colors(frames)[0] == (230, 120, 30)
+    assert motion_phrase(frames) == "locked-off camera"
+    assert light_phrase(frames) == "natural daylight"
+    reg = tmp_path / "reg.json"
+    reg.write_text(_json.dumps([{"name": "Sunstone", "rgb": [235, 125, 35]}, {"name": "Tidewell", "r": 20, "g": 60, "b": 160}]))
+    registry = load_registry_colors(reg)
+    cap = registry_caption("A desert at dusk.", frames, registry)
+    assert cap.startswith("A desert at dusk,") and "Sunstone" in cap and "orange" in cap
+
+
+def test_diffsynth_lora_keys_convert_to_diffusers():
+    from src.photoreal.model_render import convert_diffsynth_lora
+
+    out = convert_diffsynth_lora({
+        "blocks.3.self_attn.q.lora_A.default.weight": 1,
+        "blocks.3.cross_attn.o.lora_B.default.weight": 2,
+        "vace_blocks.0.ffn.0.lora_A.default.weight": 3,
+        "pipe.dit.blocks.1.ffn.2.lora_B.weight": 4,
+    })
+    assert out == {
+        "transformer.blocks.3.attn1.to_q.lora_A.weight": 1,
+        "transformer.blocks.3.attn2.to_out.0.lora_B.weight": 2,
+        "transformer.vace_blocks.0.ffn.net.0.proj.lora_A.weight": 3,
+        "transformer.blocks.1.ffn.net.2.lora_B.weight": 4,
+    }

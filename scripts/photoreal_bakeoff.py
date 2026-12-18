@@ -155,6 +155,8 @@ def main() -> int:
                     help="(default now) leave registry colour words out of the model prompt")
     ap.add_argument("--palette-words", action="store_true",
                     help="put registry colour words in the model prompt (stage 1-2 behaviour)")
+    ap.add_argument("--lora", default=None, help="LoRA .safetensors (DiffSynth or diffusers format) to load")
+    ap.add_argument("--lora-scale", type=float, default=1.0)
     ap.add_argument("--fidelity", type=float, default=0.0,
                     help="palette fidelity 0 (realism) .. 1 (exact registry colours)")
     ap.add_argument("--match", type=float, default=None, help="legacy colour-match strength override")
@@ -214,7 +216,7 @@ def main() -> int:
         try:
             from src.photoreal.model_render import ModelRunner
 
-            runner = ModelRunner(cand, cache_dir=args.cache_dir)
+            runner = ModelRunner(cand, cache_dir=args.cache_dir, lora_path=args.lora, lora_scale=args.lora_scale)
             results = [x for x in results if not (x["candidate"] == name and x["clip"] == "*")]
         except Exception as e:  # noqa: BLE001
             print(f"[{name}] load failed: {e}")

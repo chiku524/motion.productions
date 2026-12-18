@@ -266,10 +266,35 @@ CANDIDATES: dict[str, Candidate] = {
 }
 
 
+_DIFFSYNTH_TO_DIFFUSERS = (
+    (".self_attn.q.", ".attn1.to_q."), (".self_attn.k.", ".attn1.to_k."), (".self_attn.v.", ".attn1.to_v."),
+    (".self_attn.o.", ".attn1.to_out.0."), (".cross_attn.q.", ".attn2.to_q."), (".cross_attn.k.", ".attn2.to_k."),
+    (".cross_attn.v.", ".attn2.to_v."), (".cross_attn.o.", ".attn2.to_out.0."),
+    (".ffn.0.", ".ffn.net.0.proj."), (".ffn.2.", ".ffn.net.2."),
+)
+
+
+def convert_diffsynth_lora(state: dict[str, Any]) -> dict[str, Any]:
+    """DiffSynth-Studio Wan LoRA keys (blocks.N.self_attn.q.lora_A.default.weight, or vace_blocks.N...)
+    -> diffusers transformer keys (transformer.blocks.N.attn1.to_q.lora_A.weight)."""
+    out: dict[str, Any] = {}
+    for k, v in state.items():
+        nk = k.replace(".default.", ".")
+        for prefix in ("pipe.dit.", "pipe.vace.", "dit.", "vace.", "diffusion_model."):
+            if nk.startswith(prefix):
+                nk = nk[len(prefix):]
+        nk = "." + nk
+        for a, b in _DIFFSYNTH_TO_DIFFUSERS:
+            nk = nk.replace(a, b)
+        out["transformer" + nk] = v
+    return out
+
+
 class ModelRunner:
     """Loads one candidate pipeline and renders clips with it."""
 
-    def __init__(self, cand: Candidate, *, cache_dir: str | None = None):
+    def __init__(self, cand: Candidate, *, cache_dir: str | None = None, lora_path: str | None = None,
+                 lora_scale: float = 1.0):
         import torch
         from diffusers import AutoencoderKLWan
         from diffusers.schedulers.scheduling_unipc_multistep import UniPCMultistepScheduler
@@ -289,6 +314,13 @@ class ModelRunner:
             return p
 
         pipe = _load()
+        if lora_path:
+            from safetensors.torch import load_file
+
+            raw = load_file(lora_path)
+            pipe.load_lora_weights(convert_diffsynth_lora(raw) if not any(k.startswith("transformer.") for k in raw)
+                                   else raw, adapter_name="mp")
+            pipe.set_adapters(["mp"], [float(lora_scale)])
         self.offload_opts: dict[str, Any] = {"model_cpu_offload": True}
         if cand.offload == "group":
             # Stream weights from system RAM. Pinning every weight up front (use_stream alone) fails on
