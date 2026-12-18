@@ -27,6 +27,7 @@ import argparse
 import csv
 import html
 import json
+import os
 import re
 import sys
 import time
@@ -37,6 +38,13 @@ from pathlib import Path
 
 API = "https://commons.wikimedia.org/w/api.php"
 USER_AGENT = "video-dataset-fetch/1.0 (python-urllib)"
+
+
+def set_contact(contact: str) -> None:
+    """Wikimedia's User-Agent policy needs a contact (URL or email); media downloads get HTTP 429 without one."""
+    global USER_AGENT
+    if contact:
+        USER_AGENT = f"video-dataset-fetch/1.0 ({contact}) python-urllib"
 
 ALLOWED_LICENSE = re.compile(r"^(cc0|public domain|pd\b|pd-|cc by \d|cc-by-\d|cc by$|cc-by$)", re.I)
 SA_LICENSE = re.compile(r"^(cc by-sa|cc-by-sa)", re.I)
@@ -161,8 +169,14 @@ def main() -> int:
     ap.add_argument("--max-seconds", type=float, default=600.0)
     ap.add_argument("--target-height", type=int, default=720)
     ap.add_argument("--allow-sa", action="store_true", help="also accept CC BY-SA files")
+    ap.add_argument("--contact", default=os.environ.get("COMMONS_CONTACT", ""),
+                    help="URL or email for the User-Agent, required by Wikimedia (or env COMMONS_CONTACT)")
+    ap.add_argument("--download-delay", type=float, default=4.0, help="seconds between downloads")
     ap.add_argument("--dry-run", action="store_true", help="list matches without downloading")
     args = ap.parse_args()
+    set_contact(args.contact)
+    if not args.contact and not args.dry_run:
+        print("warning: no --contact; Wikimedia throttles media downloads without one (HTTP 429)", file=sys.stderr)
 
     themes = [t.strip() for t in args.themes.read_text(encoding="utf-8").splitlines()
               if t.strip() and not t.startswith("#")]
@@ -226,6 +240,7 @@ def main() -> int:
             print(f"[{theme}] {fname} {lic} {dur:.0f}s {title}")
             if not args.dry_run:
                 try:
+                    time.sleep(args.download_delay)
                     download(url, vids / fname)
                 except Exception as e:
                     print(f"  download failed: {e}", file=sys.stderr)
