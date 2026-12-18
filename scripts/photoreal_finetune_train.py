@@ -10,7 +10,8 @@ the folder written by scripts/photoreal_finetune_prep.py (metadata.csv: video, v
 
   python scripts/photoreal_finetune_train.py --diffsynth C:/dev/DiffSynth-Studio --data data/vace_pilot \
       --out models/lora/pilot --dry-run
-The LoRA loads into the renderer with:  photoreal_bakeoff.py --lora <out>/epoch-N.safetensors
+The LoRA loads into the renderer with:  photoreal_bakeoff.py --lora <out>/step-N.safetensors
+(with --save-steps DiffSynth writes step-N files only; pass --save-steps 0 for epoch-N files)
 """
 from __future__ import annotations
 
@@ -55,7 +56,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
         cmd += ["--model_id_with_origin_paths",
                 f"{model}:diffusion_pytorch_model*.safetensors,{model}:models_t5_umt5-xxl-enc-bf16.pth,"
                 f"{model}:Wan2.1_VAE.pth"]
-    if args.save_steps:
+    if args.save_steps and args.save_steps > 0:
         cmd += ["--save_steps", str(args.save_steps)]
     if not args.no_offload:
         cmd += ["--enable_model_cpu_offload"]
