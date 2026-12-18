@@ -99,11 +99,14 @@ videos, not through pixels. The pixels come from footage worth imitating.
 # 1. Dataset (pilot: the bake-off's own best clips; later: --src <folder of licensed footage>)
 python scripts\photoreal_finetune_prep.py --from-bakeoff output\photoreal_bakeoff output\photoreal_bakeoff_nopal `
     --out data\vace_pilot --registry-colors "json registry exports\motion-registries-2026-02-21.json"
-# 2. Train (DiffSynth-Studio checkout, installed into the same venv: pip install -e C:\dev\DiffSynth-Studio)
-python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_pilot --out models\lora\pilot
+# 2. Train (DiffSynth-Studio checkout in the same venv: pip install -e C:\dev\DiffSynth-Studio librosa)
+huggingface-cli download Wan-AI/Wan2.1-VACE-1.3B --local-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B
+python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_pilot `
+    --model-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B --out models\lora\pilot
 # 3. Evaluate with the LoRA
 python scripts\photoreal_bakeoff.py --candidates vace13_t2v --lora models\lora\pilot\epoch-1.safetensors --out output\photoreal_lora_pilot --limit 5
 ```
 
 The pilot trains on model outputs, so it cannot add realism: it proves prep, training and loading work
-end to end on a 16 GB card, and how long a step takes.
+end to end on a 16 GB card, and how long a step takes. Measured on the RTX 5060 Ti: ~52 s per step at
+832x480, 49 frames, with layer offload (default; ~10 GB VRAM). 480 steps took about 7 hours.

@@ -15,6 +15,7 @@ The LoRA loads into the renderer with:  photoreal_bakeoff.py --lora <out>/epoch-
 from __future__ import annotations
 
 import argparse
+import json
 import shlex
 import subprocess
 import sys
@@ -32,8 +33,6 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "--data_file_keys", "video,vace_video",
         "--height", str(args.height), "--width", str(args.width), "--num_frames", str(args.frames),
         "--dataset_repeat", str(args.repeat),
-        "--model_id_with_origin_paths",
-        f"{model}:diffusion_pytorch_model*.safetensors,{model}:models_t5_umt5-xxl-enc-bf16.pth,{model}:Wan2.1_VAE.pth",
         "--learning_rate", str(args.lr),
         "--num_epochs", str(args.epochs),
         "--remove_prefix_in_ckpt", f"pipe.{args.target}.",
@@ -45,9 +44,20 @@ def build_command(args: argparse.Namespace) -> list[str]:
         "--use_gradient_checkpointing_offload",
         "--gradient_accumulation_steps", str(args.grad_accum),
     ]
+    if args.model_dir:
+        # Local copy of Wan-AI/Wan2.1-VACE-1.3B (original format). Avoids DiffSynth's converted-weights repo,
+        # which is not reachable from Hugging Face, and slow ModelScope mirrors.
+        md = Path(args.model_dir).resolve()
+        dit = sorted(str(p) for p in md.glob("diffusion_pytorch_model*.safetensors"))
+        paths = [dit if len(dit) > 1 else dit[0], str(md / "models_t5_umt5-xxl-enc-bf16.pth"), str(md / "Wan2.1_VAE.pth")]
+        cmd += ["--model_paths", json.dumps(paths), "--tokenizer_path", str(md / "google" / "umt5-xxl")]
+    else:
+        cmd += ["--model_id_with_origin_paths",
+                f"{model}:diffusion_pytorch_model*.safetensors,{model}:models_t5_umt5-xxl-enc-bf16.pth,"
+                f"{model}:Wan2.1_VAE.pth"]
     if args.save_steps:
         cmd += ["--save_steps", str(args.save_steps)]
-    if args.low_vram:
+    if not args.no_offload:
         cmd += ["--enable_model_cpu_offload"]
     return cmd
 
@@ -67,7 +77,11 @@ def main() -> int:
     ap.add_argument("--rank", type=int, default=32)
     ap.add_argument("--grad-accum", type=int, default=1)
     ap.add_argument("--save-steps", type=int, default=100)
-    ap.add_argument("--low-vram", action="store_true", help="keep weights on CPU and stream layers (slower)")
+    ap.add_argument("--no-offload", action="store_true",
+                    help="keep all weights on the GPU. Default streams layers from CPU: on a 16 GB card without it,"
+                         " 49 frames spill into shared memory and stall (measured: ~52 s/step, 10 GB with offload)")
+    ap.add_argument("--model-dir", default=None,
+                    help="local Wan2.1-VACE-1.3B original-format files (huggingface-cli download Wan-AI/Wan2.1-VACE-1.3B)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     cmd = build_command(args)
