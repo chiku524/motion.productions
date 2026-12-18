@@ -131,7 +131,8 @@ def write_report(out: Path, results: list[dict]) -> None:
 def main() -> int:
     from src.photoreal.structure_guide import render_structure_guide
     from src.photoreal.model_render import (
-        CANDIDATES, build_model_prompt, color_match, guide_to_layout, mean_lab_distance, snap_num_frames,
+        CANDIDATES, build_model_prompt, color_match, guide_to_layout, mean_lab_distance,
+        palette_words_for_fidelity, snap_num_frames,
     )
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -154,7 +155,9 @@ def main() -> int:
                     help="(default now) leave registry colour words out of the model prompt")
     ap.add_argument("--palette-words", action="store_true",
                     help="put registry colour words in the model prompt (stage 1-2 behaviour)")
-    ap.add_argument("--match", type=float, default=0.6, help="colour-match strength 0..1")
+    ap.add_argument("--fidelity", type=float, default=0.0,
+                    help="palette fidelity 0 (realism) .. 1 (exact registry colours)")
+    ap.add_argument("--match", type=float, default=None, help="legacy colour-match strength override")
     ap.add_argument("--cache-dir", default=None, help="Hugging Face cache dir (default: HF_HOME)")
     ap.add_argument("--guides-only", action="store_true", help="render procedural guides and prompts, no GPU")
     ap.add_argument("--check", action="store_true", help="check torch/CUDA/diffusers and exit")
@@ -222,7 +225,8 @@ def main() -> int:
             prompt = build_model_prompt(meta["user_prompt"], SimpleNamespace(
                 shot_type=meta.get("shot"), camera_motion=meta.get("camera"),
                 lighting_preset=meta.get("lighting"), palette_colors=meta.get("palette")),
-                palette_words=args.palette_words and not args.no_palette_words)
+                palette_words=(args.palette_words or palette_words_for_fidelity(args.fidelity))
+                and not args.no_palette_words)
             guide = read_video(d / "guide.mp4")
             if len(guide) < num_frames:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
@@ -247,7 +251,7 @@ def main() -> int:
                     progress=lambda i, n: print(f"\r  {d.name}: step {i}/{n}", end="", flush=True),
                 )
                 print()
-                matched = color_match(raw, guide, strength=args.match)
+                matched = color_match(raw, guide, strength=args.match, fidelity=args.fidelity)
                 write_video(d / f"{name}_raw.mp4", raw, args.fps)
                 write_video(d / f"{name}.mp4", matched, args.fps)
                 n = min(len(matched), len(guide))
@@ -255,6 +259,7 @@ def main() -> int:
                 n = min(n, len(left))
                 write_video(d / f"compare_{name}.mp4", np.concatenate([left[:n], matched[:n]], axis=2), args.fps)
                 r = {"candidate": name, "clip": d.name, "status": "ok", "video_seconds": round(seconds, 2),
+                     "palette_fidelity": args.fidelity,
                      "palette_drift_raw": round(mean_lab_distance(raw, guide), 2),
                      "palette_drift_matched": round(mean_lab_distance(matched, guide), 2), **stats}
                 print(f"  {d.name}: {stats['render_seconds']} s, {stats['peak_vram_gb']} GB peak")

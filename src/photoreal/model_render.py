@@ -163,11 +163,27 @@ def _lab_to_srgb(lab: np.ndarray) -> np.ndarray:
     return np.clip(x * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
 
-def color_match(frames: np.ndarray, reference: np.ndarray, strength: float = 0.6) -> np.ndarray:
-    """Pull the model output's colour statistics (Lab mean/std, whole clip) toward the guide's, so the
-    registry palette the prompt asked for survives the model. strength 0 = untouched, 1 = full transfer.
-    Luminance keeps its own contrast (only its mean moves, at half strength) and chroma contrast may
-    change at most 25% either way: stretching contrast to a flat guide drew harsh outlines on detail."""
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def color_match(
+    frames: np.ndarray,
+    reference: np.ndarray,
+    strength: float | None = None,
+    *,
+    fidelity: float = 0.0,
+) -> np.ndarray:
+    """Pull the model output's colour statistics (Lab mean/std, whole clip) toward the guide's registry
+    palette.
+
+    ``fidelity`` is the per-video palette setting: 0 = realism first (the bake-off default: hue nudged,
+    luminance contrast kept, chroma contrast changed at most 25%), 1 = exact registry colours (full
+    mean transfer, wide contrast range, luminance pulled too). Values in between interpolate.
+    ``strength`` (legacy) scales the whole transfer; omitted, it follows fidelity (0.6 -> 1.0)."""
+    f = float(np.clip(fidelity, 0.0, 1.0))
+    if strength is None:
+        strength = _lerp(0.6, 1.0, f)
     if strength <= 0:
         return np.asarray(frames)
     src = _srgb_to_lab(np.asarray(frames))
@@ -175,11 +191,18 @@ def color_match(frames: np.ndarray, reference: np.ndarray, strength: float = 0.6
     axes = tuple(range(src.ndim - 1))
     s_mu, s_sd = src.mean(axis=axes), src.std(axis=axes) + 1e-5
     r_mu, r_sd = ref.mean(axis=axes), ref.std(axis=axes) + 1e-5
-    ratio = np.clip(r_sd / s_sd, 0.8, 1.25)
-    ratio[0] = 1.0
+    lo, hi = _lerp(0.8, 0.5, f), _lerp(1.25, 2.0, f)
+    ratio = np.clip(r_sd / s_sd, lo, hi)
+    # Luminance contrast stays the model's at f=0 (stretching it drew outlines); allowed +-30% at f=1.
+    ratio[0] = float(np.clip(r_sd[0] / s_sd[0], _lerp(1.0, 0.7, f), _lerp(1.0, 1.3, f)))
     moved = (src - s_mu) * ratio + r_mu
-    w = np.array([strength * 0.5, strength, strength], np.float32)
+    w = np.array([strength * _lerp(0.5, 0.8, f), strength, strength], np.float32)
     return _lab_to_srgb(src + (moved - src) * w)
+
+
+def palette_words_for_fidelity(fidelity: float) -> bool:
+    """Colour words in the model prompt cost realism (bake-off), so only near-exact settings use them."""
+    return float(fidelity) >= 0.8
 
 
 def mean_lab_distance(a: np.ndarray, b: np.ndarray) -> float:

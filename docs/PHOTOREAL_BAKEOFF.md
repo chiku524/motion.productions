@@ -76,3 +76,16 @@ palette drift.
 2. Does it match the prompt?
 3. Does it keep the registry palette and lighting (palette drift, and by eye in `compare_*.mp4`)?
 4. Is it fast enough: render seconds per video second on this GPU.
+
+## Palette fidelity (per video)
+
+`palette_fidelity` (0..1) trades realism against exact registry colours. 0 (default) nudges hue and
+keeps the model's lighting; 1 transfers the registry palette fully and puts colour words in the prompt.
+Set it per job with `palette_fidelity` on `POST /render`, `render.palette_fidelity` in config, or
+`--fidelity` in the bake-off. Preview existing clips without a GPU:
+
+```powershell
+python scripts\photoreal_regrade.py output\photoreal_bakeoff_nopal
+```
+
+This writes `fidelity_<candidate>.mp4` per prompt: guide | 0 | 0.5 | 1.

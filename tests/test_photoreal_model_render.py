@@ -92,3 +92,21 @@ def test_structure_guide_layouts():
     assert v.shape == (9, 64, 96, 3) and v.dtype == np.uint8
     assert v[0, 2].mean() < v[0, -2].mean()  # sky far (dark), ground near (bright)
     assert not np.array_equal(v[0], v[-1])  # the walking subject moves
+
+
+def test_fidelity_slider_moves_colour_further():
+    from src.photoreal.model_render import palette_words_for_fidelity
+
+    rng = np.random.default_rng(2)
+    src = np.clip(rng.normal(120, 30, (4, 32, 32, 3)), 0, 255).astype(np.uint8)
+    src[..., 0] = 230  # warm gold
+    src[..., 1] = 170
+    src[..., 2] = 60
+    ref = np.zeros_like(src)
+    ref[..., 0], ref[..., 1], ref[..., 2] = 190, 150, 200  # pink/purple registry sunset
+    d0 = mean_lab_distance(color_match(src, ref, fidelity=0.0), ref)
+    d5 = mean_lab_distance(color_match(src, ref, fidelity=0.5), ref)
+    d1 = mean_lab_distance(color_match(src, ref, fidelity=1.0), ref)
+    assert d1 < d5 < d0
+    assert d1 < 6
+    assert not palette_words_for_fidelity(0.0) and palette_words_for_fidelity(1.0)
