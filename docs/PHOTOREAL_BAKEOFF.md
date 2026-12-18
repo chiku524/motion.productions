@@ -120,3 +120,20 @@ lost its foam and rocks). Palette drift was unchanged (27.0/17.7 before, 29.1/18
 on model output amplified that output's artefacts, as expected. Do not use the pilot LoRA. Real
 realism needs real camera footage: about 200 to 500 licensed clips through `--src`, roughly 1 to 3
 days of training on this PC.
+
+### Real footage (next run)
+
+Pexels and Pixabay terms forbid bulk or automated downloads for machine learning, so the real-footage
+set comes from Wikimedia Commons: public domain, CC0 and CC BY files only (CC BY-SA with `--allow-sa`).
+`attribution.csv` keeps title, page, licence and author for every clip.
+
+```powershell
+# 1. Fetch (themes in config\photoreal_footage_themes.txt; resumable). Open review.html and delete bad clips.
+python scripts\photoreal_fetch_commons.py --out data\commons_raw --per-theme 12
+# 2. Dataset, 2 segments per clip
+python scripts\photoreal_finetune_prep.py --src data\commons_raw\videos --out data\vace_real --max-segments 2 `
+    --registry-colors "json registry exports\motion-registries-2026-02-21.json"
+# 3. Train: one pass per epoch, checkpoints every 200 steps
+python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_real `
+    --model-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B --out models\lora\real --repeat 1 --epochs 4 --save-steps 200
+```

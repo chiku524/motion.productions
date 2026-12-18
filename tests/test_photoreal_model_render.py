@@ -160,3 +160,31 @@ def test_motion_phrase_separates_camera_pan_from_local_motion():
     still = np.stack([base.copy() for _ in range(17)])
     still[:, 100:, :] = rng.random((17, 60, 240)) * 255  # churning "water" in a static shot
     assert motion_phrase(still[..., None].repeat(3, -1)) == "locked-off camera"
+
+
+def test_commons_fetch_filters():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "fetch_commons", Path(__file__).resolve().parents[1] / "scripts" / "photoreal_fetch_commons.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    for ok in ("CC0", "Public domain", "PD-USGov", "CC BY 4.0", "CC BY 3.0"):
+        assert m.license_ok(ok), ok
+    for bad in ("CC BY-SA 4.0", "CC BY-NC 4.0", "CC BY-ND 2.0", "", "Fair use"):
+        assert not m.license_ok(bad), bad
+    assert m.license_ok("CC BY-SA 4.0", allow_sa=True)
+    assert not m.looks_like_footage("File:Blender animation of a fox.webm")
+    assert m.looks_like_footage("File:Red fox in snow.webm", "A fox hunting in deep snow")
+    derivs = [
+        {"type": "video/webm; codecs=vp9", "height": 240, "src": "a"},
+        {"type": "video/webm; codecs=vp9", "height": 720, "src": "b"},
+        {"type": "video/webm; codecs=vp9", "height": 1080, "src": "c"},
+        {"type": "audio/ogg", "height": 0, "src": "d"},
+    ]
+    assert m.pick_derivative(derivs, "orig") == "b"
+    assert m.pick_derivative([], "orig") == "orig"
+    cap = m.caption_from("File:Red_fox_in_snow.webm", "<p>A red fox hunting mice in deep snow.</p>", "fox")
+    assert cap == "A red fox hunting mice in deep snow"
+    assert m.caption_from("File:Waves_2019.webm", "", "ocean waves").startswith("ocean waves: Waves 2019")
