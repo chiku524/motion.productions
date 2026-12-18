@@ -104,7 +104,7 @@ huggingface-cli download Wan-AI/Wan2.1-VACE-1.3B --local-dir C:\hf\diffsynth\Wan
 python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_pilot `
     --model-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B --out models\lora\pilot
 # 3. Evaluate with the LoRA
-python scripts\photoreal_bakeoff.py --candidates vace13_t2v --lora models\lora\pilot\epoch-1.safetensors --out output\photoreal_lora_pilot --limit 5
+python scripts\photoreal_bakeoff.py --candidates vace13_t2v --lora models\lora\pilot\step-480.safetensors --out output\photoreal_lora_pilot --limit 5
 ```
 
 The pilot trains on model outputs, so it cannot add realism: it proves prep, training and loading work
