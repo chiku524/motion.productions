@@ -63,14 +63,31 @@ def light_phrase(frames: np.ndarray) -> str:
     return "natural daylight"
 
 
+def _global_shift(a: np.ndarray, b: np.ndarray) -> float:
+    """Whole-frame translation between two grey frames (pixels), by phase correlation."""
+    fa, fb = np.fft.fft2(a - a.mean()), np.fft.fft2(b - b.mean())
+    r = fa * np.conj(fb)
+    r /= np.abs(r) + 1e-6
+    c = np.abs(np.fft.ifft2(r))
+    dy, dx = np.unravel_index(int(np.argmax(c)), c.shape)
+    h, w = a.shape
+    dy = dy - h if dy > h // 2 else dy
+    dx = dx - w if dx > w // 2 else dx
+    return float(np.hypot(dx, dy))
+
+
 def motion_phrase(frames: np.ndarray) -> str:
-    f = np.asarray(frames, np.float32)[:, ::8, ::8].mean(axis=-1)
+    """Camera motion = the whole frame translating (phase correlation), so moving water or leaves inside
+    a locked-off shot don't read as camera movement."""
+    f = np.asarray(frames, np.float32)[:, ::4, ::4].mean(axis=-1)
     if len(f) < 2:
         return "locked-off camera"
-    diff = float(np.abs(np.diff(f, axis=0)).mean())
-    if diff < 2.0:
+    step = max(1, len(f) // 8)
+    shifts = [_global_shift(f[i], f[i + step]) / step for i in range(0, len(f) - step, step)]
+    per_frame = float(np.median(shifts)) * 4  # back to full-resolution pixels per frame
+    if per_frame < 0.5:
         return "locked-off camera"
-    if diff < 6.0:
+    if per_frame < 3.0:
         return "slow camera movement"
     return "fast camera movement"
 

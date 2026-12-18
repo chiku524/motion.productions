@@ -148,3 +148,15 @@ def test_diffsynth_lora_keys_convert_to_diffusers():
         "transformer.vace_blocks.0.ffn.net.0.proj.lora_A.weight": 3,
         "transformer.blocks.1.ffn.net.2.lora_B.weight": 4,
     }
+
+
+def test_motion_phrase_separates_camera_pan_from_local_motion():
+    from scripts.photoreal_finetune_prep import motion_phrase
+
+    rng = np.random.default_rng(3)
+    base = (rng.random((160, 240)) * 255).astype(np.float32)
+    pan = np.stack([np.roll(base, 3 * i, axis=1) for i in range(17)])[..., None].repeat(3, -1)
+    assert motion_phrase(pan) == "fast camera movement"
+    still = np.stack([base.copy() for _ in range(17)])
+    still[:, 100:, :] = rng.random((17, 60, 240)) * 255  # churning "water" in a static shot
+    assert motion_phrase(still[..., None].repeat(3, -1)) == "locked-off camera"
