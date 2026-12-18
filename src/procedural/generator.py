@@ -120,6 +120,11 @@ class ProceduralVideoGenerator(VideoGenerator):
         engine_override = (render_cfg.get("engine") or render_cfg.get("render_engine") or "").strip().lower()
         if engine_override:
             base_spec.render_engine = engine_override
+        if render_cfg.get("palette_fidelity") is not None:
+            try:
+                base_spec.palette_fidelity = min(1.0, max(0.0, float(render_cfg["palette_fidelity"])))
+            except (TypeError, ValueError):
+                pass
         if render_cfg.get("film_look") is True or engine_override in ("enhanced", "photoreal", "realistic"):
             if (base_spec.render_engine or "").lower() == "cel":
                 base_spec.render_engine = "procedural"

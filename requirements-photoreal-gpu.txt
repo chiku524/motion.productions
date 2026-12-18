@@ -1,0 +1,13 @@
+# Route A photoreal (GPU) extras. Install torch FIRST from the CUDA 12.8 index (needed for RTX 50-series):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
+# then:
+#   pip install -r requirements-photoreal-gpu.txt
+-e .
+diffusers>=0.36
+transformers>=4.51
+accelerate>=1.6
+sentencepiece
+ftfy
+safetensors
+huggingface_hub[hf_xet]
+imageio[ffmpeg]
