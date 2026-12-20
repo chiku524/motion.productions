@@ -203,3 +203,15 @@ def test_prep_clean_caption():
     assert m.clean_caption("In this video, the audio has been removed. Waves break on a pebble beach.") \
         == "Waves break on a pebble beach"
     assert m.clean_caption("Join Open Earth for a flight through the Alps.") == ""
+
+
+def test_prep_clean_caption_gear_and_ids():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "prep2", Path(__file__).resolve().parents[1] / "scripts" / "photoreal_finetune_prep.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.clean_caption("Deer grazing at dusk (12345678). Filmed with a Sony NEX FS 100.") == "Deer grazing at dusk"
+    assert m.clean_caption("Moscow traffic - Shot on DJI Mavic - 4K") == "Moscow traffic"

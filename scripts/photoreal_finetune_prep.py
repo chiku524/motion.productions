@@ -189,13 +189,16 @@ class DepthControl:
 BOILERPLATE = re.compile(
     r"(audio (has been|was) removed|music|youtube|copyright|subscribe|join |follow us|licen[cs]e|"
     r"credit|courtesy|video by|footage by|filmed by|uploaded|download|https?://|www\.|@|\bcc[- ]?by\b|"
-    r"public domain|all rights)", re.I)
+    r"public domain|all rights|creative commons|equipment|info:|(filmed|shot|recorded) (with|on)|\bcanon\b|"
+    r"\bsony\b|\bnikon\b|\bdji\b|mavic|phantom|gopro|flycam|mark ii|\b\d+(-\d+)?mm\b|f/\d|\b4k\b|"
+    r"\bin hd\b|please enjoy|happy new year|frames stacked)", re.I)
 
 
 def clean_caption(text: str, max_len: int = 200) -> str:
     """Drop source boilerplate (credits, music, licence, links) and a leading 'search theme: ' prefix."""
     text = re.sub(r"^[a-z][a-z ]{1,30}: ", "", (text or "").strip())
-    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    text = re.sub(r"\s*\(\d{6,}\)", "", text)  # Flickr ids
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\s+-\s+", text) if x.strip()]
     kept = [x for x in sentences if not BOILERPLATE.search(x)]
     out = " ".join(kept).strip(" .")
     if len(out) > max_len:
@@ -218,7 +221,8 @@ def sources_from_dir(src: Path) -> list[tuple[Path, str]]:
             for row in csv.DictReader(fh):
                 title = re.sub(r"\.[a-z0-9]+$", "", re.sub(r"^File:", "", row.get("title", "")), flags=re.I)
                 if not caps.get(row["file"]):
-                    caps[row["file"]] = title.replace("_", " ").strip()
+                    title = title.replace("_", " ").strip()
+                    caps[row["file"]] = clean_caption(title) or title
     out = []
     for p in sorted(src.rglob("*")):
         if p.suffix.lower() in VIDEO_EXT:
