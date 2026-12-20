@@ -99,8 +99,6 @@ def caption_from(title: str, description: str, theme: str, max_len: int = 220) -
     base = re.sub(r"\s+", " ", base).strip(" .")
     if len(base) > max_len:
         base = base[:max_len].rsplit(" ", 1)[0]
-    if theme and theme.lower() not in base.lower():
-        base = f"{theme}: {base}"
     return base
 
 

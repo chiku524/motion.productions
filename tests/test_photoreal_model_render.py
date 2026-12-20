@@ -187,4 +187,19 @@ def test_commons_fetch_filters():
     assert m.pick_derivative([], "orig") == "orig"
     cap = m.caption_from("File:Red_fox_in_snow.webm", "<p>A red fox hunting mice in deep snow.</p>", "fox")
     assert cap == "A red fox hunting mice in deep snow"
-    assert m.caption_from("File:Waves_2019.webm", "", "ocean waves").startswith("ocean waves: Waves 2019")
+    assert m.caption_from("File:Waves_2019.webm", "", "ocean waves") == "Waves 2019"
+
+
+def test_prep_clean_caption():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "prep", Path(__file__).resolve().parents[1] / "scripts" / "photoreal_finetune_prep.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.clean_caption("flowers wind: Tulips moving in the breeze. Music is 'Space Coast' from YouTube's library.") \
+        == "Tulips moving in the breeze"
+    assert m.clean_caption("In this video, the audio has been removed. Waves break on a pebble beach.") \
+        == "Waves break on a pebble beach"
+    assert m.clean_caption("Join Open Earth for a flight through the Alps.") == ""

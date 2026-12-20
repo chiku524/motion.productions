@@ -21,6 +21,7 @@ Sources:
 from __future__ import annotations
 
 import argparse
+import re
 import csv
 import json
 import sys
@@ -30,7 +31,7 @@ from types import SimpleNamespace
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
-VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi"}
+VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".ogv"}
 
 
 # ---------------------------------------------------------------------------
@@ -185,13 +186,39 @@ class DepthControl:
         return out
 
 
+BOILERPLATE = re.compile(
+    r"(audio (has been|was) removed|music|youtube|copyright|subscribe|join |follow us|licen[cs]e|"
+    r"credit|courtesy|video by|footage by|filmed by|uploaded|download|https?://|www\.|@|\bcc[- ]?by\b|"
+    r"public domain|all rights)", re.I)
+
+
+def clean_caption(text: str, max_len: int = 200) -> str:
+    """Drop source boilerplate (credits, music, licence, links) and a leading 'search theme: ' prefix."""
+    text = re.sub(r"^[a-z][a-z ]{1,30}: ", "", (text or "").strip())
+    sentences = [x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
+    kept = [x for x in sentences if not BOILERPLATE.search(x)]
+    out = " ".join(kept).strip(" .")
+    if len(out) > max_len:
+        out = out[:max_len].rsplit(" ", 1)[0]
+    return out
+
+
 def sources_from_dir(src: Path) -> list[tuple[Path, str]]:
     caps: dict[str, str] = {}
     cpath = src / "captions.csv"
+    if not cpath.exists() and (src.parent / "captions.csv").exists():
+        cpath = src.parent / "captions.csv"  # photoreal_fetch_commons.py writes it next to videos/
     if cpath.exists():
         with cpath.open(encoding="utf-8") as fh:
             for row in csv.DictReader(fh):
-                caps[row["file"]] = row["caption"]
+                caps[row["file"]] = clean_caption(row["caption"])
+    apath = cpath.parent / "attribution.csv"
+    if apath.exists():  # Commons titles are the fallback when the description was all boilerplate
+        with apath.open(encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                title = re.sub(r"\.[a-z0-9]+$", "", re.sub(r"^File:", "", row.get("title", "")), flags=re.I)
+                if not caps.get(row["file"]):
+                    caps[row["file"]] = title.replace("_", " ").strip()
     out = []
     for p in sorted(src.rglob("*")):
         if p.suffix.lower() in VIDEO_EXT:
