@@ -100,9 +100,9 @@ videos, not through pixels. The pixels come from footage worth imitating.
 python scripts\photoreal_finetune_prep.py --from-bakeoff output\photoreal_bakeoff output\photoreal_bakeoff_nopal `
     --out data\vace_pilot --registry-colors "json registry exports\motion-registries-2026-02-21.json"
 # 2. Train (DiffSynth-Studio checkout in the same venv: pip install -e C:\dev\DiffSynth-Studio librosa)
-huggingface-cli download Wan-AI/Wan2.1-VACE-1.3B --local-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B
+huggingface-cli download Wan-AI/Wan2.1-VACE-1.3B --local-dir C:\hf\diffsynth\Wan-AI\Wan2.1-VACE-1.3B
 python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_pilot `
-    --model-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B --out models\lora\pilot
+    --model-dir C:\hf\diffsynth\Wan-AI\Wan2.1-VACE-1.3B --out models\lora\pilot
 # 3. Evaluate with the LoRA
 python scripts\photoreal_bakeoff.py --candidates vace13_t2v --lora models\lora\pilot\step-480.safetensors --out output\photoreal_lora_pilot --limit 5
 ```
@@ -135,5 +135,5 @@ python scripts\photoreal_finetune_prep.py --src data\commons_raw\videos --out da
     --registry-colors "json registry exports\motion-registries-2026-02-21.json"
 # 3. Train: one pass per epoch, checkpoints every 200 steps
 python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_real `
-    --model-dir C:\hf\diffsynth\Wan2.1-VACE-1.3B --out models\lora\real --repeat 1 --epochs 4 --save-steps 200
+    --model-dir C:\hf\diffsynth\Wan-AI\Wan2.1-VACE-1.3B --out models\lora\real --repeat 1 --epochs 4 --save-steps 200
 ```
