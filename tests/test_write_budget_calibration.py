@@ -155,6 +155,8 @@ def test_api_request_stops_when_ten_answers_in_a_row_carry_no_rows_written(net, 
 
 
 def test_retry_after_a_5xx_is_charged_again(monkeypatch):
+    # Give both attempts room even during the first minutes of the UTC budget day.
+    monkeypatch.setenv("D1_BUDGET_WEIGHTS", "sound=100")
     monkeypatch.setenv("D1_BUDGET_NAME", "sound")
     monkeypatch.setenv("D1_DAILY_WRITE_BUDGET", "1000")
     wb.reset_budget()
@@ -167,6 +169,8 @@ def test_retry_after_a_5xx_is_charged_again(monkeypatch):
 
 
 def test_retry_after_a_429_refusal_is_not_double_charged(monkeypatch):
+    # Give both attempts room even during the first minutes of the UTC budget day.
+    monkeypatch.setenv("D1_BUDGET_WEIGHTS", "sound=100")
     monkeypatch.setenv("D1_BUDGET_NAME", "sound")
     monkeypatch.setenv("D1_DAILY_WRITE_BUDGET", "1000")
     wb.reset_budget()
