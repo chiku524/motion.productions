@@ -53,7 +53,7 @@ Every push to `main` triggers an automatic deployment via GitHub Actions. To ena
    - `CLOUDFLARE_API_TOKEN` — Create at [Cloudflare API Tokens](https://dash.cloudflare.com/profile/api-tokens). Use **Edit Cloudflare Workers** template, or create a custom token with: **Account** → Cloudflare Workers Scripts Read & Write, Account Settings Read; **Workers R2 Storage** → Object Read & Write; **Workers KV Storage** → Edit; **D1** → Edit. Zone permissions are not required for deploy.
    - `CLOUDFLARE_ACCOUNT_ID` — `10374f367672f4d19db430601db0926b`
 
-2. Push to `main`. The workflow runs `wrangler d1 migrations apply` then `wrangler deploy`.
+2. Before merging, obtain approval and apply any required D1 migrations separately using **D1 migrations (remote)**. The push to `main` tests and deploys the Worker with `SKIP_D1_REMOTE_BATCH=true`. Leave `migrations_pending/` alone.
 
 You can also trigger a deploy manually from **Actions → Deploy to Cloudflare → Run workflow**.
 
@@ -71,7 +71,7 @@ You can also trigger a deploy manually from **Actions → Deploy to Cloudflare �
   - `name_reserve` — used names for uniqueness.
 - **R2** — Bucket for stored video files (`jobs/{id}/video.mp4`).
 - **KV** — Cached learning stats (`learning:stats`, 60s TTL) and **loop config/state** (`loop_config`, `loop_state`) for the webapp and background workers. **Optimization:** We do not use KV *delete* operations (free tier limit: 1000/day). Cache is invalidated by TTL only; GET recomputes when stale.
-  - **KV daily limit:** Cloudflare free tier has a daily read/write limit for KV. If you receive an email that the KV worker reached its daily limit, **loop config save** (e.g. Exploit/Explore percentage, Apply settings) will fail until the limit resets. Reduce write frequency (e.g. fewer loop state saves, or upgrade plan) if you hit this often.
+  - **KV daily limit:** Cloudflare free tier has a daily read/write limit for KV. If you receive an email that the KV worker reached its daily limit, **loop config save** (e.g. Apply settings) will fail until the limit resets. Reduce write frequency (e.g. fewer loop state saves, or upgrade plan) if you hit this often.
 
 ## Prerequisites
 
@@ -221,7 +221,7 @@ The Worker serves the app UI at **https://motion.productions** — prompt input,
 
 ## Workflow: web app + generator bridge
 
-1. **Web app:** Users visit https://motion.productions, enter a prompt and duration, click Generate. A job is created (status: `pending`).
+1. Public job creation is paused. Authorized clients can submit a pending job with `POST /api/jobs`.
 
 2. **Generator bridge:** Run the bridge script locally (or on a server with Python + FFmpeg) to process pending jobs:
    ```bash
@@ -290,19 +290,19 @@ The Worker serves `/.well-known/security.txt` and `/security.txt` with `mailto:s
 
 Run the fleet with Docker Compose — see **[LOCAL_COMPUTE.md](LOCAL_COMPUTE.md)** for setup, profiles, and health checks.
 
-Use this to confirm **Explorer**, **Exploiter**, **Balanced**, **Interpretation**, **Sound**, **Web jobs**, and **Procedural render** are running. The Docker image default CMD is `python scripts/worker_start.py`; which script actually runs is controlled per service by the env var **WORKER_START_SCRIPT** (see below). The three video workflows differ by **prompt choice** (explore / exploit / UI) and **extraction focus** (frame vs window): **2 workers** do per-frame (pure/static) extraction only; **1 worker** does per-window (blended) extraction only. Set **LOOP_EXTRACTION_FOCUS** on each service as below.
+With the free profile, expect Explorer, Balanced, Interpretation, Sound, Web jobs and Procedural render. All video loops use mission prompts. The optional Exploiter adds a second frame worker.
 
 ---
 
 ## 1. Project layout (Docker Compose)
 
-Production setup uses **one Compose service per worker role** (`docker-compose.local.yml`) so each container gets the right **environment** (explore vs exploit vs window, etc.). All Python services build the same **`Dockerfile`** at the **repository root**.
+Production setup uses **one Compose service per worker role** (`docker-compose.local.yml`) so each container gets the right **environment** (frame or window, etc.). All Python services build the same **`Dockerfile`** at the **repository root**.
 
 | Compose service | Role |
 |-----------------|------|
-| `explorer` | Explorer (frame, 100% explore) |
-| `exploiter` | Exploiter (frame, 100% exploit; `--profile loops-full`) |
-| `balanced` | Balanced (window, UI ratio) |
+| `explorer` | Explorer (frame, mission prompts) |
+| `exploiter` | Exploiter (frame, mission prompts; `--profile loops-full`) |
+| `balanced` | Balanced (window, mission prompts) |
 | `interpret` | Interpretation worker only |
 | `sound` | Sound discovery worker only |
 | `webjobs` | Pending job bridge (`generate_bridge`) |
@@ -341,17 +341,17 @@ npx wrangler secret put PROCEDURAL_RENDER_URL
 
 **Reconfiguration summary:** Add **LOOP_EXTRACTION_FOCUS** to each of the 3 video services. No new secrets; only env vars below.
 
-| Service    | LOOP_EXTRACTION_FOCUS | LOOP_EXPLOIT_RATIO_OVERRIDE | LOOP_WORKFLOW_TYPE | What it does |
-|------------|------------------------|-----------------------------|--------------------|--------------|
-| **Explorer**  | `frame` | `0` | `explorer` | Per-frame extraction only (static registry); 100% explore; authentic names. |
-| **Exploiter** | `frame` | `1` | `exploiter` | Per-frame extraction only (static registry); 100% exploit; authentic names. |
-| **Balanced**  | `window` | (do not set) | `main` (optional) | Per-window extraction only (dynamic + narrative + whole-video blends); ratio from UI. |
+| Service    | LOOP_EXTRACTION_FOCUS | LOOP_WORKFLOW_TYPE | What it does |
+|------------|------------------------|--------------------|--------------|
+| **Explorer**  | `frame` | `explorer` | Per-frame extraction only (static registry); mission prompts; authentic names. |
+| **Exploiter** | `frame` | `exploiter` | Per-frame extraction only (static registry); mission prompts; authentic names. |
+| **Balanced**  | `window` | `main` (optional) | Per-window extraction only (dynamic + narrative + whole-video blends); mission prompts. |
 
 **Interpretation** (no video): no LOOP_EXTRACTION_FOCUS; uses `interpret_loop.py` and `API_BASE` only.
 
 ---
 
-## 2. Service 1 — Explorer (frame-focused, 100% explore)
+## 2. Service 1 — Explorer (frame-focused, mission prompts)
 
 | Setting | Value |
 |--------|--------|
@@ -366,7 +366,6 @@ npx wrangler secret put PROCEDURAL_RENDER_URL
 |----------|--------|
 | `API_BASE` | `https://motion.productions` |
 | `LOOP_EXTRACTION_FOCUS` | `frame` |
-| `LOOP_EXPLOIT_RATIO_OVERRIDE` | `0` |
 
 **Optional (for badge):**
 
@@ -374,11 +373,11 @@ npx wrangler secret put PROCEDURAL_RENDER_URL
 |----------|--------|
 | `LOOP_WORKFLOW_TYPE` | `explorer` |
 
-Effect: **Per-frame extraction only** (pure/static registry); 100% **explore** prompts. New values get authentic names. Videos show **Explore** on the site.
+This worker measures individual frames from mission clips.
 
 ---
 
-## 3. Service 2 — Exploiter (frame-focused, 100% exploit)
+## 3. Service 2 — Exploiter (frame-focused, mission prompts)
 
 | Setting | Value |
 |--------|--------|
@@ -393,7 +392,6 @@ Effect: **Per-frame extraction only** (pure/static registry); 100% **explore** p
 |----------|--------|
 | `API_BASE` | `https://motion.productions` |
 | `LOOP_EXTRACTION_FOCUS` | `frame` |
-| `LOOP_EXPLOIT_RATIO_OVERRIDE` | `1` |
 
 **Optional (for badge):**
 
@@ -401,13 +399,13 @@ Effect: **Per-frame extraction only** (pure/static registry); 100% **explore** p
 |----------|--------|
 | `LOOP_WORKFLOW_TYPE` | `exploiter` |
 
-Effect: **Per-frame extraction only** (pure/static registry); 100% **exploit** (known-good prompts). New values get authentic names. Videos show **Exploit** on the site.
+This worker measures individual frames from mission clips.
 
 ---
 
-## 4. Optional — Service 3: Balanced (UI-controlled exploit vs explore)
+## 4. Optional — Service 3: Balanced (window-focused)
 
-This is the **middle** workflow: exploit/explore ratio, delay, and duration come from the **Loop controls** on the motion.productions UI (saved to KV, read via `GET /api/loop/config`). So your slider and “Apply settings” directly control this worker.
+Balanced uses mission prompts and measures changes over time.
 
 | Setting | Value |
 |--------|--------|
@@ -423,7 +421,6 @@ This is the **middle** workflow: exploit/explore ratio, delay, and duration come
 | `API_BASE` | `https://motion.productions` |
 | `LOOP_EXTRACTION_FOCUS` | `window` |
 
-Do **not** set `LOOP_EXPLOIT_RATIO_OVERRIDE` (ratio comes from webapp). Optional: `LOOP_WORKFLOW_TYPE=main` for the **main** badge on the site.
 
 Effect: **Per-window extraction only** (dynamic + narrative + learned_colors, learned_motion, learned_blends). Prompt choice from UI.
 
@@ -493,33 +490,30 @@ Effect: Grows the **static_sound** registry (per-instant pure sounds). Main loop
 
 ## 6. Quick reference (copy-paste)
 
-**Explorer (frame-focused, 100% explore)**
+**Explorer (frame-focused, mission prompts)**
 
 ```env
 API_BASE=https://motion.productions
 LOOP_EXTRACTION_FOCUS=frame
-LOOP_EXPLOIT_RATIO_OVERRIDE=0
 LOOP_WORKFLOW_TYPE=explorer
 LOOP_WORKER_OFFSET_SECONDS=0
 ```
 
-**Exploiter (frame-focused, 100% exploit)**
+**Exploiter (frame-focused, mission prompts)**
 
 ```env
 API_BASE=https://motion.productions
 LOOP_EXTRACTION_FOCUS=frame
-LOOP_EXPLOIT_RATIO_OVERRIDE=1
 LOOP_WORKFLOW_TYPE=exploiter
 LOOP_WORKER_OFFSET_SECONDS=5
 ```
 
-**Balanced (window-focused, UI-controlled)**
+**Balanced (window-focused)**
 
 ```env
 API_BASE=https://motion.productions
 LOOP_EXTRACTION_FOCUS=window
 LOOP_WORKER_OFFSET_SECONDS=10
-# Do not set LOOP_EXPLOIT_RATIO_OVERRIDE — uses webapp Loop controls
 LOOP_WORKFLOW_TYPE=main
 ```
 
@@ -588,7 +582,7 @@ HEALTH_PORT=8080
 ## 8. Verify
 
 1. **Container logs** — `docker compose -f docker-compose.local.yml logs -f explorer` (etc.); each service should show recent logs (e.g. `[1]`, `[2]`, … for loop; `interpreted:` / `backfill:` for interpretation).
-2. **motion.productions** — In **Recent videos** and **Recent activity** you should see new runs with **Explore** and **Exploit** badges (for jobs created after the workflow_type deploy).
+2. **motion.productions** — In **Recent videos** and **Recent activity** you should see new runs from the enabled workers.
 3. **API** — `GET https://motion.productions/api/jobs?status=completed&limit=5` — each job should include `workflow_type` when set. `GET /api/knowledge/for-creation` returns `interpretation_prompts` when the interpretation worker has stored results.
 
 ### 8.1 Verify extraction focus (frame vs window)

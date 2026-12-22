@@ -12,8 +12,8 @@ and ``api_client`` (which enforces the shared daily budget, see ``write_budget.p
                             With ``DISCOVERY_BUMP_FLUSH_INTERVAL_S`` > 0, identities this container already got
                             acknowledged by the Worker (so the D1 row exists and a repost is a pure count bump,
                             1 row each) are held much longer and posted as ONE aggregated ``count_delta`` per key
-                            per bump interval; novel identities still flush on the normal interval. Counts are
-                            never dropped, only merged (the Worker clamps a delta to ``MAX_COUNT_DELTA``).
+                            per bump interval; novel identities still flush on the normal interval. Excess above
+                            the per-request cap stays queued for the next eligible flush.
 * ``LinguisticCoalescer`` - ``linguistic_registry`` bumps merged by (domain, span) with summed counts; unseen
                             spans first; one batched POST per interval.
 * ``InterpretationOutbox``- an interpretation is POSTed only if its prompt AND instruction shape are new locally;
@@ -235,7 +235,7 @@ class DiscoverySpool:
                     if self.bumps_enabled and ident in self._known:
                         self._entries[ident]["known"] = True
                 else:
-                    cur["delta"] = _clamp_delta(cur["delta"] + delta)
+                    cur["delta"] += delta
                     if isinstance(item, dict) and isinstance(cur["item"], dict):
                         fresh = {k: v for k, v in item.items() if k != "count_delta"}
                         cur["item"] = {**cur["item"], **fresh}
@@ -288,7 +288,7 @@ class DiscoverySpool:
         for e in entries:
             item = e["item"]
             if isinstance(item, dict) and e["delta"] > 1:
-                item = {**item, "count_delta": int(e["delta"])}
+                item = {**item, "count_delta": _clamp_delta(e["delta"])}
             if e["cat"] == "narrative":
                 payload.setdefault("narrative", {}).setdefault(e["aspect"] or "themes", []).append(item)
             else:
@@ -324,14 +324,17 @@ class DiscoverySpool:
             size = chunk_size or _max_items()
             with_bumps = self.bumps_due(force)
             order = self.ordered(include_bumps=with_bumps)
-            sent_all = True
+            # Acknowledging a job requires draining held bumps and oversized aggregates too.
+            sent_all = len(order) == len(self._entries) and all(
+                e["delta"] <= MAX_COUNT_DELTA or not isinstance(e["item"], dict) for _, e in order
+            )
             chunks = 0
             idx = 0
             while idx < len(order) and chunks < max_chunks:
                 part = order[idx: idx + size]
                 payload = self._payload([e for _, e in part])
                 last = idx + size >= len(order)
-                if job_id and last:
+                if job_id and last and sent_all:
                     payload["job_id"] = job_id
                 if chunks and pause > 0:
                     time.sleep(pause)
@@ -355,9 +358,17 @@ class DiscoverySpool:
                     processed = max(0, int(resp.get("items_processed") or 0))
                     done = _in_worker_order(part)[: min(processed, n_part)]
                     sent_all = False
-                for ident, _ in done:
-                    self._entries.pop(ident, None)
+                for ident, entry in done:
+                    if isinstance(entry["item"], dict) and entry["delta"] > MAX_COUNT_DELTA:
+                        entry["delta"] -= MAX_COUNT_DELTA
+                        if self.bumps_enabled:
+                            entry["known"] = True
+                    else:
+                        self._entries.pop(ident, None)
                 self._remember([ident for ident, _ in done])
+                # A restart during a later network call must not replay earlier chunks.
+                if idx + n_part < len(order) and len(done) == n_part:
+                    self._save()
                 out["posted"] += len(done)
                 _post_stats["items"] += len(done)
                 _post_stats["requests"] += 1
@@ -446,7 +457,7 @@ class LinguisticCoalescer:
                         "variant_type": it.get("variant_type", "synonym"), "count": cnt,
                     }
                 else:
-                    cur["count"] = _clamp_delta(cur["count"] + cnt)
+                    cur["count"] += cnt
                 n += 1
             self._save()
         return n
@@ -470,11 +481,12 @@ class LinguisticCoalescer:
                 return out
             # unseen spans (a real INSERT, 5 rows) before known ones (a 1-row count bump)
             order = sorted(self._pending.items(), key=lambda kv: (kv[0] in self._seen, -int(kv[1]["count"])))
+            batch_max = min(100, max(1, batch_max))  # Worker slices to LINGUISTIC_BATCH_MAX
             for i in range(0, len(order), batch_max):
                 part = order[i: i + batch_max]
                 try:
                     resp = post(api_base, "POST", "/api/linguistic-registry/batch",
-                                data={"items": [e for _, e in part]}, timeout=30)
+                                data={"items": [{**e, "count": _clamp_delta(e["count"])} for _, e in part]}, timeout=30)
                 except WriteBudgetSkipped:
                     out["skipped"] = "budget"
                     break
@@ -482,10 +494,15 @@ class LinguisticCoalescer:
                     logger.warning("linguistic flush failed (%s): %s", e.status_code, e)
                     out["skipped"] = f"error:{e.status_code}"
                     break
-                for k, _ in part:
-                    self._pending.pop(k, None)
+                for k, entry in part:
+                    if entry["count"] > MAX_COUNT_DELTA:
+                        entry["count"] -= MAX_COUNT_DELTA
+                    else:
+                        self._pending.pop(k, None)
                     if len(self._seen) < self.SEEN_CAP:
                         self._seen.add(k)
+                if i + batch_max < len(order):
+                    self._save()
                 out["inserted"] += int((resp or {}).get("inserted", 0))
                 out["updated"] += int((resp or {}).get("updated", 0))
             if out["skipped"] is None:
@@ -603,6 +620,7 @@ class InterpretationOutbox:
             if not self.due(force):
                 out["queued"] = len(self._outbox)
                 return out
+            batch_max = min(50, max(1, batch_max))  # Worker slices to INTERPRET_BATCH_MAX
             while self._outbox:
                 part = self._outbox[:batch_max]
                 try:
@@ -615,6 +633,8 @@ class InterpretationOutbox:
                     out["skipped"] = f"error:{e.status_code}"
                     break
                 del self._outbox[: len(part)]
+                if self._outbox:
+                    self._save()
                 out["inserted"] += int((resp or {}).get("inserted", 0))
             if out["skipped"] is None:
                 self._last_flush = self.clock()

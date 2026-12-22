@@ -436,3 +436,56 @@ def test_spool_cap_drops_held_count_bumps_before_novel_items(monkeypatch):
     s.add({"static_colors": [color("old", count_delta=9), color("new1")], "narrative": {"mood": [{"key": "n1"}]}})
     keys = sorted(e["item"]["key"] for e in s._entries.values())
     assert keys == ["n1", "new1"]  # the known key's count bump went first; both novel discoveries survive
+
+
+def test_discovery_overflow_survives_restart_and_budget_denial():
+    spool = wbuf.DiscoverySpool("test")
+    spool.add({"static_colors": [color("a", count_delta=990), color("a", count_delta=30)]})
+    post = Poster()
+    result = spool.flush("api", poster=post, job_id="j")
+    assert result["deferred"] == 1 and not result["job_id_sent"]
+    assert "job_id" not in post.calls[0][1]
+    post.fail = api_client.WriteBudgetSkipped("wait", status_code=503, path="/")
+    assert spool.flush("api", poster=post)["skipped"] == "budget"
+    post.fail = None
+    assert wbuf.DiscoverySpool("test").flush("api", poster=post, job_id="j")["job_id_sent"]
+    assert [item["count_delta"] for _, item in posted_items(post)] == [1000, 20]
+
+
+def test_linguistic_overflow_survives_restart():
+    buf = wbuf.LinguisticCoalescer("test")
+    buf.add([ling("dusk", count=800), ling("dusk", count=700)])
+    post = Poster()
+    assert buf.flush("api", poster=post)["queued"] == 1
+    assert wbuf.LinguisticCoalescer("test").flush("api", poster=post)["queued"] == 0
+    assert [item["count"] for _, item in posted_items(post)] == [1000, 500]
+
+
+@pytest.mark.parametrize("linguistic", [False, True])
+def test_restart_during_second_request_keeps_only_unacknowledged_items(linguistic):
+    cls = wbuf.LinguisticCoalescer if linguistic else wbuf.DiscoverySpool
+    buf = cls("test")
+    buf.add([ling("a"), ling("b")] if linguistic else {"static_colors": [color("a"), color("b")]})
+    post = Poster()
+
+    def interrupted(*args, **kwargs):
+        if post.calls:
+            raise KeyboardInterrupt
+        return post(*args, **kwargs)
+
+    with pytest.raises(KeyboardInterrupt):
+        buf.flush("api", poster=interrupted, **({"batch_max": 1} if linguistic else {"chunk_size": 1}))
+    cls("test").flush("api", poster=post)
+    assert [item.get("span", item.get("key")) for _, item in posted_items(post)] == ["a", "b"]
+
+
+def test_client_respects_worker_batch_limits():
+    post = Poster()
+    outbox = wbuf.InterpretationOutbox("test")
+    for i in range(51):
+        outbox.record(f"prompt {i}", instr(colors=[f"color{i}"]))
+    outbox.flush("api", poster=post, batch_max=200)
+    buf = wbuf.LinguisticCoalescer("test")
+    buf.add([ling(f"span{i}") for i in range(101)])
+    buf.flush("api", poster=post, batch_max=200)
+    assert [len(body["items"]) for _, body in post.calls] == [50, 1, 100, 1]
