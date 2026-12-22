@@ -137,3 +137,25 @@ python scripts\photoreal_finetune_prep.py --src data\commons_raw\videos --out da
 python scripts\photoreal_finetune_train.py --diffsynth C:\dev\DiffSynth-Studio --data data\vace_real `
     --model-dir C:\hf\diffsynth\Wan-AI\Wan2.1-VACE-1.3B --out models\lora\real --repeat 1 --epochs 4 --save-steps 200
 ```
+
+### Recovering after an interrupted local LoRA run
+
+Use the GPU virtual environment with DiffSynth and safetensors installed. Choose the most recent
+intact step from the intended run. Keep its training_args.json, metadata and original files in place.
+Use a fresh output path outside the original run. Check for an active trainer before launching.
+
+```powershell
+.\.venv-gpu\Scripts\python.exe scripts\photoreal_recover.py --diffsynth C:\dev\DiffSynth-Studio `
+    --checkpoint models\lora\real\step-1200.safetensors --out models\lora\real-recovery --dry-run
+```
+
+Remove `--dry-run` to start. Recovery loads LoRA weights only. Adam moments, warmup and shuffle
+restart. The partial pass samples without replacement from the full dataset because the previous
+order is unknown. This can repeat or omit individual examples. The total remaining step count is
+preserved. For 423 examples and four passes, step 1200 leaves 492 updates, including 128 updates
+lost between the last save and step 1328. The new run saves every 50 steps and at the end.
+
+Check `training.log` for the loaded LoRA key count and any key mismatch. The new files start at
+local step zero, so the final file in this example is `step-492.safetensors`. If interrupted again,
+use a checkpoint from the recovery directory and a new output directory. Keep the earlier directories.
+Evaluate against the base model and earlier checkpoints before considering deployment.
