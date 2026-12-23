@@ -16,6 +16,7 @@ and `scripts/photoreal_bakeoff.py` (the harness). Prompts: `config/photoreal_bak
 
 | Name | Model | How the guide is used | Download |
 | --- | --- | --- | --- |
+| `vace13_auto` (default) | Wan 2.1 VACE 1.3B | Scene-aware text with optional background depth and adaptive grading | 19 GB |
 | `vace13_t2v` | Wan 2.1 VACE 1.3B | Not used; registry-built prompt only (baseline) | 19 GB |
 | `vace13_layout` | Wan 2.1 VACE 1.3B | Softened guide as VACE control video | shares the above |
 | `wan13_v2v` | Wan 2.1 T2V 1.3B | Denoise starting from the softened guide (strength 0.8) | 29 GB |
@@ -58,6 +59,18 @@ Models download to the Hugging Face cache (`%USERPROFILE%\.cache\huggingface`). 
 
 ## Run
 
+The default in this harness uses the original Wan VACE weights and rejects LoRA adapters.
+It leaves the production renderer unchanged. To compare it with the prior text-only settings
+using the same guides, put one description per line in `prompts.txt` and run
+
+```powershell
+python scripts/photoreal_bakeoff.py --candidates vace13_t2v,vace13_auto --prompts prompts.txt --width 832 --height 480 --frames 81 --fps 16 --steps 30 --seed 137 --out output/paired-480
+```
+
+Resume with the identical command. Choose a fresh output folder when changing prompts, order,
+settings or code. The resume check uses the candidate and clip folder name. Runs containing
+`vace13_auto` default to `output/photoreal_auto`. Other examples follow.
+
 ```powershell
 # Small models, all 20 prompts (resumable; re-run the same command after a stop)
 python scripts\photoreal_bakeoff.py --candidates vace13_t2v,vace13_layout,wan13_v2v
@@ -65,10 +78,52 @@ python scripts\photoreal_bakeoff.py --candidates vace13_t2v,vace13_layout,wan13_
 python scripts\photoreal_bakeoff.py --candidates vace14_layout --limit 4
 ```
 
-Output goes to `output\photoreal_bakeoff\`: per prompt a folder with `guide.mp4`, `<candidate>.mp4`
+These explicit candidates default to `output/photoreal_bakeoff`. Each prompt gets `guide.mp4`, `<candidate>.mp4`
 (colour matched), `<candidate>_raw.mp4` and `compare_<candidate>.mp4` (guide left, result right), plus
 `results.md` / `results.json` with render time, seconds of render per second of video, peak VRAM and
 palette drift.
+
+### Automatic scene control
+
+* `src/photoreal/scene_control.py` keeps the description first and adds compatible framing,
+  action and lighting cues. Separate negative clauses with commas, as in “a lighthouse in
+  a storm, no rain”. This is an English keyword planner with a limited scene vocabulary.
+* Automatic rendering saves the actual prompt, additional exclusions, camera, route, strength
+  and exposure in `plan.json`. The shared `prompt.json` describes the original guide and baseline.
+* The default is text only. Urban roads use perspective at 0.50 and wide forest views or
+  forest walks use trunks at 0.35. These guides omit subject silhouettes and are saved as
+  `structure_auto.mp4`. Close-ups, aerial views, running subjects and underwater scenes
+  bypass depth. Use `--cond-scale 0` to disable depth or a positive value to override its
+  strength on eligible scenes.
+* At default fidelity the automatic grade uses a single Lab curve across the clip, with
+  bounded midtone adjustment, compression of broad highlights and limited colour transfer.
+  Low-key shots skip the midtone adjustment. Use `--match 0` to bypass grading or
+  `--fidelity 1` for the original full palette transfer. The CPU preview tool reads
+  `plan.json` and regrades the compressed raw video, so small encoding differences are expected.
+* Palette drift now accumulates in float64. Recompute older measurements before comparing long
+  clips. Lower drift means closer average guide colour and says little about motion or realism.
+
+### Local 480p validation (2026-12-22)
+
+Eight prompts, seed 137, 30 steps, 832×480, 81 frames at 16 fps, no adapters.
+The matched pairs shared identical guide files. The test used the rainy neon street,
+misty forest walk, volcanic surf, fox in snow, coffee pour, storm lighthouse, aerial autumn
+river and underwater reef from the prompt set, in that order. The street and forest used
+background depth. The other six stayed text-only. Peak GPU allocation on the three retries
+was 13.32 GB on a 16 GB RTX 5060 Ti.
+
+The street gained visible buildings and reflections, the walker became easier to see and
+the lighthouse gained storm clouds. The coffee stream reached visible liquid. A second
+prompt pass addressed the missing foreground rocks, obscured legs and horizontal reef bands.
+Snow still hides some paw contact and the aerial river is too straight. Five final clips
+were regraded from encoded raw renders after adjusting the highlight curve.
+
+On the same updated raw frames sampled every fourth pixel along both axes, the new grade
+reduced the mean share of near-white pixels (Rec.709 luma ≥250/255) from 1.50% to 0.03%.
+Very dark pixels (<16/255) increased from 19.07% to 23.11%, and mean Lab distance to the
+guide rose from 15.19 to 22.93. Highlight compression cannot recover missing texture.
+These are development examples with one seed. Prompt and depth changes were tested together,
+so this comparison cannot isolate the contribution of depth.
 
 ## What to judge
 

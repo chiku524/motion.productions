@@ -209,7 +209,10 @@ def mean_lab_distance(a: np.ndarray, b: np.ndarray) -> float:
     """Distance between clip-average Lab colours: a cheap 'did the palette survive' score."""
     axes_a = tuple(range(np.asarray(a).ndim - 1))
     axes_b = tuple(range(np.asarray(b).ndim - 1))
-    return float(np.linalg.norm(_srgb_to_lab(a).mean(axis=axes_a) - _srgb_to_lab(b).mean(axis=axes_b)))
+    # A five-second 480p clip already exceeds 32 million pixels. Accumulating
+    # their Lab values in float32 can substantially bias the reported drift.
+    return float(np.linalg.norm(_srgb_to_lab(a).mean(axis=axes_a, dtype=np.float64)
+                                - _srgb_to_lab(b).mean(axis=axes_b, dtype=np.float64)))
 
 
 def snap_num_frames(n: int) -> int:
@@ -343,6 +346,11 @@ class ModelRunner:
                     torch.cuda.empty_cache()
                     pipe = _load()
         else:
+            # Wan VACE encodes conditioning video (even for text-only clips)
+            # before the transformer runs. Offload T5 before this first VAE pass
+            # to avoid simultaneous encoder + video activations on 16 GB cards.
+            if cand.model_id == CANDIDATES["vace13_t2v"].model_id:
+                pipe.model_cpu_offload_seq = "text_encoder->vae->transformer->transformer_2"
             pipe.enable_model_cpu_offload()
         try:
             pipe.vae.enable_tiling()
@@ -360,6 +368,7 @@ class ModelRunner:
         num_frames: int,
         steps: int,
         seed: int,
+        exclusions: str = "",
         progress: Callable[[int, int], None] | None = None,
     ) -> tuple[np.ndarray, dict[str, Any]]:
         from PIL import Image
@@ -369,7 +378,8 @@ class ModelRunner:
         gen = torch.Generator(device="cpu").manual_seed(int(seed))
         frames = [Image.fromarray(f) for f in control[:num_frames]]
         kw: dict[str, Any] = dict(
-            prompt=prompt, negative_prompt=NEGATIVE_PROMPT, height=height, width=width,
+            prompt=prompt, negative_prompt=", ".join(filter(None, (NEGATIVE_PROMPT, exclusions))),
+            height=height, width=width,
             num_inference_steps=steps, guidance_scale=5.0, generator=gen, output_type="np",
         )
         if self.cand.mode == "v2v":

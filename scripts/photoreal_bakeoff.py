@@ -8,6 +8,7 @@ For each prompt it renders a procedural guide clip (CPU), then each candidate mo
 Runs resume: finished clips are skipped, so it can be stopped and restarted.
 
 Examples:
+  python scripts/photoreal_bakeoff.py --limit 2  # automatic base model with selective depth
   python scripts/photoreal_bakeoff.py --check
   python scripts/photoreal_bakeoff.py --candidates vace13_t2v,vace13_layout,wan13_v2v --limit 20
   python scripts/photoreal_bakeoff.py --candidates vace14_layout --limit 4
@@ -22,6 +23,7 @@ import re
 import shutil
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from types import SimpleNamespace
@@ -30,6 +32,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROMPTS = ROOT / "config" / "photoreal_bakeoff_prompts.txt"
+AUTO = "vace13_auto"
 
 
 def _slug(s: str) -> str:
@@ -129,6 +132,7 @@ def write_report(out: Path, results: list[dict]) -> None:
 
 
 def main() -> int:
+    from src.photoreal.scene_control import grade_scene, plan_scene
     from src.photoreal.structure_guide import render_structure_guide
     from src.photoreal.model_render import (
         CANDIDATES, build_model_prompt, color_match, guide_to_layout, mean_lab_distance,
@@ -136,11 +140,11 @@ def main() -> int:
     )
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--candidates", default="vace13_t2v,vace13_layout,wan13_v2v",
-                    help="comma list from: " + ", ".join(CANDIDATES))
+    ap.add_argument("--candidates", default=AUTO,
+                    help="comma list from: " + ", ".join([AUTO, *CANDIDATES]))
     ap.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS)
     ap.add_argument("--limit", type=int, default=20)
-    ap.add_argument("--out", type=Path, default=ROOT / "output" / "photoreal_bakeoff")
+    ap.add_argument("--out", type=Path, help="fresh folder per experiment, reusable to resume")
     ap.add_argument("--width", type=int, default=832)
     ap.add_argument("--height", type=int, default=480)
     ap.add_argument("--fps", type=int, default=16)
@@ -169,14 +173,16 @@ def main() -> int:
         return check_env(args)
 
     names = [n.strip() for n in args.candidates.split(",") if n.strip()]
-    unknown = [n for n in names if n not in CANDIDATES]
+    unknown = [n for n in names if n not in CANDIDATES and n != AUTO]
+    if AUTO in names and args.lora:
+        ap.error("vace13_auto uses the original base. Select an explicit candidate to test adapters.")
     if unknown:
         print("unknown candidates:", unknown)
         return 2
     num_frames = snap_num_frames(args.frames)
     seconds = (num_frames - 1) / args.fps
     prompts = load_prompts(args.prompts)[: args.limit]
-    out = args.out
+    out = args.out or ROOT / "output" / ("photoreal_auto" if AUTO in names else "photoreal_bakeoff")
     out.mkdir(parents=True, exist_ok=True)
     results_path = out / "results.json"
     results: list[dict] = json.loads(results_path.read_text("utf-8")) if results_path.exists() else []
@@ -206,13 +212,15 @@ def main() -> int:
 
     # 2) Models, one candidate loaded at a time
     for name in names:
-        cand = CANDIDATES[name]
+        auto = name == AUTO
+        cand = CANDIDATES["vace13_t2v" if auto else name]
         if args.cond_scale is not None and cand.mode in ("layout", "depth"):
             cand.kwargs["conditioning_scale"] = args.cond_scale
         todo = [(d, m) for d, m in clips if (name, d.name) not in done]
         if not todo:
             continue
-        print(f"\n=== {name}: {cand.description} ({len(todo)} clips) ===")
+        description = "Original VACE base, automatic scene planning" if auto else cand.description
+        print(f"\n=== {name}: {description} ({len(todo)} clips) ===")
         try:
             from src.photoreal.model_render import ModelRunner
 
@@ -224,16 +232,37 @@ def main() -> int:
             write_report(out, results)
             continue
         for d, meta in todo:
-            prompt = build_model_prompt(meta["user_prompt"], SimpleNamespace(
+            spec = SimpleNamespace(
                 shot_type=meta.get("shot"), camera_motion=meta.get("camera"),
-                lighting_preset=meta.get("lighting"), palette_colors=meta.get("palette")),
-                palette_words=(args.palette_words or palette_words_for_fidelity(args.fidelity))
-                and not args.no_palette_words)
+                lighting_preset=meta.get("lighting"), palette_colors=meta.get("palette"),
+                setting=meta.get("setting"))
+            words = (args.palette_words or palette_words_for_fidelity(args.fidelity)) and not args.no_palette_words
+            plan = plan_scene(meta["user_prompt"], spec, palette_words=words) if auto else None
+            prompt = plan.prompt if plan else build_model_prompt(meta["user_prompt"], spec, palette_words=words)
             guide = read_video(d / "guide.mp4")
             if len(guide) < num_frames:
                 guide = np.concatenate([guide, np.repeat(guide[-1:], num_frames - len(guide), 0)])
             guide = guide[:num_frames]
-            if cand.mode == "depth":
+            if plan:
+                # Both paths share the same VACE pipeline. Reset routing on every clip.
+                scale = plan.depth_scale if args.cond_scale is None else args.cond_scale
+                use_depth = plan.mode == "depth" and scale > 0
+                runner.cand = replace(cand, mode="depth", kwargs={"conditioning_scale": scale}) if use_depth else cand
+                if use_depth:
+                    spec.camera_motion = plan.camera
+                    control = render_structure_guide(plan.structure_prompt, spec, width=args.width,
+                                                     height=args.height, num_frames=num_frames, fps=args.fps,
+                                                     draw_subject=False)
+                    write_video(d / "structure_auto.mp4", control, args.fps)
+                else:
+                    control = guide
+                reason = "disabled by --cond-scale" if plan.depth_scale and not use_depth else plan.reason
+                decision = dict(prompt=prompt, exclusions=plan.exclusions, mode=runner.cand.mode, exposure=plan.exposure,
+                                depth_scale=scale if use_depth else 0, reason=reason, camera=plan.camera,
+                                seed=args.seed, steps=args.steps, frames=num_frames, fps=args.fps,
+                                width=args.width, height=args.height, fidelity=args.fidelity, match=args.match)
+                (d / "plan.json").write_text(json.dumps(decision, indent=2), encoding="utf-8")
+            elif cand.mode == "depth":
                 spath = d / ("structure_nosubj.mp4" if args.no_subject else "structure.mp4")
                 if spath.exists():
                     control = read_video(spath)[:num_frames]
@@ -250,14 +279,18 @@ def main() -> int:
                 raw, stats = runner.render(
                     prompt, control, width=args.width, height=args.height,
                     num_frames=num_frames, steps=args.steps, seed=args.seed,
+                    exclusions=plan.exclusions if plan else "",
                     progress=lambda i, n: print(f"\r  {d.name}: step {i}/{n}", end="", flush=True),
                 )
                 print()
-                matched = color_match(raw, guide, strength=args.match, fidelity=args.fidelity)
+                if plan:
+                    matched = grade_scene(raw, guide, plan.exposure, strength=args.match, fidelity=args.fidelity)
+                else:
+                    matched = color_match(raw, guide, strength=args.match, fidelity=args.fidelity)
                 write_video(d / f"{name}_raw.mp4", raw, args.fps)
                 write_video(d / f"{name}.mp4", matched, args.fps)
                 n = min(len(matched), len(guide))
-                left = control if cand.mode == "depth" else guide
+                left = control if runner.cand.mode == "depth" else guide
                 n = min(n, len(left))
                 write_video(d / f"compare_{name}.mp4", np.concatenate([left[:n], matched[:n]], axis=2), args.fps)
                 r = {"candidate": name, "clip": d.name, "status": "ok", "video_seconds": round(seconds, 2),
@@ -273,7 +306,7 @@ def main() -> int:
         runner.close()
     write_report(out, results)
     print("\nreport:", out / "results.md")
-    return 0
+    return int(any(r.get("status") != "ok" for r in results if r.get("candidate") in names))
 
 
 if __name__ == "__main__":
