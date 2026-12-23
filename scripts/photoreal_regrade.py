@@ -10,6 +10,7 @@ fidelity_<candidate>.mp4: guide | f=0 (realism) | f=0.5 | f=1 (exact registry co
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -20,8 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main() -> int:
     sys.path.insert(0, str(ROOT))
-    from scripts.photoreal_bakeoff import read_video, write_video
+    from scripts.photoreal_bakeoff import AUTO, read_video, write_video
     from src.photoreal.model_render import color_match, mean_lab_distance
+    from src.photoreal.scene_control import grade_scene
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
@@ -38,11 +40,15 @@ def main() -> int:
         n = min(len(raw), len(guide))
         panels = [guide[:n]]
         scores = []
+        name = raw_path.name[: -len("_raw.mp4")]
+        plan = json.loads((raw_path.parent / "plan.json").read_text("utf-8")) if name == AUTO else None
         for f in levels:
-            g = color_match(raw[:n], guide[:n], fidelity=f)
+            if plan:
+                g = grade_scene(raw[:n], guide[:n], plan["exposure"], strength=plan.get("match"), fidelity=f)
+            else:
+                g = color_match(raw[:n], guide[:n], fidelity=f)
             panels.append(g)
             scores.append(f"f={f:g}: {mean_lab_distance(g, guide[:n]):.1f}")
-        name = raw_path.name[: -len("_raw.mp4")]
         out = raw_path.parent / f"fidelity_{name}.mp4"
         write_video(out, np.concatenate(panels, axis=2), args.fps)
         print(f"{out}  palette drift {', '.join(scores)}")
