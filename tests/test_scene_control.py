@@ -29,9 +29,9 @@ def test_prompt_overrides_lighting_defaults(prompt, exposure, expected):
 
 
 @pytest.mark.parametrize("prompt,depth", [
-    ("Neon city street at night", .50),
-    ("A woman walks in a forest", .35),
-    ("Wide shot of a forest", .35),
+    ("Neon city street at night", 0),
+    ("A woman walks in a forest", .25),
+    ("Wide shot of a forest", 0),
     ("A fox trotting in a pine forest", 0),
     ("Close-up of a cafe on a street", 0),
     ("Aerial view of city streets", 0),
@@ -80,7 +80,7 @@ def test_neutral_shadows_and_highlights():
 
 def test_auto_resets_depth_for_following_clip(monkeypatch, tmp_path):
     prompts = tmp_path / "prompts.txt"
-    prompts.write_text("Neon street at night\nClose-up of a cup\n", encoding="utf-8")
+    prompts.write_text("Neon alley at night\nClose-up of a cup\n", encoding="utf-8")
     calls = []
 
     class Runner:
@@ -90,7 +90,7 @@ def test_auto_resets_depth_for_following_clip(monkeypatch, tmp_path):
 
         def render(self, prompt, control, **kw):
             calls.append((self.cand.mode, self.cand.kwargs.get("conditioning_scale")))
-            return control.copy(), {"render_seconds": 1, "peak_vram_gb": 1}
+            return np.random.default_rng(3).integers(0,200,control.shape,dtype=np.uint8), {"render_seconds": 1, "peak_vram_gb": 1}
 
         def close(self):
             pass
@@ -102,7 +102,7 @@ def test_auto_resets_depth_for_following_clip(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", ["bake", "--prompts", str(prompts), "--out", str(tmp_path),
                                      "--frames", "5", "--width", "48", "--height", "32"])
     assert bake.main() == 0
-    assert calls == [("depth", .5), ("t2v", None)]
+    assert calls == [("depth", .30), ("t2v", None)]
     assert len(json.loads((tmp_path / "results.json").read_text())) == 2
     assert len(list(tmp_path.glob("*/plan.json"))) == 2
 
@@ -140,7 +140,7 @@ def test_adaptive_grade_keeps_color_order_and_interpolates():
 def test_depth_uses_positive_environment_only():
     from src.photoreal.structure_guide import layout_from_prompt
 
-    for prompt, expected in [("A boulevard, no pan", "street"), ("Wide shot of woodland, no streets", "forest")]:
+    for prompt, expected in [("An alley, no pan", "street"), ("Wide shot of a woodland trail, no streets", "forest")]:
         plan = plan_scene(prompt, spec())
         layout = layout_from_prompt(plan.structure_prompt, spec())
         assert plan.mode == "depth" and layout.ground == expected and layout.camera == "static"

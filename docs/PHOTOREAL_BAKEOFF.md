@@ -69,7 +69,8 @@ python scripts/photoreal_bakeoff.py --candidates vace13_t2v,vace13_auto --prompt
 
 Resume with the identical command. Choose a fresh output folder when changing prompts, order,
 settings or code. The resume check uses the candidate and clip folder name. Runs containing
-`vace13_auto` default to `output/photoreal_auto`. Other examples follow.
+`vace13_auto` default to `output/photoreal_quality`. For a single-seed comparison add
+`--retries 0` and leave previews disabled. Other examples follow.
 
 ```powershell
 # Small models, all 20 prompts (resumable; re-run the same command after a stop)
@@ -90,8 +91,9 @@ palette drift.
   a storm, no rain”. This is an English keyword planner with a limited scene vocabulary.
 * Automatic rendering saves the actual prompt, additional exclusions, camera, route, strength
   and exposure in `plan.json`. The shared `prompt.json` describes the original guide and baseline.
-* The default is text only. Urban roads use perspective at 0.50 and wide forest views or
-  forest walks use trunks at 0.35. These guides omit subject silhouettes and are saved as
+* The default is text only. Confined alleys use perspective at 0.30 and forest paths or
+  walks use trunks at 0.25. Crossings, pans, snow and waterfalls skip depth.
+  These guides omit subject silhouettes and are saved as
   `structure_auto.mp4`. Close-ups, aerial views, running subjects and underwater scenes
   bypass depth. Use `--cond-scale 0` to disable depth or a positive value to override its
   strength on eligible scenes.
@@ -103,7 +105,51 @@ palette drift.
 * Palette drift now accumulates in float64. Recompute older measurements before comparing long
   clips. Lower drift means closer average guide colour and says little about motion or realism.
 
-### Local 480p validation (2026-12-22)
+### Automatic checks and bounded retries
+
+The experimental automatic candidate checks graded frames before MP4 encoding.
+It flags very dark clips (more than 80% of sampled luma below 16 unless explicitly
+low-key), excessive whites, blank or frozen frames, abrupt brightness jumps and
+repeated horizontal or vertical edges. Regular architecture, flashing lights and
+intentional darkness can trigger false alarms.
+
+* `--subject-check auto` uses cached TorchVision SSDLite weights on CPU when available.
+  `required` allows downloading the official weights and fails the render if the detector
+  cannot load for a supported subject. `off` skips detection. Up to five frames are tested
+  for people or cars at confidence 0.30, with square crops for missed wide-frame detections.
+  A single frame meeting the requested minimum count is enough. This cannot establish
+  identity, exact counts, direction, attachment or continuous visibility. Null detections
+  in the report mean no detector ran.
+* `--retries 1` is the default. Choose 0 through 3. A flagged render gets a new seed,
+  corrective prompt cues and text-only conditioning. Each retry costs another full
+  render. Selection minimizes the sum of heuristic penalties, keeps the earlier attempt
+  on ties and stops at zero. Failed retries retain a valid earlier render. Check
+  `quality_status` separately from render success. A completed clip marked `review`
+  still has flags and is listed under **Needs review** in `results.md`.
+* `--preview-seeds 2` through `4` optionally screens consecutive seeds with up to 17
+  frames and 12 steps each. The best preview seed gets a fresh full render. Retries
+  start after the preview range. The default of 1 skips screening. Short previews
+  may differ substantially from the full clip.
+* `plan.json` records requested and selected seeds, scores, prompts and attempt history.
+  Retried shots retain graded `attempt_0.mp4`, `attempt_1.mp4` and so on. The regular raw
+  and graded filenames refer to the selection. Reported generation time includes
+  successful previews and retries. Use a fresh directory when changing settings.
+
+### Quality validation (2026-12-24)
+
+Eight development prompts from the earlier depth study used identical procedural guides,
+seeds 137 and 911, 81 frames at 16 fps, 832×480 and 30 steps. The original VACE base
+rendered 16 initial clips and six retries. The first batch used whole-frame detection.
+Rechecking missed detections on its encoded attempts with the final square-crop fallback
+avoided two retries in replay. The second batch used the fallback during generation.
+
+The previous automatic settings cleared the checks on 8/16 saved clips. The new first
+attempts cleared 12/16 and the final selection cleared 13/16. A taxi retry changed
+the selected seed from 911 to 912. Both lantern clips and one two-hiker clip still
+needed review. These are in-sample heuristic checks, with the earlier clips evaluated
+after encoding. They do not measure human preference or generalization.
+
+### Earlier local 480p validation (2026-12-22)
 
 Eight prompts, seed 137, 30 steps, 832×480, 81 frames at 16 fps, no adapters.
 The matched pairs shared identical guide files. The test used the rainy neon street,

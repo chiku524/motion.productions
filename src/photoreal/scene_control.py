@@ -21,6 +21,8 @@ class RenderPlan:
     camera: str
     exclusions: str
     structure_prompt: str
+    subject: str = ""
+    count: int = 1
 
     @property
     def mode(self) -> str:
@@ -65,10 +67,32 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     light = str(getattr(spec, "lighting_preset", "") or "")
     dark = has(r"silhouette[s]?|low[ -]key|noir|dark room|near darkness|underexposed")
     parts = [text]
+    crossing = has(r"cross|crosses|crossing") and street
+    people = has(r"person|people|woman|man|pedestrians?|cyclists?|hikers?|walkers?|runners?")
+    car = has(r"cars?|taxis?|cabs?")
+    subject = "person" if people else "car" if car else ""
+    count = 2 if has(r"(?:two|2) (?:people|pedestrians|hikers|cyclists|cars|taxis)") else 1
+    if count == 2 and subject:
+        parts.append("exactly two separate subjects in view, both clearly visible")
+    if crossing and (people or car) and not (aerial or close):
+        if not has(r"front view|rear view|from behind|pov|first.person"):
+            parts.append("side view across the road, visible lateral movement through the frame")
+        if people:
+            parts.append("pedestrians step off the curb and walk across the road in the foreground")
+        negatives.append("empty road")
+    if has(r"walks? away|walking away") and not close:
+        parts.append("rear view, walking into the distance, continuous steps")
+    if has("lantern") and people and not dark and not excluded("light|glow"):
+        parts.append("warm lantern light reveals the walker and the ground around their feet")
+    if has("bicycle bell") and not has("detached|loose|unmounted") and not excluded("handlebars?"):
+        parts.append("bell attached to the bicycle handlebar beside the grip")
+    if has("waterfall"):
+        parts.append("flowing water falls into a pool, fine spray and ripples")
+        negatives.extend(["horizontal stripes", "scan lines", "grid pattern"])
 
     if not (aerial or wide or has(r"close[ -]?up|macro|portrait|medium shot|pov|first.person")):
-        if urban and not close and shot in ("medium", "wide", "") and not excluded("buildings?|facades?"):
-            parts.append("street-level wide view down the road, building facades visible on both sides")
+        if urban and not crossing and not close and shot in ("medium", "wide", "") and not excluded("buildings?|facades?"):
+            parts.append("street-level wide view, varied building facades and realistic street detail")
         elif wildlife and not close and shot in ("medium", ""):
             parts.append("wildlife footage, side view, the entire animal and its moving legs visible")
         elif (walking or running) and not close and shot in ("medium", ""):
@@ -129,18 +153,37 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     # The procedural guide only models street perspective and forest trunks well.
     # Avoid silhouette masks, which can replace moving subjects with rigid shapes.
     scale, reason = 0.0, "no reliable structural prior"
-    if close or aerial or water or running or camera == "explicit" or has(r"indoors?|kitchen|interior"):
+    if (
+        close
+        or aerial
+        or water
+        or running
+        or crossing
+        or camera in ("explicit", "pan")
+        or has(
+            r"indoors?|kitchen|interior|snow\w*|waterfalls?|rivers?|lakes?|streams?|waves?|traffic|trams?"
+        )
+    ):
         reason = "preserve subject framing or requested camera move"
-    elif urban and not excluded("buildings?|facades?"):
-        scale, reason = 0.50, "street perspective"
-    elif woods and (wide or walking):
-        scale, reason = 0.35, "forest background"
+    elif urban and has(r"alley(?:way)?s?") and not excluded("buildings?|facades?"):
+        scale, reason = 0.30, "confined alley"
+    elif woods and not street and (walking or has(r"paths?|trails?|footpaths?")):
+        scale, reason = 0.25, "forest path"
     # Normalize synonyms for the narrower structure renderer. Keep movement
     # cues, but prevent negative clauses from steering the background or pan.
     structure = re.sub(r"\b(?:avenues?|boulevards?)\b", "street", positive)
     structure = re.sub(r"\bwoodland\b", "forest", structure)
-    return RenderPlan(", ".join(p for p in parts if p), exposure, scale, reason, camera,
-                      ", ".join(negatives), structure)
+    return RenderPlan(
+        ", ".join(p for p in parts if p),
+        exposure,
+        scale,
+        reason,
+        camera,
+        ", ".join(negatives),
+        structure,
+        subject,
+        count,
+    )
 
 
 def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
