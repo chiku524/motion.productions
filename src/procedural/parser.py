@@ -99,6 +99,8 @@ class SceneSpec:
     film_look: bool = False
     # Backend selector: procedural | enhanced | photoreal
     render_engine: str = "procedural"
+    # Photoreal model path: 0 = realism first, 1 = exact registry colours (per video)
+    palette_fidelity: float = 0.0
     # Pure-per-frame creation (§7): randomly place pure colors at random pixel locations → emergent blends
     pure_colors: list[tuple[int, int, int]] | None = None  # origin + discovered static RGBs
     creation_mode: str = "blended"    # "blended" | "pure_per_frame"

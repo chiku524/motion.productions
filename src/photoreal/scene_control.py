@@ -1,0 +1,235 @@
+"""Scene-aware defaults for the base Wan renderer. No model or network access."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from .model_render import (
+    PHOTOREAL_SUFFIX, _CAMERA, _LIGHTING, _SHOT, _lab_to_srgb, _srgb_to_lab, color_match, palette_phrase,
+)
+
+
+@dataclass(frozen=True)
+class RenderPlan:
+    prompt: str
+    exposure: str
+    depth_scale: float
+    reason: str
+    camera: str
+    exclusions: str
+    structure_prompt: str
+    subject: str = ""
+    count: int = 1
+
+    @property
+    def mode(self) -> str:
+        return "depth" if self.depth_scale > 0 else "t2v"
+
+
+def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> RenderPlan:
+    """Keep the user's description first. Add compatible staging and lighting cues."""
+    text = prompt.strip().rstrip(".")
+    # Only move standalone exclusion clauses. Preserve embedded qualifiers such
+    # as "a woman without a hat" and never drop the whole user description.
+    exclude = re.compile(r"^(?:no|without|avoid|do not include)\s+(.+)$", re.I)
+    clauses = re.split(r"[,;]\s*", text)
+    negatives = [m[1] for c in clauses if (m := exclude.match(c))]
+    keep = [c for c in clauses if not exclude.match(c)]
+    text = ", ".join(keep) or text
+    positive = re.sub(r"\b(?:no|without|avoid|not)\s+[^,.;]+", "", text.lower())
+
+    def excluded(pattern: str) -> bool:
+        return bool(re.search(r"\b(?:" + pattern + r")\b", " ".join(negatives), re.I))
+
+    def has(pattern: str) -> bool:
+        return bool(re.search(r"\b(?:" + pattern + r")\b", positive))
+
+    night = has(r"night(?:time)?|midnight|after dark|nocturnal")
+    storm = has(r"storm(?:y|s)?|thunderstorms?|thunderclouds?|lightning")
+    rainy = has(r"rain(?:y|ing)?|downpour")
+    water = has(r"underwater|submerged|coral reef")
+    aerial = has(r"aerial|overhead|bird.s.eye|drone")
+    street = has(r"streets?|avenues?|alley(?:way)?s?|boulevards?|roads?")
+    urban = street and not has(r"rural|country|desert|mountain|forest|woodland|highway")
+    woods = has(r"forest|woods|woodland")
+    close = has(r"close[ -]?up|macro|portrait|extreme close")
+    wide = has(r"wide(?: angle)? shot|establishing shot|panorama|wide view")
+    shot = str(getattr(spec, "shot_type", "") or "")
+    close = close or (shot == "close" and not (wide or aerial))
+    walking = has(r"walks?|walking|hiking|hikes?")
+    running = has(r"trots?|trotting|runs?|running|galloping|sprinting") and not has(r"running water|running engine")
+    surf = has(r"waves?|surf") and has(r"rocks?|shore|cliff")
+    wildlife = running and has(r"fox|wolf|dog|cat|horse|deer|animal|wildlife")
+    camera = str(getattr(spec, "camera_motion", "") or "")
+    light = str(getattr(spec, "lighting_preset", "") or "")
+    dark = has(r"silhouette[s]?|low[ -]key|noir|dark room|near darkness|underexposed")
+    parts = [text]
+    crossing = has(r"cross|crosses|crossing") and street
+    people = has(r"person|people|woman|man|pedestrians?|cyclists?|hikers?|walkers?|runners?")
+    car = has(r"cars?|taxis?|cabs?")
+    subject = "person" if people else "car" if car else ""
+    count = 2 if has(r"(?:two|2) (?:people|pedestrians|hikers|cyclists|cars|taxis)") else 1
+    if count == 2 and subject:
+        parts.append("exactly two separate subjects in view, both clearly visible")
+    if crossing and (people or car) and not (aerial or close):
+        if not has(r"front view|rear view|from behind|pov|first.person"):
+            parts.append("side view across the road, visible lateral movement through the frame")
+        if people:
+            parts.append("pedestrians step off the curb and walk across the road in the foreground")
+        negatives.append("empty road")
+    if has(r"walks? away|walking away") and not close:
+        parts.append("rear view, walking into the distance, continuous steps")
+    if has("lantern") and people and not dark and not excluded("light|glow"):
+        parts.append("warm lantern light reveals the walker and the ground around their feet")
+    if has("bicycle bell") and not has("detached|loose|unmounted") and not excluded("handlebars?"):
+        parts.append("bell attached to the bicycle handlebar beside the grip")
+    if has("waterfall"):
+        parts.append("flowing water falls into a pool, fine spray and ripples")
+        negatives.extend(["horizontal stripes", "scan lines", "grid pattern"])
+
+    if not (aerial or wide or has(r"close[ -]?up|macro|portrait|medium shot|pov|first.person")):
+        if urban and not crossing and not close and shot in ("medium", "wide", "") and not excluded("buildings?|facades?"):
+            parts.append("street-level wide view, varied building facades and realistic street detail")
+        elif wildlife and not close and shot in ("medium", ""):
+            parts.append("wildlife footage, side view, the entire animal and its moving legs visible")
+        elif (walking or running) and not close and shot in ("medium", ""):
+            parts.append("full body in frame, clear foot contact with the ground")
+        elif shot in _SHOT:
+            parts.append(_SHOT[shot])
+    if has(r"static|locked.off|fixed camera|tripod") or excluded("camera movement|camera motion"):
+        camera = "static"
+    elif has(r"pan|panning|tracking|zoom|dolly|handheld|crane|push.in|pull.back|tilt"):
+        camera = "pan" if has(r"pan|panning") else "explicit"
+    elif aerial and not has("overhead"):
+        parts.append("smooth continuous flight with the landscape in view")
+        camera = "aerial"
+    elif camera in _CAMERA and not has(r"camera") and not excluded(camera):
+        parts.append(_CAMERA[camera])
+
+    if has(r"pour(?:s|ing|ed)?") and has(r"cup|mug|glass"):
+        parts.append("the liquid stream meets the surface inside the visible rim, forming ripples")
+    if surf and has(r"rocks?"):
+        parts.append("dark textured rocks fill the foreground, white sea foam splashes over them")
+    if water and has(r"fish"):
+        parts.append("colorful fish swimming in clear blue water")
+        if has(r"reef|coral"):
+            parts.append("branching corals in the foreground, detailed reef across the seabed")
+        negatives.extend(["horizontal stripes", "scan lines"])
+    if rainy and street:
+        parts.append("falling rain, light reflecting on wet pavement")
+    if storm:
+        parts.append("wind-driven clouds" if excluded("rain") else
+                     "wind-driven clouds and sheets of rain in the distance")
+    if dark:
+        exposure = "low-key"
+    elif night:
+        exposure = "night"
+        parts.append("street lamps illuminate pavement and storefront details, deep blue sky"
+                     if urban and not excluded("lamps?|buildings?|storefronts?") else
+                     "soft pools of light reveal shadow detail at night")
+        negatives.extend(["crushed shadows", "black frame", "isolated lights on black"])
+    elif water:
+        exposure = "underwater"
+        parts.append("soft filtered daylight underwater, clear visibility")
+    elif storm or has("overcast"):
+        exposure = "overcast"
+        parts.append("diffuse light beneath heavy gray clouds")
+    else:
+        exposure = "natural"
+        if not has(r"sunrise|sunset|dawn|dusk|morning|evening|golden hour|daylight|moonlight|candlelight"):
+            if light in _LIGHTING and not excluded(re.escape(light.replace("_", " "))):
+                parts.append(_LIGHTING[light])
+    if palette_words:
+        parts.append(palette_phrase(getattr(spec, "palette_colors", None)))
+    if (water or wildlife or surf) and not dark:
+        parts.append(PHOTOREAL_SUFFIX)
+    else:
+        parts.append("photorealistic footage, natural textures, continuous motion, balanced exposure"
+                     if not dark else "photorealistic footage, natural textures, continuous motion")
+
+    # The procedural guide only models street perspective and forest trunks well.
+    # Avoid silhouette masks, which can replace moving subjects with rigid shapes.
+    scale, reason = 0.0, "no reliable structural prior"
+    if (
+        close
+        or aerial
+        or water
+        or running
+        or crossing
+        or camera in ("explicit", "pan")
+        or has(
+            r"indoors?|kitchen|interior|snow\w*|waterfalls?|rivers?|lakes?|streams?|waves?|traffic|trams?"
+        )
+    ):
+        reason = "preserve subject framing or requested camera move"
+    elif urban and has(r"alley(?:way)?s?") and not excluded("buildings?|facades?"):
+        scale, reason = 0.30, "confined alley"
+    elif woods and not street and (walking or has(r"paths?|trails?|footpaths?")):
+        scale, reason = 0.25, "forest path"
+    # Normalize synonyms for the narrower structure renderer. Keep movement
+    # cues, but prevent negative clauses from steering the background or pan.
+    structure = re.sub(r"\b(?:avenues?|boulevards?)\b", "street", positive)
+    structure = re.sub(r"\bwoodland\b", "forest", structure)
+    return RenderPlan(
+        ", ".join(p for p in parts if p),
+        exposure,
+        scale,
+        reason,
+        camera,
+        ", ".join(negatives),
+        structure,
+        subject,
+        count,
+    )
+
+
+def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
+                *, fidelity: float = 0.0, strength: float | None = None) -> np.ndarray:
+    """One tone curve per clip. Protect neutrals and soften broad, bright areas."""
+    f = float(np.clip(fidelity, 0, 1))
+    if strength is not None and strength <= 0:
+        return np.asarray(frames)
+    if f == 1:
+        return color_match(frames, reference, strength=strength, fidelity=f)
+    # Estimate from identical spatial strides in every frame. Only process a frame
+    # at a time at native resolution, including on long clips.
+    def sample(video):
+        return _srgb_to_lab(video[:, ::4, ::4]).reshape(-1, 3)
+
+    src, ref = sample(frames), sample(reference)
+    median = float(np.median(src[:, 0]))
+    target = {"night": 32, "underwater": 43, "overcast": 42, "natural": 46}.get(exposure, median)
+    lift = float(np.clip(target - median, -7, 15)) if exposure != "low-key" else 0.
+    # A few specular glints are fine. If bright areas fill much of the image
+    # (snow, sky, surf), gently compress the top of the curve for the whole shot.
+    bright_fraction = float(np.mean(src[:, 0] > 96))
+    shoulder = 6 * float(np.clip((bright_fraction - .005) / .05, 0., 1.))
+    amount = .6 if strength is None else float(np.clip(strength, 0, 1))
+    gain = min(1., amount / .6)
+    # Bounded chroma shift prevents a neutral scene taking on a large synthetic cast.
+    shift = np.clip(ref[:, 1:].mean(0) - src[:, 1:].mean(0), -10, 10)
+    full = color_match(frames, reference, strength=strength, fidelity=1) if f else None
+    out = np.empty_like(frames)
+    for i, frame in enumerate(frames):
+        lab = _srgb_to_lab(frame)
+        luma = lab[..., 0] / 100
+        weight = 4 * luma * (1 - luma)
+        # Taper the lift before the shoulder. Keep the tone map monotone even
+        # for a dark foreground against a white sky.
+        highlights = np.clip((luma - .72) / .28, 0., 1.)
+        lab[..., 0] += gain * (lift * weight * (1 - luma) - shoulder * highlights**2)
+        chroma = lab[..., 1:]
+        chroma += amount * weight[..., None] * shift
+        # Soft compression only above substantial chroma. Preserve neutral surfaces.
+        c = np.linalg.norm(chroma, axis=-1)
+        excess = np.maximum(c - 46, 0)
+        chroma *= (1 - amount * excess / (c + 1))[..., None]
+        corrected = _lab_to_srgb(lab)
+        if full is not None:
+            # Blend toward the legacy full-fidelity transform with clip-wide stats.
+            corrected = np.rint((1-f)*corrected + f*full[i]).astype(np.uint8)
+        out[i] = corrected
+    return out
