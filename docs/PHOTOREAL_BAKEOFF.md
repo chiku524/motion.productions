@@ -108,18 +108,30 @@ palette drift.
 ### Automatic checks and bounded retries
 
 The experimental automatic candidate checks graded frames before MP4 encoding.
-It flags very dark clips (more than 80% of sampled luma below 16 unless explicitly
-low-key), excessive whites, blank or frozen frames, abrupt brightness jumps and
+It flags very dark clips (more than 72% of sampled luma below 16 for night, 80% for
+other scenes, except explicit low-key lighting), excessive whites, blank or frozen frames, abrupt brightness jumps and
 repeated horizontal or vertical edges. Regular architecture, flashing lights and
 intentional darkness can trigger false alarms.
 
-* `--subject-check auto` uses cached TorchVision SSDLite weights on CPU when available.
-  `required` allows downloading the official weights and fails the render if the detector
-  cannot load for a supported subject. `off` skips detection. Up to five frames are tested
-  for people or cars at confidence 0.30, with square crops for missed wide-frame detections.
-  A single frame meeting the requested minimum count is enough. This cannot establish
-  identity, exact counts, direction, attachment or continuous visibility. Null detections
-  in the report mean no detector ran.
+* `--subject-check auto` uses cached TorchVision weights on CPU. Night scenes and exact
+  counts prefer Faster R-CNN ResNet-50 FPN V2 on the full frame (confidence 0.90 for
+  people, 0.65 for cars). Otherwise SSDLite checks the full frame and overlapping square
+  crops at 0.30 confidence, merging overlapping boxes in the original coordinates.
+  Detector-only brightening leaves the saved video untouched. `required` permits official
+  weight downloads and fails a supported render if its detector cannot load. Use
+  `off` to skip detection. An explicit count that goes unchecked is marked for review
+  without triggering a retry solely for the missing detector.
+* The first recognized numbered group of people or cars takes priority. Supported counts
+  are one through six in digits or English, including common modifiers such as “two parked
+  cars”. The exact count must appear in at least two thirds of up to nine evenly spaced
+  frames. More than 20% with extras fails. Ordinary presence and “at least” requests
+  need the minimum in one third of samples. See `quality.count_evidence`, `detections`
+  and `detector` in `plan.json`. These are category counts. Occlusion, background
+  pedestrians and partial vehicles can cause mistakes. The check cannot track identity,
+  distinguish multiple groups or verify the requested action.
+* Night prompts establish foreground lighting and, for forests, ambient light before
+  point sources. A clip-wide shadow curve tapers to zero at black and above Lab L* 60.
+  It cannot recover missing data in solid black regions. Explicit low-key scenes skip it.
 * `--retries 1` is the default. Choose 0 through 3. A flagged render gets a new seed,
   corrective prompt cues and text-only conditioning. Each retry costs another full
   render. Selection minimizes the sum of heuristic penalties, keeps the earlier attempt
@@ -134,6 +146,27 @@ intentional darkness can trigger false alarms.
   Retried shots retain graded `attempt_0.mp4`, `attempt_1.mp4` and so on. The regular raw
   and graded filenames refer to the selection. Reported generation time includes
   successful previews and retries. Use a fresh directory when changing settings.
+
+### Night and count validation (2026-12-26)
+
+Compared with the first attempts from commit `729d5b2` on identical guides for seeds
+137 and 911. Six scenes cover a lantern walk, two autumn hikers, two friends under
+a street lamp, three people in a park, two parked cars at a diner and a harbor.
+The generator was Wan VACE 1.3B without adapters, 832×480, 81 frames at 16 fps,
+30 steps, no previews. The updated candidate allowed one retry.
+
+| Measure | Previous first attempt | Updated first attempt | Updated selection |
+| --- | ---: | ---: | ---: |
+| Mean share of pixels below luma 16 across 8 night clips | 52.5% | 36.1% | 32.6% |
+| Explicit counts confirmed by the same final verifier | 4/8 | 6/8 | 7/8 |
+| All automated checks clear on encoded files | 6/12 | 8/12 | 9/12 |
+
+Only the street-lamp shot starting at 911 selected a different seed (912). The
+lantern clips were rechecked after encoding with the stronger detector. Rechecking
+changed one review flag. The second lantern walk, distant hikers and a repetitive
+parked-car scene still need review. Strong blue casts and a missing diner show
+why a correct subject count alone cannot guarantee a good scene. These are
+development prompts used during tuning, with two seeds and no held-out evaluation.
 
 ### Quality validation (2026-12-24)
 

@@ -23,10 +23,33 @@ class RenderPlan:
     structure_prompt: str
     subject: str = ""
     count: int = 1
+    exact_count: bool = False
 
     @property
     def mode(self) -> str:
         return "depth" if self.depth_scale > 0 else "t2v"
+
+
+_PEOPLE = r"person|people|woman|women|man|men|friends?|pedestrians?|cyclists?|hikers?|walkers?|runners?"
+_CARS = r"cars?|taxis?|cabs?"
+_NUMBERS = {"one": 1, "single": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+
+
+def subject_request(text: str) -> tuple[str, int, bool]:
+    """Bind a number to its noun, without carrying counts across verbs or subjects."""
+    modifiers = r"parked|moving|walking|young|adult|red|blue|black|green|white|yellow|silver|small|large"
+    match = re.search(
+        rf"\b({'|'.join(_NUMBERS)}|[1-6])(?:\s+(?:{modifiers})){{0,3}}\s+({_PEOPLE}|{_CARS})\b", text
+    )
+    if match:
+        count = int(match[1]) if match[1].isdigit() else _NUMBERS[match[1]]
+        category = "person" if re.fullmatch(_PEOPLE, match[2]) else "car"
+        minimum = bool(re.search(r"\bat least\s+$", text[:match.start()]))
+        return category, count, not minimum
+    for category, pattern in (("person", _PEOPLE), ("car", _CARS)):
+        if re.search(rf"\b(?:{pattern})\b", text):
+            return category, 1, False
+    return "", 1, False
 
 
 def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> RenderPlan:
@@ -68,12 +91,17 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     dark = has(r"silhouette[s]?|low[ -]key|noir|dark room|near darkness|underexposed")
     parts = [text]
     crossing = has(r"cross|crosses|crossing") and street
-    people = has(r"person|people|woman|man|pedestrians?|cyclists?|hikers?|walkers?|runners?")
-    car = has(r"cars?|taxis?|cabs?")
-    subject = "person" if people else "car" if car else ""
-    count = 2 if has(r"(?:two|2) (?:people|pedestrians|hikers|cyclists|cars|taxis)") else 1
-    if count == 2 and subject:
-        parts.append("exactly two separate subjects in view, both clearly visible")
+    subject, count, exact = subject_request(positive)
+    people, car = subject == "person", subject == "car"
+    if exact:
+        noun = subject if count == 1 else ("people" if people else "cars")
+        parts.append(f"exactly {count} {noun} clearly visible throughout the shot")
+        if count == 3 and has("side by side|in a row"):
+            parts.append(f"one {subject} on the left, one in the center and one on the right, "
+                         "clear gaps between all three")
+        elif count > 1:
+            parts.append("distinct outlines with space between them, sharing the foreground")
+        negatives.append("extra people" if people else "extra cars")
     if crossing and (people or car) and not (aerial or close):
         if not has(r"front view|rear view|from behind|pov|first.person"):
             parts.append("side view across the road, visible lateral movement through the frame")
@@ -82,7 +110,7 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         negatives.append("empty road")
     if has(r"walks? away|walking away") and not close:
         parts.append("rear view, walking into the distance, continuous steps")
-    if has("lantern") and people and not dark and not excluded("light|glow"):
+    if has("lantern") and people and not (night or dark) and not excluded("light|glow"):
         parts.append("warm lantern light reveals the walker and the ground around their feet")
     if has("bicycle bell") and not has("detached|loose|unmounted") and not excluded("handlebars?"):
         parts.append("bell attached to the bicycle handlebar beside the grip")
@@ -127,9 +155,27 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         exposure = "low-key"
     elif night:
         exposure = "night"
-        parts.append("street lamps illuminate pavement and storefront details, deep blue sky"
-                     if urban and not excluded("lamps?|buildings?|storefronts?") else
-                     "soft pools of light reveal shadow detail at night")
+        if woods and not excluded("light|moonlight|moon|glow") and not has("moonless|pitch black"):
+            # Establish ambient light before a bright point source such as a lantern.
+            # A tone curve cannot recover a forest rendered as solid black.
+            parts.insert(0, "Moonlit blue forest at night, silver light falling across the tree trunks "
+                         "and the forest floor, clear details in the blue shadows")
+            if people and has("lantern"):
+                parts.append("a small handheld lantern softly lights the clothing of the walker")
+            negatives.extend(["black background", "silhouette", "blinding glare"])
+        elif has("lantern") and people and not excluded("light|glow"):
+            parts.append("warm lantern glow on clothing and the ground, soft cool night light "
+                         "reveals surrounding details")
+            if walking and wide:
+                parts.append("walker prominent in the middle distance")
+        elif urban and not excluded("lamps?|buildings?|storefronts?"):
+            parts.append("street lamps softly light the foreground and pavement, deep blue night sky")
+        else:
+            parts.append("deep blue night, softly illuminated foreground with visible shadow textures")
+        if car and has("parked") and not close:
+            parts.append("complete stationary vehicles in separate parking spaces, illuminated surroundings")
+        if subject:
+            parts.append("gentle side lighting on the subject, distinct from the dark background")
         negatives.extend(["crushed shadows", "black frame", "isolated lights on black"])
     elif water:
         exposure = "underwater"
@@ -183,6 +229,7 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         structure,
         subject,
         count,
+        exact,
     )
 
 
@@ -209,6 +256,9 @@ def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
     shoulder = 6 * float(np.clip((bright_fraction - .005) / .05, 0., 1.))
     amount = .6 if strength is None else float(np.clip(strength, 0, 1))
     gain = min(1., amount / .6)
+    # Estimate once for the entire shot. Boost recoverable low tones, without
+    # adding a gray pedestal to true black or changing illuminated highlights.
+    night_boost = float(np.clip((24 - median) / 18, 0, 1)) if exposure == "night" else 0.
     # Bounded chroma shift prevents a neutral scene taking on a large synthetic cast.
     shift = np.clip(ref[:, 1:].mean(0) - src[:, 1:].mean(0), -10, 10)
     full = color_match(frames, reference, strength=strength, fidelity=1) if f else None
@@ -220,7 +270,10 @@ def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
         # Taper the lift before the shoulder. Keep the tone map monotone even
         # for a dark foreground against a white sky.
         highlights = np.clip((luma - .72) / .28, 0., 1.)
-        lab[..., 0] += gain * (lift * weight * (1 - luma) - shoulder * highlights**2)
+        shadow = 0.
+        if night_boost:
+            shadow = night_boost * 150 * luma * np.maximum(1 - luma / .60, 0)**3
+        lab[..., 0] += gain * (lift * weight * (1 - luma) + shadow - shoulder * highlights**2)
         chroma = lab[..., 1:]
         chroma += amount * weight[..., None] * shift
         # Soft compression only above substantial chroma. Preserve neutral surfaces.

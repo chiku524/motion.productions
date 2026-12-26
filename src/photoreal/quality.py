@@ -8,32 +8,73 @@ from pathlib import Path
 import numpy as np
 
 
-@lru_cache(maxsize=1)
-def load_detector(required=False):
+@lru_cache(maxsize=2)
+def load_detector(required=False, detailed=False):
     """Auto mode only uses cached weights. Explicit opt-in permits download."""
     try:
         import torch
         from torchvision.models.detection import (
+            FasterRCNN_ResNet50_FPN_V2_Weights,
+            fasterrcnn_resnet50_fpn_v2,
             SSDLite320_MobileNet_V3_Large_Weights,
             ssdlite320_mobilenet_v3_large,
         )
 
+        cache = Path(torch.hub.get_dir()) / "checkpoints"
+        weights = FasterRCNN_ResNet50_FPN_V2_Weights.DEFAULT
+        if detailed and (required or (cache / weights.url.split("/")[-1]).is_file()):
+            # Use full-frame detections for counts and night scenes, avoiding duplicate
+            # detections from crops. Bound CPU memory to three images at a time.
+            net = (
+                fasterrcnn_resnet50_fpn_v2(weights=weights, min_size=640, max_size=1152)
+                .cpu()
+                .eval()
+            )
+
+            def full_frame(frames, subject, count):
+                label = weights.meta["categories"].index(subject)
+                threshold = 0.90 if subject == "person" else 0.65
+                if np.median(frames[:, ::8, ::8]) < 40:
+                    frames = (255 * (frames.astype(np.float32) / 255) ** 0.65).astype(np.uint8)
+                images = torch.from_numpy(frames).permute(0, 3, 1, 2).float() / 255
+                counts = []
+                with torch.inference_mode():
+                    for batch in images.split(3):
+                        for result in net(list(batch)):
+                            mask = (result["labels"] == label) & (result["scores"] >= threshold)
+                            counts.append(int(mask.sum()))
+                return counts
+
+            full_frame.backend = "fasterrcnn_resnet50_fpn_v2"
+            return full_frame
+
         weights = SSDLite320_MobileNet_V3_Large_Weights.DEFAULT
-        path = Path(torch.hub.get_dir()) / "checkpoints" / weights.url.split("/")[-1]
+        path = cache / weights.url.split("/")[-1]
         if not required and not path.is_file():
             return None
         model = ssdlite320_mobilenet_v3_large(weights=weights).cpu().eval()
 
         def detect(frames, subject, count):
+            label = weights.meta["categories"].index(subject)
+
             def classify(batch):
                 images = torch.from_numpy(batch).permute(0, 3, 1, 2).float() / 255
                 with torch.inference_mode():
                     boxes = model(list(images))
-                return [int(((b["labels"] == label) & (b["scores"] >= 0.30)).sum()) for b in boxes]
+                results = []
+                for b in boxes:
+                    mask = (b["labels"] == label) & (b["scores"] >= 0.30)
+                    results.append(
+                        [
+                            (float(score), *box)
+                            for score, box in zip(b["scores"][mask], b["boxes"][mask].tolist())
+                        ]
+                    )
+                return results
 
-            label = weights.meta["categories"].index(subject)
-            return check_crops(frames, count, classify)
+            return count_views(frames, classify)
 
+        detect.backend = "ssdlite320_mobilenet_v3_large"
         return detect
     except (ImportError, RuntimeError, OSError):
         if required:
@@ -41,18 +82,56 @@ def load_detector(required=False):
         return None
 
 
-def check_crops(frames, count, classify):
-    """Retry a missed detection without squeezing the wide frame into a square."""
-    found = classify(frames)
-    height, width = frames.shape[1:3]
-    if width > height:
-        for left in ((width - height) // 2, 0, width - height):
-            if max(found) >= count:
+def distinct_count(boxes):
+    """Suppress duplicates across overlapping views, including partial boxes."""
+    kept = []
+    for _, left, top, right, bottom in sorted(boxes, reverse=True):
+        area = (right - left) * (bottom - top)
+        if area <= 0:
+            continue
+        for x, y, r, b, size in kept:
+            intersection = max(0, min(right, r) - max(left, x)) * max(
+                0, min(bottom, b) - max(top, y)
+            )
+            if intersection > 0.45 * (area + size - intersection) or intersection > 0.78 * min(
+                area, size
+            ):
                 break
-            crop = classify(frames[:, :, left : left + height])
-            # Never count a subject twice across overlapping crops.
-            found = [max(a, b) for a, b in zip(found, crop)]
-    return found
+        else:
+            kept.append((left, top, right, bottom, area))
+    return len(kept)
+
+
+def count_views(frames, classify):
+    """Keep detections in full-frame coordinates. Only combine within a frame."""
+    _, height, width, _ = frames.shape
+    views = [(0, width)]
+    if width > height:
+        views.extend((x, height) for x in sorted({0, (width - height) // 2, width - height}))
+    boxes = [[] for _ in frames]
+    for left, span in views:
+        batch = frames[:, :, left : left + span]
+        # Only the detector sees this extra shadow lift. Avoid amplifying black frames.
+        if 2 < np.median(batch[:, ::8, ::8]) < 40:
+            batch = (255 * (batch.astype(np.float32) / 255) ** 0.65).astype(np.uint8)
+        for found, items in zip(boxes, classify(batch), strict=True):
+            for score, x, y, r, b in items:
+                # Discard boxes cut by an internal crop boundary.
+                if (left and x < 2) or (left + span < width and r > span - 2):
+                    continue
+                found.append((score, x + left, y, r + left, b))
+    return [distinct_count(items) for items in boxes]
+
+
+def count_evidence(counts, expected, exact):
+    """Require sustained evidence for an exact count. Allow ordinary entrances/exits."""
+    if not counts:
+        raise ValueError("No subject samples")
+    matched = sum(n == expected if exact else n >= expected for n in counts)
+    excess = sum(n > expected for n in counts)
+    fraction = matched / len(counts)
+    verified = (fraction >= 2 / 3 and excess / len(counts) <= 0.2) if exact else fraction >= 1 / 3
+    return dict(matched=matched, samples=len(counts), excess=excess, verified=verified)
 
 
 def periodicity(profile):
@@ -77,7 +156,7 @@ def assess(video, plan, detector=None):
     jump = float(np.abs(np.diff(sample.mean((1, 2)))).max())
     flat = float((sample.std((1, 2)) < 1).mean())
     reasons = {}
-    if dark > 0.80 and plan.exposure != "low-key":
+    if dark > (0.72 if plan.exposure == "night" else 0.80) and plan.exposure != "low-key":
         reasons["underexposed"] = 30 + 50 * (dark - 0.8)
     if white > 0.35:
         reasons["overexposed"] = 30 + 20 * white
@@ -91,11 +170,17 @@ def assess(video, plan, detector=None):
         reasons["blank_frames"] = 70
     if not np.any(np.diff(sample, axis=0)):
         reasons["frozen"] = 55
-    counts = None
+    counts = evidence = None
     if detector is not None and plan.subject:
-        counts = detector(frames, plan.subject, plan.count)
-        if max(counts) < plan.count:
-            reasons["subject_unconfirmed"] = 18
+        indices = np.linspace(0, len(video) - 1, min(9, len(video)), dtype=int)
+        counts = detector(video[indices], plan.subject, plan.count)
+        evidence = count_evidence(counts, plan.count, plan.exact_count)
+        if not evidence["verified"]:
+            reasons["subject_unconfirmed"] = 12 + 12 * (1 - evidence["matched"] / len(counts))
+    elif plan.subject and (plan.exact_count or plan.count > 1):
+        # Re-rendering cannot install a detector. Flag unverified counts for
+        # review without charging for a needless extra generation.
+        reasons["count_unchecked"] = 0
     return dict(
         penalty=round(sum(reasons.values()), 3),
         flags=list(reasons),
@@ -107,6 +192,9 @@ def assess(video, plan, detector=None):
         subject=plan.subject,
         expected=plan.count if plan.subject else None,
         detections=counts,
+        exact_count=plan.exact_count,
+        count_evidence=evidence,
+        detector=getattr(detector, "backend", None) if counts is not None else None,
     )
 
 
@@ -120,12 +208,15 @@ def retry_prompt(plan, flags):
         cues.append("soft light, detailed highlights")
         negatives.append("blown highlights")
     if "subject_unconfirmed" in flags:
-        noun = "people" if plan.subject == "person" else "cars"
-        cues.append(
-            ("two clearly visible " + noun)
-            if plan.count == 2
-            else ("clearly visible " + plan.subject + " in focus")
+        noun = (
+            plan.subject if plan.count == 1 else ("people" if plan.subject == "person" else "cars")
         )
+        quantifier = "exactly" if plan.exact_count else "at least"
+        cues.append(
+            f"{quantifier} {plan.count} {noun} in clear focus, unobstructed and easy to distinguish"
+        )
+        if plan.exposure == "night":
+            cues.append("soft reflected light reveals foreground detail at night")
     if {"banding", "repetition"} & set(flags):
         cues.append("natural irregular spacing and uninterrupted textures")
         negatives.extend(["scan lines", "repeating grid", "horizontal bands", "duplicated objects"])

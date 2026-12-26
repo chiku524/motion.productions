@@ -150,7 +150,9 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
 
     detector = None
     if plan.subject and args.subject_check != "off":
-        detector = load_detector(args.subject_check == "required")
+        detector = load_detector(
+            args.subject_check == "required", detailed=plan.exact_count or plan.exposure == "night"
+        )
     attempts = []
     total, peak = 0.0, 0.0
     best = None
@@ -240,7 +242,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
         selected,
         requested_seed=args.seed,
         attempts=attempts,
-        quality_status="review" if penalty else "passed",
+        quality_status="review" if penalty or selected["quality"]["flags"] else "passed",
     )
     (directory / "plan.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return (
