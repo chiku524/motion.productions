@@ -44,9 +44,10 @@ def clip():
 def test_detector_and_exposure():
     x = clip()
     p = plan_scene("Two hikers", None)
-    assert not assess(x, p)["flags"]
+    unchecked = assess(x, p)
+    assert unchecked["flags"] == ["count_unchecked"] and unchecked["penalty"] == 0
     assert "subject_unconfirmed" in assess(x, p, lambda *a: [0, 1, 1])["flags"]
-    assert not assess(x, p, lambda *a: [0, 2, 1])["flags"]
+    assert not assess(x, p, lambda *a: [0, 2, 2])["flags"]
     x //= 20
     assert "underexposed" in assess(x, p)["flags"]
     assert "underexposed" not in assess(x, plan_scene("Low-key room", None))["flags"]
@@ -118,17 +119,100 @@ def test_attempt_selection(tmp_path, monkeypatch, retry, selected):
     assert stats["quality_status"] == ("passed" if selected == 43 else "review")
 
 
-def test_square_crops_never_add_overlapping_detections():
-    from src.photoreal.quality import check_crops
+@pytest.mark.parametrize(
+    "prompt,category,n,exact",
+    [
+        ("Two parked cars outside a diner at night", "car", 2, True),
+        ("2 friends in a park", "person", 2, True),
+        ("Three people standing together", "person", 3, True),
+        ("A man walks past four white taxis", "car", 4, True),
+        ("One cyclist, no cars", "person", 1, True),
+        ("A forest, no people", "", 1, False),
+        ("At least two adult hikers", "person", 2, False),
+        ("A cyclist rides for two hours", "person", 1, False),
+    ],
+)
+def test_subject_binding(prompt, category, n, exact):
+    p = plan_scene(prompt, None)
+    assert (p.subject, p.count, p.exact_count) == (category, n, exact)
 
-    widths = []
 
-    def detect(batch):
-        widths.append(batch.shape[2])
-        return [int(batch.shape[2] == 128)] * len(batch)
+def test_exact_counts_require_persistence():
+    from src.photoreal.quality import count_evidence
 
-    assert check_crops(clip(), 2, detect) == [1] * 9
-    assert widths == [192, 128, 128, 128]
-    widths.clear()
-    assert check_crops(clip(), 1, detect) == [1] * 9
-    assert widths == [192, 128]
+    assert not count_evidence([0] * 8 + [2], 2, True)["verified"]
+    assert not count_evidence([2] * 7 + [3] * 2, 2, True)["verified"]
+    assert count_evidence([2] * 6 + [1, 0, 3], 2, True)["verified"]
+    assert count_evidence([2] * 6 + [3] * 3, 2, False)["verified"]
+    assert not count_evidence([0] * 8 + [1], 1, False)["verified"]
+
+
+def test_merge_crop_detections_once_per_frame():
+    from src.photoreal.quality import count_views
+
+    # Two people seen in separate views, first also present in full frame.
+    predictions = iter(
+        [
+            [[(0.95, 10, 8, 45, 110)], []],
+            [[(0.85, 12, 9, 44, 108)], []],
+            [[(0.91, 0, 10, 12, 100)], []],
+            [[(0.9, 75, 8, 120, 110)], []],
+        ]
+    )
+    assert count_views(clip()[:2], lambda images: next(predictions)) == [2, 0]
+
+
+def test_count_retry_uses_exact_noun():
+    from src.photoreal.quality import retry_prompt
+
+    p = plan_scene("Three friends at night", None)
+    prompt, _ = retry_prompt(p, ["subject_unconfirmed"])
+    assert "exactly 3 people" in prompt and "two clearly" not in prompt
+    assert "at night" in prompt
+
+
+def test_night_preserves_black_and_highlights():
+    from src.photoreal.scene_control import grade_scene
+
+    ramp = np.broadcast_to(
+        np.arange(256, dtype=np.uint8)[None, None, :, None], (3, 40, 256, 3)
+    ).copy()
+    ramp[:, :36] = 8
+    result = grade_scene(ramp, ramp, "night")
+    curve = result[0, -1, :, 0].astype(int)
+    assert curve[0] == 0 and curve[-1] >= 254 and curve[20] > 35
+    assert np.diff(curve).min() >= 0
+    np.testing.assert_array_equal(result[0], result[-1])
+    assert plan_scene("Silhouette at night", None).exposure == "low-key"
+    assert not np.any(grade_scene(ramp * 0, ramp, "night"))
+
+
+def test_night_plan_preserves_intentional_darkness():
+    ambient = plan_scene("A man walking through a forest at night with a lantern", None)
+    assert "Moonlit" in ambient.prompt and "lantern" in ambient.prompt
+    for prompt in [
+        "Low-key forest at night",
+        "Silhouette of a woman in the woods at night",
+        "A forest at night, no moonlight",
+    ]:
+        assert "Moonlit" not in plan_scene(prompt, None).prompt
+
+
+def test_staging_and_count_record():
+    plan = plan_scene("Three people side by side in a park", None)
+    assert "one in the center" in plan.prompt
+
+    def detect(x, subject, count):
+        assert len(x) == 9 and subject == "person" and count == 3
+        return [5] * 9
+
+    q = assess(clip(), plan, detect)
+    assert q["count_evidence"] == dict(matched=0, samples=9, excess=9, verified=False)
+    assert "subject_unconfirmed" in q["flags"]
+
+
+def test_night_quality_gate_does_not_flag_a_deliberate_silhouette():
+    x = clip()
+    x[:, :96] //= 20
+    assert "underexposed" in assess(x, plan_scene("Forest at night", None))["flags"]
+    assert "underexposed" not in assess(x, plan_scene("Low-key forest at night", None))["flags"]
