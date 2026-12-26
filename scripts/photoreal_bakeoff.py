@@ -123,16 +123,142 @@ def write_report(out: Path, results: list[dict]) -> None:
         vram = max(r["peak_vram_gb"] for r in rs)
         d0 = sum(r["palette_drift_raw"] for r in rs) / len(rs)
         d1 = sum(r["palette_drift_matched"] for r in rs) / len(rs)
-        lines.append(f"| {name} | {len(rs)} | {avg:.0f} | {per:.0f} | {vram:.1f} | {d0:.1f} / {d1:.1f} |")
+        lines.append(
+            f"| {name} | {len(rs)} | {avg:.0f} | {per:.0f} | {vram:.1f} | {d0:.1f} / {d1:.1f} |"
+        )
+    review = [r for r in results if r.get("quality_status") == "review"]
+    if review:
+        lines += ["", "## Needs review", ""] + [
+            f"- {r['clip']} - {', '.join(r['flags'])}" for r in review
+        ]
     failed = [r for r in results if r.get("status") != "ok"]
     if failed:
-        lines += ["", "## Failures", ""] + [f"- {r['candidate']} / {r['clip']}: {r.get('error')}" for r in failed]
-    lines += ["", "Palette drift = distance between clip-average Lab colours of guide and output (lower keeps the registry palette)."]
+        lines += ["", "## Failures", ""] + [
+            f"- {r['candidate']} / {r['clip']}: {r.get('error')}" for r in failed
+        ]
+    lines += [
+        "",
+        "Palette drift = distance between clip-average Lab colours of guide and output (lower keeps the registry palette).",
+    ]
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def render_auto(runner, candidate, plan, decision, guide, control, directory, args, progress):
+    """Compare bounded attempts, preserving the earlier clip on a tie."""
+    from src.photoreal.quality import assess, load_detector, retry_prompt
+    from src.photoreal.scene_control import grade_scene
+
+    detector = None
+    if plan.subject and args.subject_check != "off":
+        detector = load_detector(args.subject_check == "required")
+    attempts = []
+    total, peak = 0.0, 0.0
+    best = None
+    initial = runner.cand
+
+    def generate(seed, prompt, exclusions, depth, frames, steps, preview):
+        nonlocal total, peak
+        runner.cand = initial if depth else candidate
+        raw, stats = runner.render(
+            prompt,
+            control if depth else guide,
+            width=args.width,
+            height=args.height,
+            num_frames=frames,
+            steps=steps,
+            seed=seed,
+            exclusions=exclusions,
+            progress=progress,
+        )
+        if raw.shape != (frames, args.height, args.width, 3):
+            raise ValueError(f"Unexpected render dimensions {raw.shape}")
+        total += stats["render_seconds"]
+        peak = max(peak, stats["peak_vram_gb"])
+        matched = grade_scene(
+            raw, guide[:frames], plan.exposure, strength=args.match, fidelity=args.fidelity
+        )
+        quality = assess(matched, plan, detector)
+        record = dict(
+            decision,
+            seed=seed,
+            prompt=prompt,
+            exclusions=exclusions,
+            frames=frames,
+            steps=steps,
+            mode=runner.cand.mode,
+            depth_scale=depth,
+            preview=preview,
+            quality=quality,
+            **stats,
+        )
+        if not depth and decision["depth_scale"]:
+            record["reason"] = "text-only retry"
+        attempts.append(record)
+        print(f" seed {seed}, flags {quality['flags']}", flush=True)
+        return quality["penalty"], record, raw, matched
+
+    seed = args.seed
+    if args.preview_seeds > 1:
+        scores = []
+        for offset in range(args.preview_seeds):
+            trial = generate(
+                args.seed + offset,
+                plan.prompt,
+                plan.exclusions,
+                decision["depth_scale"],
+                min(17, decision["frames"]),
+                min(12, args.steps),
+                True,
+            )
+            scores.append((trial[0], args.seed + offset))
+        seed = min(scores)[1]
+    for index in range(args.retries + 1):
+        if not index:
+            prompt, exclusions = plan.prompt, plan.exclusions
+            depth = decision["depth_scale"]
+        else:
+            prompt, exclusions = retry_prompt(plan, best[1]["quality"]["flags"])
+            depth = 0.0
+            seed = args.seed + args.preview_seeds + index - 1
+        try:
+            trial = generate(seed, prompt, exclusions, depth, decision["frames"], args.steps, False)
+        except Exception as exc:
+            if best is None:
+                raise
+            attempts.append(dict(seed=seed, error=str(exc)[:500]))
+            print(f"Retry failed, retaining previous render: {exc}")
+            break
+        if args.retries and (index or trial[0]):
+            write_video(directory / f"attempt_{index}.mp4", trial[3], args.fps)
+        if best is None or trial[0] < best[0]:
+            best = trial
+        if best[0] == 0:
+            break
+    penalty, selected, raw, matched = best
+    runner.cand = initial if selected["depth_scale"] else candidate
+    report = dict(
+        selected,
+        requested_seed=args.seed,
+        attempts=attempts,
+        quality_status="review" if penalty else "passed",
+    )
+    (directory / "plan.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return (
+        raw,
+        matched,
+        dict(
+            render_seconds=round(total, 2),
+            peak_vram_gb=peak,
+            quality_status=report["quality_status"],
+            flags=selected["quality"]["flags"],
+            selected_seed=selected["seed"],
+            attempts=len(attempts),
+        ),
+    )
+
+
 def main() -> int:
-    from src.photoreal.scene_control import grade_scene, plan_scene
+    from src.photoreal.scene_control import plan_scene
     from src.photoreal.structure_guide import render_structure_guide
     from src.photoreal.model_render import (
         CANDIDATES, build_model_prompt, color_match, guide_to_layout, mean_lab_distance,
@@ -167,6 +293,17 @@ def main() -> int:
     ap.add_argument("--cache-dir", default=None, help="Hugging Face cache dir (default: HF_HOME)")
     ap.add_argument("--guides-only", action="store_true", help="render procedural guides and prompts, no GPU")
     ap.add_argument("--check", action="store_true", help="check torch/CUDA/diffusers and exit")
+    ap.add_argument(
+        "--retries", type=int, choices=range(4), default=1, help="automatic full rerenders per clip"
+    )
+    ap.add_argument(
+        "--preview-seeds",
+        type=int,
+        choices=range(1, 5),
+        default=1,
+        help="2-4 short seed previews, 1 skips previews",
+    )
+    ap.add_argument("--subject-check", choices=["auto", "off", "required"], default="auto")
     args = ap.parse_args()
 
     if args.check:
@@ -180,9 +317,11 @@ def main() -> int:
         print("unknown candidates:", unknown)
         return 2
     num_frames = snap_num_frames(args.frames)
+    if AUTO in names and num_frames < 5:
+        ap.error("automatic video checks require at least 5 frames")
     seconds = (num_frames - 1) / args.fps
     prompts = load_prompts(args.prompts)[: args.limit]
-    out = args.out or ROOT / "output" / ("photoreal_auto" if AUTO in names else "photoreal_bakeoff")
+    out = args.out or ROOT / "output" / ("photoreal_quality" if AUTO in names else "photoreal_bakeoff")
     out.mkdir(parents=True, exist_ok=True)
     results_path = out / "results.json"
     results: list[dict] = json.loads(results_path.read_text("utf-8")) if results_path.exists() else []
@@ -276,16 +415,25 @@ def main() -> int:
             else:
                 control = guide_to_layout(guide)
             try:
-                raw, stats = runner.render(
-                    prompt, control, width=args.width, height=args.height,
-                    num_frames=num_frames, steps=args.steps, seed=args.seed,
-                    exclusions=plan.exclusions if plan else "",
-                    progress=lambda i, n: print(f"\r  {d.name}: step {i}/{n}", end="", flush=True),
-                )
-                print()
+
+                def progress(i, n):
+                    print(f"\r  {d.name}: step {i}/{n}", end="", flush=True)
+
                 if plan:
-                    matched = grade_scene(raw, guide, plan.exposure, strength=args.match, fidelity=args.fidelity)
+                    raw, matched, stats = render_auto(
+                        runner, cand, plan, decision, guide, control, d, args, progress
+                    )
                 else:
+                    raw, stats = runner.render(
+                        prompt,
+                        control,
+                        width=args.width,
+                        height=args.height,
+                        num_frames=num_frames,
+                        steps=args.steps,
+                        seed=args.seed,
+                        progress=progress,
+                    )
                     matched = color_match(raw, guide, strength=args.match, fidelity=args.fidelity)
                 write_video(d / f"{name}_raw.mp4", raw, args.fps)
                 write_video(d / f"{name}.mp4", matched, args.fps)
