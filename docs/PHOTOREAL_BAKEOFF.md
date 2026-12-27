@@ -134,8 +134,11 @@ intentional darkness can trigger false alarms.
   It cannot recover missing data in solid black regions. Explicit low-key scenes skip it.
 * `--retries 1` is the default. Choose 0 through 3. A flagged render gets a new seed,
   corrective prompt cues and text-only conditioning. Each retry costs another full
-  render. Selection minimizes the sum of heuristic penalties, keeps the earlier attempt
-  on ties and stops at zero. Failed retries retain a valid earlier render. Check
+  render. Selection first avoids blank frames, frozen footage and sudden brightness jumps.
+  Among comparable clips it prefers a confirmed action, then lower total penalty,
+  then the earlier seed. This can retain footage with an imperfect setting or banding.
+  Zero penalty stops retries, including when only review flags remain.
+  Failed retries retain a valid earlier render. Check
   `quality_status` separately from render success. A completed clip marked `review`
   still has flags and is listed under **Needs review** in `results.md`.
 * `--preview-seeds 2` through `4` optionally screens consecutive seeds with up to 17
@@ -159,12 +162,27 @@ step. Full palette fidelity and disabled grading retain their previous behaviour
   matches use velocity, distance and size, with one missed sample allowed. A track
   needs at least 60% of samples for explicit counts and 40% otherwise, with a minimum
   of three. These are approximate associations. They can swap identities at occlusions.
-* Screen-space displacement, scale and stability provide evidence for crossing,
-  walking, walking away, standing and parked vehicles. Simple red, green, blue and
-  yellow vehicle cues filter boxes before matching. Camera moves, poor lighting,
-  small subjects, reflections and occlusions limit these checks. An unchecked action
-  means insufficient evidence. A positive result cannot establish a specific gait
-  or identity. A request for a known moving camera leaves motion unchecked.
+* Install the updated GPU requirements for OpenCV headless. Camera estimation runs
+  on CPU. All detected subject boxes are excluded from background matching before
+  red, green, blue or yellow vehicle filtering narrows the subject. The verifier
+  checks forward and backward optical flow and fits a translation, rotation and
+  uniform scale with RANSAC. A failed interval is rechecked frame by frame, at
+  native resolution if needed. Missing OpenCV or an unreliable fit leaves action
+  unchecked and keeps the original tracks available for review.
+* Each `quality.tracking.trajectories` entry follows the corresponding matched
+  track in first-frame coordinates. Values may extend outside the original view.
+  Median pairwise slopes estimate travel and height change. Moving actions require
+  at least 75% directional agreement on the relevant axis. Explicit left-to-right
+  and right-to-left requests constrain travel. For parking and standing the check
+  bounds total drift and scale change. These are proxies for motion. They cannot
+  prove gait, identity or that a vehicle reached the other side of an intersection.
+  Parallax, occlusion, low light and moving backgrounds can still mislead them.
+* `quality.tracking.camera` records fit support, transforms and background movement.
+  A requested pan with less than 4% horizontal travel gets a zero-cost
+  `camera_motion_unconfirmed` review flag. Explicit tracking and fixed-camera cues
+  use the largest translation or scale change at the same threshold. This check
+  detects gross mismatches when stable action tracks are present. It does not
+  certify camera choreography.
 * `--scene-check auto` uses cached Google SigLIP base patch16-224 weights on CPU.
   Install `requirements-photoreal-gpu.txt` including protobuf. Run once with
   `--scene-check required` to allow a model download, or use `off` to skip it.
@@ -176,6 +194,36 @@ step. Full palette fidelity and disabled grading retain their previous behaviour
   The vocabulary is limited and the first recognized setting takes priority.
   See `quality.environment` in `plan.json`. Failed checks can trigger a bounded
   retry with additional scene cues. Review flags are separate from render success.
+
+### Camera and trajectory replay (2026-12-27)
+
+Compared the parser, checks and selector at `894c484` with this revision on the
+same decoded attempts. Each version could choose from the same candidates.
+The saved set comprises 16 attempts from five action prompts in the scene study.
+The fresh set comprises nine renders for a crossing taxi, a pan past two parked cars
+outside a diner at night and a left-to-right tracking shot of a walker. Both sets
+used the original Wan 2.1 VACE 1.3B, seeds 137 and 911, 832×480, 81 frames at 16 fps,
+30 steps and at most one retry. No adapter or training was involved.
+
+| Selected clips | Earlier action confirmed | Updated action confirmed | Earlier clear | Updated clear |
+|---|---:|---:|---:|---:|
+| Saved | 5/10 | 8/10 | 4/10 | 6/10 |
+| Fresh | 2/6 | 6/6 | 2/6 | 4/6 |
+
+These are automated checks on development footage. Only two selections changed.
+In both diner cases at seed 911, seed 912 preserved parking. The saved retry
+lost setting confirmation and the fresh retry retained a banding warning.
+Both fresh diner selections lacked the requested pan. The fresh walking retry
+at seed 138 replaced an empty street. The taxis show lateral travel relative to
+the street, but the camera often follows them. A verified path alone does not
+establish a complete crossing. Review the camera and framing separately.
+
+The first fresh batch ran during development. Final scores come from replaying
+all decoded clips after adding full-resolution flow recovery and camera review.
+For seed 137 this recovered the taxi and flagged the missing diner pan. Fresh
+selections were unchanged. The earlier parser treated “camera pans” as static.
+Use this comparison to assess verification and selection. Measuring generator
+quality independently would require blinded ratings on separate held-out prompts.
 
 ### Scene validation (2026-12-27)
 

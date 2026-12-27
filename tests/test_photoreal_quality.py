@@ -67,10 +67,29 @@ def test_artifacts():
 
 
 @pytest.mark.parametrize(
-    "retry,selected", [("good", 43), ("tie", 42), ("error", 42), ("off", 42), ("preview", 43)]
+    "retry,selected",
+    [
+        ("good", 43),
+        ("tie", 42),
+        ("error", 42),
+        ("off", 42),
+        ("preview", 43),
+        ("preserve", 42),
+        ("recover", 43),
+    ],
 )
 def test_attempt_selection(tmp_path, monkeypatch, retry, selected):
     monkeypatch.setattr("scripts.photoreal_bakeoff.write_video", lambda *a: None)
+    if retry in ("preserve", "recover"):
+        reports = [
+            dict(
+                flags=["environment_unconfirmed"], penalty=18, tracking=dict(action_verified=True)
+            ),
+            dict(flags=["action_unconfirmed"], penalty=14, tracking=dict(action_verified=False)),
+        ]
+        if retry == "recover":
+            reports.reverse()
+        monkeypatch.setattr("src.photoreal.quality.assess", lambda *args: reports.pop(0))
     calls = []
 
     class Runner:
@@ -92,6 +111,7 @@ def test_attempt_selection(tmp_path, monkeypatch, retry, selected):
         fidelity=0,
         match=0,
         subject_check="off",
+        scene_check="off",
         preview_seeds=2 if retry == "preview" else 1,
         retries=int(retry != "off"),
     )
@@ -100,7 +120,9 @@ def test_attempt_selection(tmp_path, monkeypatch, retry, selected):
     _, _, stats = render_auto(
         runner,
         SimpleNamespace(mode="t2v"),
-        plan_scene("An alley", None),
+        plan_scene(
+            "A taxi crosses a street" if retry in ("preserve", "recover") else "An alley", None
+        ),
         dict(depth_scale=0.3, frames=9),
         x,
         x,
@@ -116,7 +138,9 @@ def test_attempt_selection(tmp_path, monkeypatch, retry, selected):
         assert calls == [(42, "depth", 12), (43, "depth", 12), (43, "depth", 30)]
     else:
         assert calls[-1][1] == ("depth" if retry == "off" else "t2v")
-    assert stats["quality_status"] == ("passed" if selected == 43 else "review")
+    assert stats["quality_status"] == (
+        "passed" if selected == 43 and retry != "recover" else "review"
+    )
 
 
 @pytest.mark.parametrize(

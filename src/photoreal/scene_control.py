@@ -30,6 +30,7 @@ class RenderPlan:
     action: str = ""
     balance_night: bool = True
     vehicle_color: str = ""
+    direction: str = ""
 
     @property
     def mode(self) -> str:
@@ -99,6 +100,16 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     crossing = has(r"cross|crosses|crossing") and street
     subject, count, exact = subject_request(positive)
     environment, action = intent(positive, subject)
+    direction = ""
+    if action in ("walk", "cross"):
+        for clause in re.split("[,.;]", positive):
+            # Don't assign the camera's direction to the subject.
+            clause = re.split(r"\b(?:camera|pan|pans|panning|tracking shot)\b", clause)[0]
+            match = re.search(r"\b(left|right)[ -]+to[ -]+(right|left)\b", clause)
+            if match and match[1] != match[2]:
+                direction = match[2]
+                break
+    moving_camera = has(r"tracking|pans?|panning|follows?|zoom|dolly|handheld|crane|push.in|pull.back|tilt")
     balance_night = not has(
         "blue|violet|indigo|purple|cyan|neon|monochrome|tinted|amber|sepia|sodium|golden"
     )
@@ -109,8 +120,11 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     )
     if environment == "diner" and has("outside|exterior") and not excluded("windows?|entrance"):
         parts.insert(0, SETTINGS["diner"][2])
-    if action == "cross" and not (close or aerial or has("tracking|pan|panning|follow|follows")):
-        parts.append("stationary roadside camera, the subject moves across the entire picture")
+    if action == "cross" and not (close or aerial or moving_camera):
+        camera = "static"
+        parts.append("fixed roadside tripod, buildings remain still as the subject passes across the shot")
+    if direction:
+        parts.append(f"continuous travel toward the {direction} past fixed landmarks")
     if action == "walk_away" and not close:
         parts.append("the same figure remains visible, gradually smaller with each step")
     if action == "stand" and has("waiting") and not has("walking"):
@@ -127,7 +141,7 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         negatives.append("extra people" if people else "extra cars")
     if crossing and (people or car) and not (aerial or close):
         if not has(r"front view|rear view|from behind|pov|first.person"):
-            parts.append("side view across the road, visible lateral movement through the frame")
+            parts.append("side view across the road, visible lateral movement past roadside landmarks")
         if people:
             parts.append("pedestrians step off the curb and walk across the road in the foreground")
         negatives.append("empty road")
@@ -152,8 +166,8 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
             parts.append(_SHOT[shot])
     if has(r"static|locked.off|fixed camera|tripod") or excluded("camera movement|camera motion"):
         camera = "static"
-    elif has(r"pan|panning|tracking|zoom|dolly|handheld|crane|push.in|pull.back|tilt"):
-        camera = "pan" if has(r"pan|panning") else "explicit"
+    elif moving_camera:
+        camera = "pan" if has(r"pans?|panning") else "explicit"
     elif aerial and not has("overhead"):
         parts.append("smooth continuous flight with the landscape in view")
         camera = "aerial"
@@ -260,6 +274,7 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         action,
         balance_night,
         paint[1] if paint else "",
+        direction,
     )
 
 

@@ -1,4 +1,4 @@
-"""Local visual checks for supported settings and simple screen-space actions."""
+"""Local visual checks for supported settings and background-relative motion."""
 
 from __future__ import annotations
 
@@ -189,44 +189,88 @@ def associate(frames):
     return tracks
 
 
-def movement(track, action):
+def _trend(times, values):
+    """Median pairwise slope, with support across the track rather than one jump."""
+    i, j = np.triu_indices(len(times), 1)
+    delta = values[j] - values[i]
+    travel = np.median(delta / (times[j] - times[i])) * (times[-1] - times[0])
+    support = np.mean(delta * np.sign(travel) > 0)
+    return float(travel), float(support)
+
+
+def trajectory(track, action, direction=""):
     a = np.asarray(track)
-    dx, dy = np.ptp(a[:, 1:3], axis=0)
-    scale = a[-1, 4] / a[0, 4]
-    drift = math.hypot(dx, dy)
+    dx, sx = _trend(a[:, 0], a[:, 1])
+    dy, sy = _trend(a[:, 0], a[:, 2])
+    change, sh = _trend(a[:, 0], np.log(a[:, 4]))
+    scale = math.exp(change)
+    drift = math.hypot(*np.ptp(a[:, 1:3], axis=0))
+    lateral = sx >= 0.75 and (not direction or (dx > 0) == (direction == "right"))
     if action == "cross":
-        return abs(a[-1, 1] - a[0, 1]) >= 0.20 and dx > dy
-    if action in ("stand", "parked"):
-        return drift < (0.085 if action == "parked" else 0.12) and 0.7 < scale < 1.4
-    if action == "walk_away":
-        return scale < 0.85
-    if action == "walk":
-        return drift > 0.045 or abs(scale - 1) > 0.12
-    return True
+        matches = lateral and abs(dx) >= 0.20 and abs(dx) > abs(dy)
+    elif action in ("stand", "parked"):
+        matches = drift < (0.085 if action == "parked" else 0.12) and 0.7 < scale < 1.4
+    elif action == "walk_away":
+        matches = sh >= 0.75 and scale < 0.85
+    elif action == "walk":
+        matches = lateral and abs(dx) > 0.045
+        if not direction:
+            matches |= (abs(dy) > 0.045 and sy >= 0.75) or (abs(scale - 1) > 0.12 and sh >= 0.75)
+    else:
+        matches = None
+    return dict(
+        dx=dx,
+        dy=dy,
+        height_ratio=scale,
+        drift=drift,
+        support=dict(x=sx, y=sy, height=sh),
+        matches=matches,
+        points=track,
+    )
 
 
-def track_evidence(boxes, plan):
+def camera_request(plan, camera):
+    """Check for gross mismatches only on explicitly requested camera moves."""
+    text = plan.structure_prompt
+    if plan.camera == "pan" and re.search(r"\b(?:pans?|panning)\b", text):
+        return "pan", camera["horizontal_span"] >= 0.04
+    extent = max(camera["horizontal_span"], camera["vertical_span"], camera["scale_change"])
+    if re.search(r"\b(?:tracking shot|tracking camera|camera follows)\b", text):
+        return "tracking", extent >= 0.04
+    if re.search(r"\b(?:fixed camera|static camera|locked.off|tripod)\b", text):
+        return "static", extent < 0.04
+    return "", None
+
+
+def track_evidence(boxes, plan, samples=None, exclusions=None, video=None):
+    from .camera import stabilize
+
+    # A follow shot can move many frame widths. Match before projecting.
     tracks = associate(boxes)
     minimum = max(3, math.ceil(len(boxes) * (0.6 if plan.exact_count else 0.4)))
     stable = [t for t in tracks if len(t) >= minimum]
-    action = plan.action
-    camera_uncertain = plan.camera in (
-        "explicit",
-        "pan",
-        "zoom",
-        "zoom_out",
-        "tracking",
-        "dolly",
-        "aerial",
+    camera = dict(status="screen")
+    aligned = stable
+    if plan.action and stable and samples is not None:
+        aligned, camera = stabilize(
+            samples, stable, boxes if exclusions is None else exclusions, video
+        )
+        if camera["status"] == "compensated":
+            camera["requested"], camera["consistent"] = camera_request(plan, camera)
+    # Only callers with known fixed coordinates can omit the background samples.
+    reliable = camera["status"] == "compensated" or (
+        samples is None and plan.camera in ("", "static")
     )
-    usable = bool(action and not camera_uncertain and stable)
+    usable = bool(plan.action and reliable and stable)
+    paths = [trajectory(t, plan.action, plan.direction) for t in aligned] if usable else []
     return dict(
         tracks=stable,
         minimum_samples=minimum,
         persistent=len(stable),
         verified=len(stable) >= plan.count,
-        action=action,
-        action_verified=bool(sum(movement(t, action) for t in stable) >= plan.count)
-        if usable
-        else None,
+        action=plan.action,
+        camera=camera,
+        direction=plan.direction,
+        trajectories=paths,
+        action_verified=sum(p["matches"] for p in paths) >= plan.count if usable else None,
     )
