@@ -191,16 +191,21 @@ def assess(video, plan, detector=None, scene_checker=None):
                 reasons["environment_unconfirmed"] = 18
     if detector is not None and plan.subject:
         indices = np.linspace(0, len(video) - 1, min(9, len(video)), dtype=int)
-        counts = detector(video[indices], plan.subject, plan.count)
+        samples = video[indices]
+        counts = detector(samples, plan.subject, plan.count)
+        exclusions = getattr(counts, "boxes", None)
         if plan.vehicle_color and hasattr(counts, "boxes"):
-            boxes = vehicle_boxes(video[indices], counts.boxes, plan.vehicle_color)
+            boxes = vehicle_boxes(samples, counts.boxes, plan.vehicle_color)
             counts.boxes = boxes
             counts[:] = [len(group) for group in boxes]
         evidence = count_evidence(counts, plan.count, plan.exact_count)
         if not evidence["verified"]:
             reasons["subject_unconfirmed"] = 12 + 12 * (1 - evidence["matched"] / len(counts))
         if hasattr(counts, "boxes"):
-            tracking = track_evidence(counts.boxes, plan)
+            tracking = track_evidence(counts.boxes, plan, samples, exclusions, video)
+            if tracking["camera"].get("consistent") is False:
+                # A weak camera cue warrants review without discarding a good action.
+                reasons["camera_motion_unconfirmed"] = 0
             if not tracking["verified"] and evidence["verified"]:
                 reasons["track_interrupted"] = 12
             if tracking["action_verified"] is False:
@@ -233,6 +238,14 @@ def assess(video, plan, detector=None, scene_checker=None):
     )
 
 
+def selection_key(quality):
+    """Prefer playable footage, then preserve confirmed action, then minimize defects."""
+    broken = bool({"blank_frames", "frozen", "brightness_jump"} & set(quality["flags"]))
+    tracking = quality.get("tracking") or {}
+    confirmed = tracking.get("action_verified") is True
+    return broken, not confirmed, quality["penalty"]
+
+
 def retry_prompt(plan, flags):
     cues = []
     negatives = [plan.exclusions]
@@ -240,16 +253,18 @@ def retry_prompt(plan, flags):
         cues.append(SETTINGS[plan.environment][2])
     if "track_interrupted" in flags:
         cues.append("uninterrupted view of the same subjects throughout the shot")
-    if "action_unconfirmed" in flags:
+    if plan.action:
         cues.append(
             {
                 "parked": "stationary cars with wheels fixed in place",
                 "stand": "subjects standing in place",
                 "walk": "visible alternating steps and forward travel",
                 "walk_away": "steady steps away from the viewpoint into the distance",
-                "cross": "continuous movement from one side of the frame to the other",
+                "cross": "continuous sideways travel past successive roadside landmarks",
             }[plan.action]
         )
+        if plan.direction:
+            cues.append(f"moving steadily toward the {plan.direction}")
     if "underexposed" in flags:
         cues.append("visible subject and surroundings, soft reflected fill light, open shadows")
         negatives.append("featureless black shadows")

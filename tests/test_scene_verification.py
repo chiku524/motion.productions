@@ -102,7 +102,8 @@ def test_crossing_rejects_other_car_motion():
     result = assess(x, p, detect, lambda *_: dict(verified=True))
     assert result["detections"] == [1] * 9
     assert result["tracking"]["verified"]
-    assert "action_unconfirmed" in result["flags"]
+    assert result["tracking"]["action_verified"] is not True
+    assert {"action_unconfirmed", "action_unchecked"} & set(result["flags"])
 
 
 def test_warm_bias_is_also_toned_down():
@@ -111,3 +112,112 @@ def test_warm_bias_is_also_toned_down():
     b = grade_scene(x, x, "night", balance_night=False)
     assert np.ptp(a[0, 0, 0]) < np.ptp(b[0, 0, 0])
     assert not plan_scene("An amber street at night", None).balance_night
+
+
+def test_travel_direction_and_outliers():
+    plan = plan_scene("A taxi crosses a street from right to left", None)
+    assert plan.direction == "left"
+    assert "toward the left" in retry_prompt(plan, ["environment_unconfirmed"])[0]
+    assert not plan_scene("Camera pans left to right, a taxi crosses", None).direction
+    assert not plan_scene("A taxi crosses, no left to right movement", None).direction
+    across = [[box(0.2 + i * 0.07)] for i in range(9)]
+    assert not track_evidence(across, plan)["action_verified"]
+    assert track_evidence(across[::-1], plan)["action_verified"]
+    away = [[box(0.3)] for _ in range(8)] + [[box(0.3, 0.18)]]
+    assert not track_evidence(away, plan_scene("Man walks away", None))["action_verified"]
+    wobble = [[box(0.4 + (i % 2) * 0.07)] for i in range(9)]
+    assert not track_evidence(wobble, plan_scene("A woman walks", None))["action_verified"]
+
+
+def test_pan_separates_subject_and_background():
+    pytest.importorskip("cv2")
+    background = np.random.default_rng(2).integers(0, 255, (180, 420, 3), dtype=np.uint8)
+    samples = np.stack([background[:, i : i + 320] for i in range(0, 81, 10)])
+    fixed = [[box(0.65 - i * 10 / 320)] for i in range(9)]
+    centered = [[box(0.5)] for i in range(9)]
+    cross = plan_scene("A taxi crosses a street left to right, tracking shot", None)
+    park = plan_scene("One parked car, camera pans left to right", None)
+    assert park.camera == "pan"
+    for boxes, plan, expected in [
+        (fixed, park, True),
+        (fixed, cross, False),
+        (centered, cross, True),
+        (centered, park, False),
+    ]:
+        t = track_evidence(boxes, plan, samples)
+        assert t["camera"]["status"] == "compensated"
+        assert t["action_verified"] is expected
+        assert t["trajectories"][0]["dx"] == pytest.approx(0 if boxes is fixed else 0.25, abs=0.01)
+
+
+def test_zoom_and_lost_background():
+    cv = pytest.importorskip("cv2")
+    image = np.random.default_rng(1).integers(0, 255, (200, 320, 3), dtype=np.uint8)
+    scales = np.linspace(1, 0.75, 9)
+    frames = np.stack(
+        [cv.warpAffine(image, cv.getRotationMatrix2D((160, 120), 0, s), (320, 200)) for s in scales]
+    )
+    boxes = [[box(0.5, 0.3 * s)] for s in scales]
+    p = plan_scene("A man walks away, zoom out", None)
+    t = track_evidence(boxes, p, frames)
+    assert t["action_verified"] is False
+    assert t["trajectories"][0]["height_ratio"] == pytest.approx(1, abs=0.03)
+    frames[4] = 0
+    t = track_evidence(boxes, p, frames)
+    assert t["action_verified"] is None and t["camera"]["status"] == "uncertain"
+
+
+def test_retry_protects_action_unless_unplayable():
+    from src.photoreal.quality import selection_key
+
+    def key(action, penalty, *flags):
+        return selection_key(
+            dict(flags=flags, tracking=dict(action_verified=action), penalty=penalty)
+        )
+
+    assert key(True, 18, "environment_unconfirmed") < key(False, 14, "action_unconfirmed")
+    assert key(True, 18, "environment_unconfirmed") < key(None, 0, "action_unchecked")
+    assert key(True, 0) < key(True, 18, "environment_unconfirmed")
+    assert key(False, 14, "action_unconfirmed") < key(True, 70, "blank_frames")
+
+
+def test_fast_follow_shot_retains_one_track():
+    pytest.importorskip("cv2")
+    # Large offsets between detector samples, small offsets on adjacent frames.
+    background = np.random.default_rng(6).integers(0, 255, (180, 1280, 3), dtype=np.uint8)
+    video = np.stack([background[:, i : i + 320] for i in range(0, 801, 10)])
+    centered = [[box(0.5)] for _ in range(9)]
+    plan = plan_scene("A taxi crosses a street left to right, tracking shot", None)
+    t = track_evidence(centered, plan, video[::10], video=video)
+    assert t["camera"]["bridged"]
+    assert t["action_verified"] and t["persistent"] == 1
+    assert t["trajectories"][0]["dx"] == pytest.approx(2.5, abs=0.05)
+    assert all(pt[1] == 0.5 for pt in t["tracks"][0])
+
+
+def test_missing_opencv_keeps_tracks_for_review(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    p = plan_scene("A car parked, panning", None)
+    boxes = [[box(0.3)] for _ in range(9)]
+    t = track_evidence(boxes, p, np.zeros((9, 32, 32, 3), np.uint8))
+    assert t["camera"]["status"] == "unavailable"
+    assert t["verified"] and t["action_verified"] is None
+
+
+def test_action_does_not_certify_requested_pan():
+    pytest.importorskip("cv2")
+    background = np.random.default_rng(3).integers(50, 200, (180, 320, 3), dtype=np.uint8)
+    frames = np.repeat(background[None], 9, axis=0)
+    frames[:, 0, 0] = np.arange(9)[:, None]
+    plan = plan_scene("Camera pans past a parked car", None)
+
+    def detect(frames, *args):
+        return Detections(frames, [[(80, 70, 140, 130)]] * 9)
+
+    q = assess(frames, plan, detect)
+    assert q["tracking"]["action_verified"]
+    assert q["tracking"]["camera"]["consistent"] is False
+    assert q["flags"] == ["camera_motion_unconfirmed"]
+    assert q["penalty"] == 0

@@ -145,7 +145,7 @@ def write_report(out: Path, results: list[dict]) -> None:
 
 def render_auto(runner, candidate, plan, decision, guide, control, directory, args, progress):
     """Compare bounded attempts, preserving the earlier clip on a tie."""
-    from src.photoreal.quality import assess, load_detector, retry_prompt
+    from src.photoreal.quality import assess, load_detector, retry_prompt, selection_key
     from src.photoreal.verification import load_scene_checker
     from src.photoreal.scene_control import grade_scene
 
@@ -155,7 +155,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
     if plan.environment and mode != "off":
         checker = load_scene_checker(mode == "required")
     decision.update(
-        balance_night=plan.balance_night, environment=plan.environment, action=plan.action
+        balance_night=plan.balance_night, environment=plan.environment, action=plan.action, direction=plan.direction
     )
     if plan.subject and args.subject_check != "off":
         detector = load_detector(
@@ -225,7 +225,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
                 min(12, args.steps),
                 True,
             )
-            scores.append((trial[0], args.seed + offset))
+            scores.append((selection_key(trial[1]["quality"]), args.seed + offset))
         seed = min(scores)[1]
     for index in range(args.retries + 1):
         if not index:
@@ -245,7 +245,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
             break
         if args.retries and (index or trial[0]):
             write_video(directory / f"attempt_{index}.mp4", trial[3], args.fps)
-        if best is None or trial[0] < best[0]:
+        if best is None or selection_key(trial[1]["quality"]) < selection_key(best[1]["quality"]):
             best = trial
         if best[0] == 0:
             break
@@ -254,6 +254,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
     report = dict(
         selected,
         requested_seed=args.seed,
+        selection_policy="playability, confirmed action, penalty, earliest",
         attempts=attempts,
         quality_status="review" if penalty or selected["quality"]["flags"] else "passed",
     )

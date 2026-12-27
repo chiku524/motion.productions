@@ -12,3 +12,4 @@ ftfy
 safetensors
 huggingface_hub[hf_xet]
 imageio[ffmpeg]
+opencv-python-headless>=4.13,<5
