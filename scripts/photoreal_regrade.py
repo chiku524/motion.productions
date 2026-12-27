@@ -44,7 +44,8 @@ def main() -> int:
         plan = json.loads((raw_path.parent / "plan.json").read_text("utf-8")) if name == AUTO else None
         for f in levels:
             if plan:
-                g = grade_scene(raw[:n], guide[:n], plan["exposure"], strength=plan.get("match"), fidelity=f)
+                g = grade_scene(raw[:n], guide[:n], plan["exposure"], strength=plan.get("match"), fidelity=f,
+                                balance_night=plan.get("balance_night", False))
             else:
                 g = color_match(raw[:n], guide[:n], fidelity=f)
             panels.append(g)

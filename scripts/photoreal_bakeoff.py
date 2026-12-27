@@ -146,9 +146,17 @@ def write_report(out: Path, results: list[dict]) -> None:
 def render_auto(runner, candidate, plan, decision, guide, control, directory, args, progress):
     """Compare bounded attempts, preserving the earlier clip on a tie."""
     from src.photoreal.quality import assess, load_detector, retry_prompt
+    from src.photoreal.verification import load_scene_checker
     from src.photoreal.scene_control import grade_scene
 
     detector = None
+    checker = None
+    mode = getattr(args, "scene_check", "auto")
+    if plan.environment and mode != "off":
+        checker = load_scene_checker(mode == "required")
+    decision.update(
+        balance_night=plan.balance_night, environment=plan.environment, action=plan.action
+    )
     if plan.subject and args.subject_check != "off":
         detector = load_detector(
             args.subject_check == "required", detailed=plan.exact_count or plan.exposure == "night"
@@ -177,9 +185,14 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
         total += stats["render_seconds"]
         peak = max(peak, stats["peak_vram_gb"])
         matched = grade_scene(
-            raw, guide[:frames], plan.exposure, strength=args.match, fidelity=args.fidelity
+            raw,
+            guide[:frames],
+            plan.exposure,
+            strength=args.match,
+            fidelity=args.fidelity,
+            balance_night=plan.balance_night,
         )
-        quality = assess(matched, plan, detector)
+        quality = assess(matched, plan, detector, checker)
         record = dict(
             decision,
             seed=seed,
@@ -306,6 +319,12 @@ def main() -> int:
         help="2-4 short seed previews, 1 skips previews",
     )
     ap.add_argument("--subject-check", choices=["auto", "off", "required"], default="auto")
+    ap.add_argument(
+        "--scene-check",
+        choices=["auto", "off", "required"],
+        default="auto",
+        help="CPU SigLIP setting check, cached only unless required",
+    )
     args = ap.parse_args()
 
     if args.check:

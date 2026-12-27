@@ -7,6 +7,17 @@ from pathlib import Path
 
 import numpy as np
 
+from .verification import SETTINGS, track_evidence, vehicle_boxes
+
+
+class Detections(list):
+    """Counts with per-sample boxes normalized to frame coordinates."""
+
+    def __init__(self, frames, boxes):
+        h, w = frames.shape[1:3]
+        self.boxes = [[(x / w, y / h, r / w, b / h) for x, y, r, b in items] for items in boxes]
+        super().__init__(len(items) for items in boxes)
+
 
 @lru_cache(maxsize=2)
 def load_detector(required=False, detailed=False):
@@ -37,13 +48,13 @@ def load_detector(required=False, detailed=False):
                 if np.median(frames[:, ::8, ::8]) < 40:
                     frames = (255 * (frames.astype(np.float32) / 255) ** 0.65).astype(np.uint8)
                 images = torch.from_numpy(frames).permute(0, 3, 1, 2).float() / 255
-                counts = []
+                boxes = []
                 with torch.inference_mode():
                     for batch in images.split(3):
                         for result in net(list(batch)):
                             mask = (result["labels"] == label) & (result["scores"] >= threshold)
-                            counts.append(int(mask.sum()))
-                return counts
+                            boxes.append(result["boxes"][mask].tolist())
+                return Detections(frames, boxes)
 
             full_frame.backend = "fasterrcnn_resnet50_fpn_v2"
             return full_frame
@@ -82,7 +93,7 @@ def load_detector(required=False, detailed=False):
         return None
 
 
-def distinct_count(boxes):
+def distinct_boxes(boxes):
     """Suppress duplicates across overlapping views, including partial boxes."""
     kept = []
     for _, left, top, right, bottom in sorted(boxes, reverse=True):
@@ -99,7 +110,7 @@ def distinct_count(boxes):
                 break
         else:
             kept.append((left, top, right, bottom, area))
-    return len(kept)
+    return [box[:4] for box in kept]
 
 
 def count_views(frames, classify):
@@ -120,7 +131,7 @@ def count_views(frames, classify):
                 if (left and x < 2) or (left + span < width and r > span - 2):
                     continue
                 found.append((score, x + left, y, r + left, b))
-    return [distinct_count(items) for items in boxes]
+    return Detections(frames, [distinct_boxes(items) for items in boxes])
 
 
 def count_evidence(counts, expected, exact):
@@ -143,7 +154,7 @@ def periodicity(profile):
     return float(spectrum.mean(0)[8 : profile.shape[1] // 4 + 1].max())
 
 
-def assess(video, plan, detector=None):
+def assess(video, plan, detector=None, scene_checker=None):
     if video.ndim != 4 or video.shape[-1] != 3 or len(video) < 2 or video.dtype != np.uint8:
         raise ValueError("Expected RGB uint8 video")
     sample = video[:, ::4, ::4].astype(np.float32) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
@@ -170,17 +181,38 @@ def assess(video, plan, detector=None):
         reasons["blank_frames"] = 70
     if not np.any(np.diff(sample, axis=0)):
         reasons["frozen"] = 55
-    counts = evidence = None
+    counts = evidence = tracking = environment = None
+    if plan.environment:
+        if scene_checker is None:
+            reasons["environment_unchecked"] = 0
+        else:
+            environment = scene_checker(frames, plan.environment)
+            if not environment["verified"]:
+                reasons["environment_unconfirmed"] = 18
     if detector is not None and plan.subject:
         indices = np.linspace(0, len(video) - 1, min(9, len(video)), dtype=int)
         counts = detector(video[indices], plan.subject, plan.count)
+        if plan.vehicle_color and hasattr(counts, "boxes"):
+            boxes = vehicle_boxes(video[indices], counts.boxes, plan.vehicle_color)
+            counts.boxes = boxes
+            counts[:] = [len(group) for group in boxes]
         evidence = count_evidence(counts, plan.count, plan.exact_count)
         if not evidence["verified"]:
             reasons["subject_unconfirmed"] = 12 + 12 * (1 - evidence["matched"] / len(counts))
+        if hasattr(counts, "boxes"):
+            tracking = track_evidence(counts.boxes, plan)
+            if not tracking["verified"] and evidence["verified"]:
+                reasons["track_interrupted"] = 12
+            if tracking["action_verified"] is False:
+                reasons["action_unconfirmed"] = 14
+    elif plan.action and not (plan.exact_count or plan.count > 1):
+        reasons["tracking_unchecked"] = 0
     elif plan.subject and (plan.exact_count or plan.count > 1):
         # Re-rendering cannot install a detector. Flag unverified counts for
         # review without charging for a needless extra generation.
         reasons["count_unchecked"] = 0
+    if plan.action and (tracking is None or tracking["action_verified"] is None):
+        reasons["action_unchecked"] = 0
     return dict(
         penalty=round(sum(reasons.values()), 3),
         flags=list(reasons),
@@ -194,6 +226,9 @@ def assess(video, plan, detector=None):
         detections=counts,
         exact_count=plan.exact_count,
         count_evidence=evidence,
+        tracking=tracking,
+        vehicle_color=plan.vehicle_color,
+        environment=environment,
         detector=getattr(detector, "backend", None) if counts is not None else None,
     )
 
@@ -201,6 +236,20 @@ def assess(video, plan, detector=None):
 def retry_prompt(plan, flags):
     cues = []
     negatives = [plan.exclusions]
+    if "environment_unconfirmed" in flags:
+        cues.append(SETTINGS[plan.environment][2])
+    if "track_interrupted" in flags:
+        cues.append("uninterrupted view of the same subjects throughout the shot")
+    if "action_unconfirmed" in flags:
+        cues.append(
+            {
+                "parked": "stationary cars with wheels fixed in place",
+                "stand": "subjects standing in place",
+                "walk": "visible alternating steps and forward travel",
+                "walk_away": "steady steps away from the viewpoint into the distance",
+                "cross": "continuous movement from one side of the frame to the other",
+            }[plan.action]
+        )
     if "underexposed" in flags:
         cues.append("visible subject and surroundings, soft reflected fill light, open shadows")
         negatives.append("featureless black shadows")

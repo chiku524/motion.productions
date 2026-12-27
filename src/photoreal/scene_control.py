@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from .verification import intent, SETTINGS
+
 from .model_render import (
     PHOTOREAL_SUFFIX, _CAMERA, _LIGHTING, _SHOT, _lab_to_srgb, _srgb_to_lab, color_match, palette_phrase,
 )
@@ -24,6 +26,10 @@ class RenderPlan:
     subject: str = ""
     count: int = 1
     exact_count: bool = False
+    environment: str = ""
+    action: str = ""
+    balance_night: bool = True
+    vehicle_color: str = ""
 
     @property
     def mode(self) -> str:
@@ -92,6 +98,23 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     parts = [text]
     crossing = has(r"cross|crosses|crossing") and street
     subject, count, exact = subject_request(positive)
+    environment, action = intent(positive, subject)
+    balance_night = not has(
+        "blue|violet|indigo|purple|cyan|neon|monochrome|tinted|amber|sepia|sodium|golden"
+    )
+    paint = (
+        re.search(r"\b(red|green|blue|yellow) (?:cars?|taxis?|cabs?)\b", positive)
+        if subject == "car"
+        else None
+    )
+    if environment == "diner" and has("outside|exterior") and not excluded("windows?|entrance"):
+        parts.insert(0, SETTINGS["diner"][2])
+    if action == "cross" and not (close or aerial or has("tracking|pan|panning|follow|follows")):
+        parts.append("stationary roadside camera, the subject moves across the entire picture")
+    if action == "walk_away" and not close:
+        parts.append("the same figure remains visible, gradually smaller with each step")
+    if action == "stand" and has("waiting") and not has("walking"):
+        parts.append("the same people remain in place with small natural gestures")
     people, car = subject == "person", subject == "car"
     if exact:
         noun = subject if count == 1 else ("people" if people else "cars")
@@ -158,8 +181,8 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         if woods and not excluded("light|moonlight|moon|glow") and not has("moonless|pitch black"):
             # Establish ambient light before a bright point source such as a lantern.
             # A tone curve cannot recover a forest rendered as solid black.
-            parts.insert(0, "Moonlit blue forest at night, silver light falling across the tree trunks "
-                         "and the forest floor, clear details in the blue shadows")
+            parts.insert(0, "Moonlit forest at night, silver light falling across the tree trunks "
+                         "and the forest floor, visible bark and foliage in the shadows")
             if people and has("lantern"):
                 parts.append("a small handheld lantern softly lights the clothing of the walker")
             negatives.extend(["black background", "silhouette", "blinding glare"])
@@ -169,9 +192,12 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
             if walking and wide:
                 parts.append("walker prominent in the middle distance")
         elif urban and not excluded("lamps?|buildings?|storefronts?"):
-            parts.append("street lamps softly light the foreground and pavement, deep blue night sky")
+            parts.append("street lamps softly light the foreground and pavement, dark night sky")
         else:
-            parts.append("deep blue night, softly illuminated foreground with visible shadow textures")
+            parts.append("night, softly illuminated foreground with visible shadow textures")
+        if balance_night:
+            parts.append("natural white balance, neutral shadows and subtle warm highlights")
+            negatives.extend(["blue color cast", "purple tint"])
         if car and has("parked") and not close:
             parts.append("complete stationary vehicles in separate parking spaces, illuminated surroundings")
         if subject:
@@ -230,11 +256,15 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         subject,
         count,
         exact,
+        environment,
+        action,
+        balance_night,
+        paint[1] if paint else "",
     )
 
 
 def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
-                *, fidelity: float = 0.0, strength: float | None = None) -> np.ndarray:
+                *, fidelity: float = 0.0, strength: float | None = None, balance_night: bool = True) -> np.ndarray:
     """One tone curve per clip. Protect neutrals and soften broad, bright areas."""
     f = float(np.clip(fidelity, 0, 1))
     if strength is not None and strength <= 0:
@@ -261,6 +291,16 @@ def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
     night_boost = float(np.clip((24 - median) / 18, 0, 1)) if exposure == "night" else 0.
     # Bounded chroma shift prevents a neutral scene taking on a large synthetic cast.
     shift = np.clip(ref[:, 1:].mean(0) - src[:, 1:].mean(0), -10, 10)
+    cast = 0.
+    if exposure == "night" and balance_night:
+        # Correct only colors aligned with a persistent midtone cast.
+        mid = src[(src[:,0]>6) & (src[:,0]<75)]
+        if len(mid) > len(src)*.05:
+            bias = np.median(mid[:,1:],axis=0)
+            magnitude = float(np.linalg.norm(bias))
+            cast = gain * float(np.clip((magnitude-5)/28, 0, .60))
+            direction = bias / max(magnitude,1.)
+        shift *= .35
     full = color_match(frames, reference, strength=strength, fidelity=1) if f else None
     out = np.empty_like(frames)
     for i, frame in enumerate(frames):
@@ -276,6 +316,10 @@ def grade_scene(frames: np.ndarray, reference: np.ndarray, exposure: str,
         lab[..., 0] += gain * (lift * weight * (1 - luma) + shadow - shoulder * highlights**2)
         chroma = lab[..., 1:]
         chroma += amount * weight[..., None] * shift
+        if cast:
+            aligned = np.clip((chroma @ direction) / 12, 0, 1)
+            protection = np.clip((.85-luma)/.4,0,1)
+            chroma *= (1 - cast*aligned*protection)[...,None]
         # Soft compression only above substantial chroma. Preserve neutral surfaces.
         c = np.linalg.norm(chroma, axis=-1)
         excess = np.maximum(c - 46, 0)

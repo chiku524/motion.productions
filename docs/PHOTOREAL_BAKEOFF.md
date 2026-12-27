@@ -147,6 +147,65 @@ intentional darkness can trigger false alarms.
   and graded filenames refer to the selection. Reported generation time includes
   successful previews and retries. Use a fresh directory when changing settings.
 
+### Night colour, tracks and scene checks
+
+The automatic renderer estimates the dominant Lab colour of visible night midtones
+across the clip. It reduces saturation along that direction and tapers the adjustment
+away from highlights. Explicit colour cues such as blue, amber or neon bypass this
+step. Full palette fidelity and disabled grading retain their previous behaviour.
+
+* The CPU detector now saves normalized tracks in `quality.tracking.tracks` in each
+  attempt. Each point gives sample index, centre x/y and box width/height. Greedy
+  matches use velocity, distance and size, with one missed sample allowed. A track
+  needs at least 60% of samples for explicit counts and 40% otherwise, with a minimum
+  of three. These are approximate associations. They can swap identities at occlusions.
+* Screen-space displacement, scale and stability provide evidence for crossing,
+  walking, walking away, standing and parked vehicles. Simple red, green, blue and
+  yellow vehicle cues filter boxes before matching. Camera moves, poor lighting,
+  small subjects, reflections and occlusions limit these checks. An unchecked action
+  means insufficient evidence. A positive result cannot establish a specific gait
+  or identity. A request for a known moving camera leaves motion unchecked.
+* `--scene-check auto` uses cached Google SigLIP base patch16-224 weights on CPU.
+  Install `requirements-photoreal-gpu.txt` including protobuf. Run once with
+  `--scene-check required` to allow a model download, or use `off` to skip it.
+  For a supported setting, an unavailable or disabled checker gives a review flag
+  without spending a retry solely to obtain a check. The generator remains Wan.
+* Setting checks compare five frames with short descriptions of a forest, street,
+  diner exterior, harbor or park and plausible alternatives. At least three of five
+  need a logit margin above 0.5. These relative scores are not calibrated probabilities.
+  The vocabulary is limited and the first recognized setting takes priority.
+  See `quality.environment` in `plan.json`. Failed checks can trigger a bounded
+  retry with additional scene cues. Review flags are separate from render success.
+
+### Scene validation (2026-12-27)
+
+Twelve matched pairs used the previous photoreal branch (3fe63eb) and the updated
+candidate, with identical guides, seeds 137 and 911, 832×480, 81 frames at 16 fps,
+30 steps and the original Wan VACE base. The six prompts covered a lantern walk,
+two hikers, two friends under a street lamp, parked cars outside a diner, a harbor
+and a crossing taxi. Four settings were nighttime scenes. The previous candidate
+used saved first attempts and fresh taxi baselines. All columns use the same final
+checks on decoded files. This is a development set with two seeds.
+
+| Metric | Previous first | Updated first | Updated selection |
+| --- | ---: | ---: | ---: |
+| Setting confirmed | 9/12 | 11/12 | 12/12 |
+| Required number of persistent tracks | 4/10 | 9/10 | 9/10 |
+| Action confirmed | 3/10 | 6/10 | 5/10 |
+| Mean absolute midtone B minus R bias | 65.1 | 13.1 | 13.1 |
+| Mean share of night pixels below luma 16 | 36.1% | 26.4% | 22.5% |
+
+The colour proxy averages the absolute per-clip median blue minus red channel
+difference for luma 20–160 in the eight night videos. It measures bias, not perceived
+quality. On the same downsampled encoded raw selections, switching only the night
+balance reduced this proxy from 23.6 to 12.3. Some clips still lean warm.
+
+Six retries changed two selections. At seed 911 the taxi retry removed banding
+but no longer confirmed crossing. Both selected taxi clips had a largely centered
+car. The second street-lamp clip still had an extra person and one parked-car scene
+showed movement. Six of twelve selections cleared every check. Review the other
+six before use. A setting match alone cannot establish faithful rendering.
+
 ### Night and count validation (2026-12-26)
 
 Compared with the first attempts from commit `729d5b2` on identical guides for seeds
