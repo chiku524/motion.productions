@@ -1,4 +1,5 @@
 # Outputs
+/output/native-v01*/
 output/*.mp4
 output/*.webm
 output/*.mkv
