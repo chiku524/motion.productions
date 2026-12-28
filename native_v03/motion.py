@@ -3,6 +3,8 @@
 from dataclasses import dataclass, replace
 import math
 
+IMPACT_FRAMES = range(13, 26)
+
 
 @dataclass
 class Ball:
@@ -37,26 +39,30 @@ def contact(a, b, restitution):
         body.vy += ny * impulse * weight
 
 
-def staged_collision(left, right):
-    """Two equal-density spheres sliding towards contact at t=1 in a 32-frame take."""
+def staged_collision(left, right, frame=17):
+    """Slide two equal-density spheres to contact on a one-based frame at 16 fps."""
+    if type(frame) is not int or frame not in IMPACT_FRAMES:
+        raise ValueError("Choose an impact frame from 13 to 25")
     if not all(math.isfinite(r) and r > 0 for r in (left, right)):
         raise ValueError("Expected two finite positive radii")
     gravity, friction, restitution = 9.81, 0.02, 0.79
     # The centres differ in height, so the horizontal half-gap is sqrt(r1*r2).
     gap = math.sqrt(left * right)
     braking = gravity * friction
-    speed = 1.45 - gap + braking / 2
-    if speed <= braking:
+    seconds = (frame - 1) / 16
+    speed = (1.45 - gap) / seconds + braking * seconds / 2
+    arrival = speed - braking * seconds
+    if arrival <= 0:
         raise ValueError("The spheres would stop before contact")
     approach = simulate(
         [Ball(-1.45, left, speed, 0, left, left**3), Ball(1.45, right, -speed, 0, right, right**3)],
-        frames=16,
+        frames=frame - 1,
         friction=friction,
         gravity=gravity,
         restitution=restitution,
     )
-    a = Ball(-gap, left, speed - braking, 0, left, left**3)
-    b = Ball(gap, right, braking - speed, 0, right, right**3)
+    a = Ball(-gap, left, arrival, 0, left, left**3)
+    b = Ball(gap, right, -arrival, 0, right, right**3)
     nx, ny = 2 * gap / (left + right), (right - left) / (left + right)
     # The smaller sphere cannot move down. The ground supplies that vertical
     # impulse, leaving only its horizontal inverse mass in the normal direction.
@@ -67,7 +73,7 @@ def staged_collision(left, right):
     a.vy = max(0.0, -impulse * ny / a.mass)
     b.vy = max(0.0, impulse * ny / b.mass)
     return approach + simulate(
-        [a, b], frames=16, friction=friction, gravity=gravity, restitution=restitution
+        [a, b], frames=33 - frame, friction=friction, gravity=gravity, restitution=restitution
     )
 
 

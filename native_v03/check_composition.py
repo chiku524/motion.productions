@@ -5,6 +5,28 @@ from direct import parse, timeline
 
 
 class CompositionChecks(unittest.TestCase):
+    def test_timed_collision(self):
+        for a in ("small ", "medium ", "large ", ""):
+            for b in ("small ", "medium ", "large ", ""):
+                lenses = set()
+                for i in range(13, 26):
+                    plan = parse(
+                        f"{a}red ball collides with a {b}blue ball at frame {i} then cut to a tracking camera at frame 16"
+                    )
+                    frames = list(timeline(plan))
+                    self.assertEqual(len(frames), 32)
+                    self.assertEqual(plan.impact, i)
+                    lenses.add((frames[0][0].fov, frames[-1][0].fov))
+                    self.assertEqual(frames[i - 1][1][0].center[0], -frames[i - 1][1][1].center[0])
+                self.assertEqual(len(lenses), 1)
+        for text in (
+            "red ball collides with a blue ball at frame 12",
+            "red ball collides with a blue ball at frame 26",
+            "red ball moves left at frame 16",
+        ):
+            with self.assertRaises(ValueError):
+                parse(text)
+
     def test_collision_order(self):
         first = list(timeline(parse("small red ball collides with a large pink ball")))
         second = list(

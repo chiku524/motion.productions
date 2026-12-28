@@ -113,6 +113,9 @@ Use fresh output names. Omit both CPU options for automatic device selection.
   from polished to satin to rough. Keep --reflection and omit --roughness
   to specify each finish in the prompt, for example “a polished red metal
   ball collides with a rough blue metal ball”.
+- output/native-v03/timing-replay/timings.mp4 shows the same pair making
+  contact on frames 13, 17 and 25. Try “a medium red ball collides with
+  a large cyan sphere at frame 20”.
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.

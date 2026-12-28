@@ -12,7 +12,7 @@ import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from looks import apply_grade, resolve
-from motion import Ball, simulate, staged_collision
+from motion import Ball, IMPACT_FRAMES, simulate, staged_collision
 from rebound import load_controller, predict, solve
 from surface import valid_fit
 
@@ -48,6 +48,7 @@ GRAMMAR = re.compile(
     NOUN
     + r" (?:(slowly|quickly) )?"
     + ACTION
+    + r"(?: at frame ([1-9][0-9]?))?"
     + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: with a smooth (start and stop|start|stop))?"
@@ -84,6 +85,7 @@ class Plan:
     easing: str = "linear"
     look: dict | None = None
     cuts: tuple[tuple[int, str], ...] = ()
+    impact: int | None = None
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -144,6 +146,7 @@ def parse(prompt):
         second,
         m3,
         n3,
+        impact,
         rebound,
         start,
         end,
@@ -171,6 +174,8 @@ def parse(prompt):
     passing = pair is not None and action.startswith(("passes", "rolls"))
     moving = action.startswith(("moves", "rolls"))
     collision = action == "collides with"
+    if impact and (not collision or int(impact) not in IMPACT_FRAMES):
+        raise ValueError("Only collisions can be timed at frames 13 to 25")
     posed = pair is not None and action.startswith("stands ")
     if (pace or easing) and not (passing or moving):
         raise ValueError("Pace applies to kinematic travel only")
@@ -246,6 +251,7 @@ def parse(prompt):
         easing or "linear",
         look,
         tuple(views[1:]),
+        int(impact) if impact else None,
     )
 
 
@@ -268,8 +274,8 @@ def unframed(plan, controller=None):
             friction=0.012,
             restitution=restitution,
         )
-    elif action == "collides with" and radius != plan.objects[1].radius:
-        states = staged_collision(radius, plan.objects[1].radius)
+    elif action == "collides with" and (plan.impact or radius != plan.objects[1].radius):
+        states = staged_collision(radius, plan.objects[1].radius, plan.impact or 17)
     elif action == "collides with":
         states = simulate(
             [Ball(-1.45, radius, 1.7, 0, radius), Ball(1.45, radius, -1.7, 0, radius)],
@@ -363,8 +369,13 @@ def timeline(plan, controller=None):
 def single_view(plan, controller=None):
     """Choose one lens for the whole take, retaining a 3% border on each side."""
     frames = list(unframed(plan, controller))
-    eyes = np.array([cam.eye for cam, _ in frames])
-    forward = np.array([cam.target for cam, _ in frames]) - eyes
+    # The earliest impact gives the longest post-contact travel. Frame it
+    # alongside the requested timing so retakes preserve magnification.
+    framing = frames
+    if plan.impact is not None and plan.impact != IMPACT_FRAMES.start:
+        framing = frames + list(unframed(replace(plan, impact=IMPACT_FRAMES.start)))
+    eyes = np.array([cam.eye for cam, _ in framing])
+    forward = np.array([cam.target for cam, _ in framing]) - eyes
     forward /= np.linalg.norm(forward, axis=1, keepdims=True)
     right = np.cross(forward, [0.0, 1.0, 0.0])
     right /= np.linalg.norm(right, axis=1, keepdims=True)
@@ -374,7 +385,7 @@ def single_view(plan, controller=None):
     corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
     lens = 42.0
     for j in range(len(plan.objects)):
-        cast = [objects[j] for _, objects in frames]
+        cast = [objects[j] for _, objects in framing]
         centers = np.array([o.center for o in cast]) - eyes
         scales = np.array([o.radius for o in cast])
         delta = centers[:, None, :] + scales[:, None, None] * corners
@@ -538,6 +549,7 @@ def export(
                 ),
                 **({"look": plan.look} if plan.look else {}),
                 **({"easing": plan.easing} if plan.easing != "linear" else {}),
+                **({"impact_frame": plan.impact} if plan.impact else {}),
                 **(
                     {
                         "rebound": dict(

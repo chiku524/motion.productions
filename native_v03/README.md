@@ -1170,3 +1170,31 @@ presets. The test uses one ray per pixel with shadows, seed 71948 for
 registry colours and opaque objects only. Glass can show changes to a
 surface behind it. In a separate studio glass shot, satin produced a
 byte-identical MP4 to the numeric 0.21 setting.
+
+## Scheduling a collision
+
+Add `at frame 20` just after the second sphere in a collision prompt.
+Use one-based frames 13 through 25 of a 32-frame clip at 16 fps. This
+range keeps at least seven frames after contact and avoids the extreme
+wide-angle views required by faster early impacts. Camera cuts can be
+scheduled independently.
+
+```sh
+python direct.py ../output/native-v03/edges2/geometry.pt timed.mp4 "a medium red ball collides with a large cyan sphere at frame 20 then cut to a tracking camera at frame 22" --quality studio
+```
+
+The solver adjusts both launch speeds to cover the distance to contact
+in the available time under floor friction. It then applies the existing
+equal-density impact law. The set of timed retakes shares the same lens
+for each camera and radius pair, allowing room for the earliest rebound.
+An untimed shot still uses its original framing and dynamics. Six earlier
+unequal-size clips reproduced byte for byte.
+
+All 208 combinations of four radii per ball and 13 timings passed the
+physics checks. On 78 studio clips at the three native sizes, the red
+and cyan horizontal centroids were closest on the requested frame in
+every decoded clip. Both colours remained visible and separated again.
+Each time was tested in fixed and tracking views with rotating size pairs.
+These measurements depend on contrasting colours and a frontal view.
+To replay, call the unequal function in the collision example above with
+a fresh directory and the extra argument `timed=True`.

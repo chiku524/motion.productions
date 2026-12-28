@@ -125,17 +125,31 @@ def run(old, new, out, device, quality="baseline", response=None):
     io.mimwrite(out / "paired.mp4", np.concatenate(reel), fps=16, codec="libx264", quality=9)
 
 
-def unequal(model, response, out, resolution):
+def unequal(model, response, out, resolution, *, timed=False):
     """Locate impact from the decoded colours alone, including tracking views."""
-    from itertools import permutations
+    from itertools import permutations, product
+    from motion import IMPACT_FRAMES
 
     out.mkdir(parents=True, exist_ok=False)
     results = []
     width, height = direct.RESOLUTIONS[resolution]
+    sizes = ("small", "medium", "large")
+    if timed:
+        pairs = list(product(sizes, repeat=2))
+        cases = [
+            (*pairs[(i + 4 * j) % len(pairs)], camera, f)
+            for i, f in enumerate(IMPACT_FRAMES)
+            for j, camera in enumerate(("fixed", "tracking"))
+        ]
+    else:
+        cases = [
+            (a, b, "tracking" if i % 2 else "fixed", None)
+            for i, (a, b) in enumerate(permutations(sizes, 2))
+        ]
     with io.get_writer(out / "sizes.mp4", fps=16, codec="libx264", quality=9) as writer:
-        for i, (a, b) in enumerate(permutations(("small", "medium", "large"), 2)):
-            camera = "tracking" if i % 2 else "fixed"
-            text = f"A {a} red ball collides with a {b} cyan sphere with a {camera} camera"
+        for i, (a, b, camera, frame) in enumerate(cases):
+            when = f" at frame {frame}" if frame else ""
+            text = f"A {a} red ball collides with a {b} cyan sphere{when} with a {camera} camera"
             path = out / f"{i}.mp4"
             direct.export(
                 model,
@@ -159,13 +173,22 @@ def unequal(model, response, out, resolution):
                 areas.append(np.median(area))
             separation = centres[1] - centres[0]
             closest = int(separation.argmin())
-            assert np.all(separation > 0) and (areas[0] < areas[1]) == (
-                direct.CONTROLS["radius"][a] < direct.CONTROLS["radius"][b]
-            )
+            assert np.all(separation > 0)
+            if a != b:
+                assert (areas[0] < areas[1]) == (
+                    direct.CONTROLS["radius"][a] < direct.CONTROLS["radius"][b]
+                )
             # Tracking widens the lens. Measure recovery relative to the approach.
             approach = separation[0] - separation[closest]
             recovery = (separation[-1] - separation[closest]) / max(approach, 1)
-            assert closest == 16 and approach > separation[closest] and recovery > 0.5
+            if frame:
+                assert closest + 1 == frame and approach > 0 and recovery > 0, (
+                    text,
+                    closest + 1,
+                    recovery,
+                )
+            else:
+                assert closest == 16 and approach > separation[closest] and recovery > 0.5
             results.append(
                 dict(
                     prompt=text,
