@@ -15,6 +15,11 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "floors-atlas/reference.json",
+    "floors-atlas/256x256/pairs.mp4",
+    "floors-atlas/256x256/metrics.json",
+    "floors-atlas/512x288/metrics.json",
+    "floors-atlas/832x480/metrics.json",
     "ambient-edges/ambient.pt",
     "ambient-pilot/ambient.pt",
     "ambient-edges/metrics.json",

@@ -125,15 +125,30 @@ def intersect(model, entity, eye, direction):
 
 
 def studio_floor(
-    eye, direction, objects, model=None, key=None, static=None, joint=False, ambient=None
+    eye,
+    direction,
+    objects,
+    model=None,
+    key=None,
+    static=None,
+    joint=False,
+    ambient=None,
+    ground=None,
 ):
     # Intersect world-space floor; sky rays have an infinite range.
     depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
     p = eye + direction * depth[..., None]
     x, z = p[..., 0], p[..., 2]
-    grid = torch.minimum((x - x.round()).abs(), (z - z.round()).abs())
     sky = p.new_tensor([0.06, 0.10, 0.18]) + 0.07 * (direction[..., 1:2] + 0.25)
-    floor = p.new_tensor([0.20, 0.24, 0.31]) + 0.07 * (1 - grid[..., None] / 0.022).clamp_min(0)
+    if ground is None:
+        grid = torch.minimum((x - x.round()).abs(), (z - z.round()).abs())
+        floor = p.new_tensor([0.20, 0.24, 0.31]) + 0.07 * (1 - grid[..., None] / 0.022).clamp_min(0)
+    elif static and "floor" in static and "rgb" in static["floor"]:
+        floor = static["floor"]["rgb"]
+    else:
+        floor = ground(eye + direction * depth.clamp_max(22)[..., None], tiled=eye.ndim == 3)
+        if static and "floor" in static:
+            static["floor"]["rgb"] = floor
     if ambient is not None:
         # The existing floor has 68% direct key and 32% ambient fill.
         # Estimate the blocked portion of the fill separately.
@@ -383,11 +398,14 @@ def render_sequence(
     object_shadows=False,
     object_reflections=False,
     ambient=None,
+    ground=None,
 ):
     """Reuse only fixed opaque surfaces for the lifetime of one fixed-camera shot."""
     frames = list(frames)
     static = {}
     if fast and frames and all(cam == frames[0][0] for cam, _ in frames):
+        if ground is not None:
+            static["floor"] = {}
         for obj in frames[0][1]:
             if obj.material != "glass" and all(obj in cast for _, cast in frames):
                 static[obj.identity] = {}
@@ -404,6 +422,7 @@ def render_sequence(
             object_shadows=object_shadows,
             object_reflections=object_reflections,
             ambient=ambient,
+            ground=ground,
             static=static,
         )
 
@@ -421,6 +440,7 @@ def render(
     object_shadows=False,
     object_reflections=False,
     ambient=None,
+    ground=None,
 ):
     return _render(
         model,
@@ -434,6 +454,7 @@ def render(
         object_shadows=object_shadows,
         object_reflections=object_reflections,
         ambient=ambient,
+        ground=ground,
     )
 
 
@@ -451,6 +472,7 @@ def _render(
     object_shadows=False,
     object_reflections=False,
     ambient=None,
+    ground=None,
     static=None,
 ):
     if not isinstance(model, PiecewiseField):
@@ -466,6 +488,8 @@ def _render(
     glass_count = sum(obj.material == "glass" for obj in objects)
     if object_reflections:
         validate_reflections(objects, fast, response)
+    if glass_count and ground is not None:
+        raise ValueError("Textured floors require opaque objects")
     if glass_count > 1 or (glass_count and len(objects) > 1 and not fast):
         raise ValueError("A glass pair requires the fitted solver and one opaque object")
     eye, d = camera.rays(size, next(model.parameters()).device)
@@ -483,6 +507,7 @@ def _render(
         static,
         joint=object_shadows,
         ambient=ambient,
+        ground=ground,
     )
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:

@@ -1647,3 +1647,46 @@ both sides of the footprint. Mean absolute error on that grid fell
 from 0.0844 to 0.0012 for cubes, 0.0653 to 0.0016 for cylinders and
 0.0578 to 0.0019 for cones. The grid was used to tune the correction.
 The separate 24-layout comparison above uses seed 91705.
+
+## Studio floor materials
+
+Use --floor oak, stone or slate in take.py or direct.py. These synthetic
+patterns repeat every six world units. The renderer prefilters them once
+per shot and samples two adjacent detail levels along an eight-point
+line per ray. A fixed camera reuses the unlit floor. Soft shadows and
+optional ambient occlusion still update with moving objects. The default
+grid and the trained weights remain unchanged. Glass is unsupported
+because the refracted rays need their own footprint estimates. Specular
+environment lighting does not include these patterns.
+
+Run from native_v03 with a fresh destination and a trusted weight folder.
+
+    python check_ground.py ../output/native-v03 study --resolution 256x256 512x288 832x480
+
+Against 8×8 supersampling on four 256×256 translated views, mean channel
+errors in 8-bit levels on the floor within 16 units were as follows.
+Temporal error measures the mismatch in consecutive frame differences.
+
+| Floor | Single sample | Filtered | Temporal single | Temporal filtered |
+|---|---:|---:|---:|---:|
+| Oak | 4.22 | 0.67 | 2.61 | 0.64 |
+| Stone | 2.21 | 0.36 | 3.06 | 0.57 |
+| Slate | 1.88 | 0.33 | 2.67 | 0.53 |
+
+Four paired shots per resolution covered tracking behind a reflective
+cylinder, orbiting a wooden cylinder, a travelling light and a circular
+roll. All 384 paired frames had identical instance and depth buffers.
+Three single-frame probes also had identical raw foreground samples.
+Antialiasing at boundaries and video encoding can change decoded colours.
+
+| Resolution | Mean grid seconds | Mean textured seconds | Peak grid / textured MiB |
+|---|---:|---:|---:|
+| 256×256 | 0.99 | 1.03 | 253 / 275 |
+| 512×288 | 1.50 | 1.72 | 558 / 581 |
+| 832×480 | 3.32 | 3.67 | 1481 / 1500 |
+
+Local GPU measurements include loading and writing each 32-frame take
+with buffers. Peaks measure tensors allocated by PyTorch. Single runs
+are indicative. The existing sphere observer can misidentify a wooden
+cylinder or miss a red wooden sphere against oak. Prefer the exported
+instance masks for ground truth.

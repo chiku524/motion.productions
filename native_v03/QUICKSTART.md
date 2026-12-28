@@ -200,3 +200,13 @@ Omit that flag for full aperture sampling.
 Compare the soft shading near the floor with the moving direct shadow.
 The included ambient-final/256x256/pairs.mp4 amplifies the difference
 on the right. Glass shots do not support this option.
+
+## Choose a studio floor
+
+    python native_v03/take.py "A green ball rolls behind a large white metal cylinder with a tracking camera" tracking --floor oak --ambient --object-reflections --resolution 512x288 --buffers
+
+Try stone or slate in place of oak. Omit --floor for the original grid.
+The grain stays anchored as the camera moves. The metal can reflect
+the ball. Its environment lighting still uses the original studio.
+Use opaque subjects for these floors. The archive includes side-by-side
+examples in floors-atlas/256x256/pairs.mp4.

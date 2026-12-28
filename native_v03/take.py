@@ -19,6 +19,7 @@ from rebound import load_controller
 from reflection import load_reflection
 from reflector_guard import load_guard
 import lens
+from ground import FLOORS
 from ambient import load_ambient, validate_cast
 from verify_kit import ROOT, WEIGHTS, verify
 
@@ -45,9 +46,11 @@ def modules(plan):
     return names
 
 
-def check(clip, plan, resolution, buffers, *, focus=None, aperture=None):
+def check(clip, plan, resolution, buffers, *, focus=None, aperture=None, floor=None):
     w, h = RESOLUTIONS[resolution]
     meta = json.loads(clip.with_suffix(".json").read_text())
+    if meta.get("floor") != floor:
+        raise ValueError("Floor differs from the requested take")
     if len(meta["frames"]) != plan.frames:
         raise ValueError("Unexpected scene plan duration")
     if focus is not None:
@@ -104,6 +107,7 @@ def take(
     buffers=False,
     object_reflections=False,
     ambient=False,
+    floor=None,
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -117,6 +121,10 @@ def take(
         validate_cast(plan.objects)
     if object_reflections:
         validate_reflections(plan.objects)
+    if floor is not None and (
+        floor not in FLOORS or any(o.material == "glass" for o in plan.objects)
+    ):
+        raise ValueError("Use a supported floor with opaque objects")
     if out.exists():
         raise FileExistsError(f"Use a fresh take directory: {out}")
     revision = None
@@ -149,6 +157,7 @@ def take(
         framing=framing,
         object_shadows=len(plan.objects) > 1,
         object_reflections=object_reflections,
+        floor=floor,
         motion_blur=motion_blur,
         focus=focus,
         aperture=aperture,
@@ -157,7 +166,7 @@ def take(
         **models,
     )
     seconds = time.perf_counter() - start
-    check(clip, plan, resolution, buffers, focus=focus, aperture=aperture)
+    check(clip, plan, resolution, buffers, focus=focus, aperture=aperture, floor=floor)
     report = dict(
         kit_revision=revision,
         device=device,
@@ -168,6 +177,7 @@ def take(
         buffers=buffers,
         load_and_render_seconds=seconds,
         object_reflections=object_reflections,
+        **(dict(floor=floor) if floor else {}),
         **({"motion_blur": True} if motion_blur else {}),
         **(dict(focus=focus, aperture=aperture or lens.DEFAULT_RADIUS) if focus else {}),
         **(dict(lens_preview=True) if lens_preview else {}),
@@ -179,6 +189,7 @@ def take(
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     lens.arguments(p)
+    p.add_argument("--floor", choices=FLOORS)
     p.add_argument("--ambient", action="store_true", help="Enable ambient floor occlusion")
     p.add_argument("prompt")
     p.add_argument("out", type=Path, help="New take directory")

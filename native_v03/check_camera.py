@@ -11,9 +11,24 @@ from learn import load_field
 from direct import parse, timeline
 from lens import Lens, disk, distance, validate_focus
 from ambient import Ambient, dense, obstruction, sphere
+from ground import Ground
 
 
 class CameraChecks(unittest.TestCase):
+    def test_floor_cache(self):
+        ground = Ground("oak", "cpu")
+        frames = [stage("occlusion", t) for t in (0, 0.5, 1)]
+        options = dict(size=48, light=(-0.58, 0.79, 0.64), fast=True, shadows=True, ground=ground)
+        outputs = render_sequence(model, frames, **options)
+        for (camera, objects), cached in zip(frames, outputs, strict=True):
+            expected = render(model, camera, objects, **options)
+            for actual, reference in zip(cached, expected, strict=True):
+                torch.testing.assert_close(actual, reference)
+        with self.assertRaisesRegex(ValueError, "opaque"):
+            render(model, Camera(), [Object(1, "sphere", (0, 1, 0), 1, RED, "glass")], **options)
+        with self.assertRaisesRegex(ValueError, "Unknown floor"):
+            Ground("missing", "cpu")
+
     def test_floor_rim(self):
         net = Ambient().eval()
         points = torch.tensor([[x, 0.0, 0.0] for x in (0.9999, 1.0, 1.0001, 1.005)])
