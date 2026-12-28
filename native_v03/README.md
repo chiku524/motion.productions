@@ -2017,3 +2017,18 @@ The moving sphere on the default grid and the opaque wooden cylinder
 on stone each reproduced their prior 256×256 MP4 and NPZ byte for byte.
 The research archive includes a 256-square comparison reel under
 glass-floor and the per-resolution measurements.
+
+## Checking a take against its controls
+
+Before writing verified.json, take.py replays the timeline from the
+requested scene and compares the saved camera, ordered object attributes,
+light and focus distance at each frame. It checks the requested framing,
+shutter, lighting options and other settings alongside video decoding
+and optional buffer validation. The report now includes the prompt and
+ambient switch. This catches mismatched sidecars and export mistakes.
+The replay shares the planner with the renderer, so it cannot determine
+whether a viewer would interpret the prompt or motion the same way.
+
+Checked 42 grid and floor takes across all three sizes, then two 512×288
+smooth tracking shots with learned rebound, spin and shutter blur. The
+regression suite also tests missing fields and swapped identities.

@@ -1,6 +1,7 @@
 """Render a native studio take with the appropriate local models for the prompt."""
 
 import argparse
+from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +13,7 @@ import torch
 
 from appearance import OPAQUE, load_response
 from camera import validate_reflections
-from direct import RESOLUTIONS, export, parse, validate_blur
+from direct import RESOLUTIONS, export, parse, timeline, validate_blur
 from grain import load_texture
 from learn import load_field
 from rebound import load_controller
@@ -46,9 +47,66 @@ def modules(plan):
     return names
 
 
-def check(clip, plan, resolution, buffers, *, focus=None, aperture=None, floor=None):
+def check_plan(meta, plan, resolution, framing, controller=None):
+    """Replay the requested controls and compare the saved scene before trusting it."""
+    w, h = RESOLUTIONS[resolution]
+    if meta.get("resolution", "256x256") != resolution or meta.get("framing", "square") != framing:
+        raise ValueError("Output framing or resolution differs from the requested take")
+    if len(meta["frames"]) != plan.frames:
+        raise ValueError("Unexpected scene plan duration")
+    if meta.get("look") != plan.look or meta.get("easing", "linear") != plan.easing:
+        raise ValueError("Unexpected look or easing")
+    shots = timeline(plan, controller, aspect=w / h if framing == "fit" else 1)
+    for i, (row, (cam, cast)) in enumerate(zip(meta["frames"], shots, strict=True)):
+        expected = dict(
+            camera=asdict(cam),
+            objects=[{k: v for k, v in asdict(o).items() if v is not None} for o in cast],
+            light=plan.light_at(i),
+        )
+        if meta.get("focus"):
+            expected["focus_distance"] = lens.distance(
+                cam, cast, meta["focus"], i / (plan.frames - 1)
+            )
+        # Normalise tuples to JSON arrays and reject nonfinite control values.
+        for key, value in json.loads(json.dumps(expected, allow_nan=False)).items():
+            actual = row.get(key, meta.get("light") if key == "light" else None)
+            if actual != value:
+                raise ValueError(f"Unexpected {key} in frame {i + 1}")
+
+
+def check(
+    clip,
+    plan,
+    resolution,
+    buffers,
+    *,
+    prompt,
+    framing,
+    controller=None,
+    focus=None,
+    aperture=None,
+    floor=None,
+    ambient=False,
+    object_reflections=False,
+    motion_blur=False,
+    lens_preview=False,
+):
     w, h = RESOLUTIONS[resolution]
     meta = json.loads(clip.with_suffix(".json").read_text())
+    if meta.get("prompt") != prompt or meta.get("quality") != "studio":
+        raise ValueError("Unexpected prompt or quality")
+    for key, expected in dict(
+        ambient=ambient,
+        object_reflections=object_reflections,
+        object_shadows=len(plan.objects) > 1,
+        lens_preview=lens_preview,
+    ).items():
+        if meta.get(key, False) != expected:
+            raise ValueError(f"Unexpected {key} setting")
+    shutter = dict(samples=5, shutter_degrees=180, sharp_endpoints=True) if motion_blur else None
+    if meta.get("motion_blur") != shutter or meta.get("focus") != focus:
+        raise ValueError("Unexpected shutter or focus setting")
+    check_plan(meta, plan, resolution, framing, controller)
     if meta.get("spin", False) != plan.spin:
         raise ValueError("Spin differs from the requested take")
     if plan.spin and any(
@@ -57,10 +115,8 @@ def check(clip, plan, resolution, buffers, *, focus=None, aperture=None, floor=N
         raise ValueError("Missing rotation in spinning take")
     if meta.get("floor") != floor:
         raise ValueError("Floor differs from the requested take")
-    if len(meta["frames"]) != plan.frames:
-        raise ValueError("Unexpected scene plan duration")
     if focus is not None:
-        if meta.get("focus") != focus or meta.get("aperture") != (aperture or lens.DEFAULT_RADIUS):
+        if meta.get("aperture") != (aperture or lens.DEFAULT_RADIUS):
             raise ValueError("Lens settings differ from the requested take")
         for i, row in enumerate(meta["frames"]):
             joint = meta.get("motion_blur") and 0 < i < plan.frames - 1
@@ -84,6 +140,8 @@ def check(clip, plan, resolution, buffers, *, focus=None, aperture=None, floor=N
             if (
                 ids.shape != (plan.frames, h, w)
                 or depth.shape != ids.shape
+                or ids.dtype != np.uint8
+                or not np.issubdtype(depth.dtype, np.floating)
                 or ids.max() > len(plan.objects)
             ):
                 raise ValueError("Invalid instance or range buffers")
@@ -172,8 +230,25 @@ def take(
         **models,
     )
     seconds = time.perf_counter() - start
-    check(clip, plan, resolution, buffers, focus=focus, aperture=aperture, floor=floor)
+    check(
+        clip,
+        plan,
+        resolution,
+        buffers,
+        prompt=prompt,
+        framing=framing,
+        controller=models.get("controller"),
+        focus=focus,
+        aperture=aperture,
+        floor=floor,
+        ambient=ambient,
+        object_reflections=object_reflections,
+        motion_blur=motion_blur,
+        lens_preview=lens_preview,
+    )
     report = dict(
+        prompt=prompt,
+        ambient=ambient,
         kit_revision=revision,
         device=device,
         models=sources,

@@ -3,11 +3,11 @@
 import json
 import math
 import numpy as np
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 import unittest
 import tempfile
-from take import modules, take
+from take import check_plan, modules, take
 from direct import DISCOVERIES, PALETTE, parse, timeline, circular_roll, shutter_samples
 from registry_snapshot import EXPORT, derive, derive_looks
 from looks import LOOKS, apply_grade
@@ -15,6 +15,30 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_saved_controls(self):
+        plan = parse("A red sphere passes behind a blue cube under light moving from left to right")
+        frames = [
+            dict(
+                camera=asdict(cam),
+                objects=[{k: v for k, v in asdict(o).items() if v is not None} for o in cast],
+                light=plan.light_at(i),
+            )
+            for i, (cam, cast) in enumerate(timeline(plan))
+        ]
+        meta = json.loads(json.dumps(dict(frames=frames)))
+        check_plan(meta, plan, "256x256", "square")
+        with self.assertRaisesRegex(ValueError, "framing"):
+            check_plan(meta, plan, "256x256", "fit")
+        row = meta["frames"][13]
+        for field in ("camera", "objects", "light"):
+            original = row.pop(field)
+            with self.assertRaisesRegex(ValueError, field + " in frame 14"):
+                check_plan(meta, plan, "256x256", "square")
+            row[field] = original
+        row["objects"].reverse()
+        with self.assertRaisesRegex(ValueError, "objects in frame 14"):
+            check_plan(meta, plan, "256x256", "square")
+
     def test_smooth_tracking(self):
         with self.assertRaisesRegex(ValueError, "moving"):
             parse("A blue sphere stands still with a smooth tracking camera")
