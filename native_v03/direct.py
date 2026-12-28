@@ -46,7 +46,7 @@ ACTION = (
     + NOUN
     + r")?)"
 )
-CAMERA = r"(?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera"
+CAMERA = r"(?:an? )?(fixed|static|tracking|smooth tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera"
 CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)")
 GRAMMAR = re.compile(
     NOUN
@@ -243,11 +243,11 @@ def parse(prompt, *, spin=False):
             raise ValueError("Each cut needs a later frame in this clip and a different camera")
         views.append((frame, camera))
     for _, mode in views:
-        if mode == "tracking" and action.startswith("stands "):
+        if mode in ("tracking", "smooth tracking") and action.startswith("stands "):
             raise ValueError("A tracking shot needs a moving subject")
         if mode == "orbit" and action != "stands still":
             raise ValueError("Orbits require a single stationary subject")
-        if pair and not posed and mode not in ("fixed", "tracking"):
+        if pair and not posed and mode not in ("fixed", "tracking", "smooth tracking"):
             raise ValueError("Passes and collisions support a fixed or tracking camera")
     key = side or source or "left"
     lateral = {"left": -0.8, "right": 0.8}.get(key.split()[-1], 0.0)
@@ -294,6 +294,17 @@ def circular_roll(ball, obstacle, angle):
 
 
 def unframed(plan, controller=None, *, times=None):
+    if plan.camera == "smooth tracking":
+        from steady import follow
+
+        base = replace(plan, camera="tracking")
+        frames = list(unframed(base, controller))
+        if times is None:
+            yield from follow(frames, range(len(frames)), frames)
+        else:
+            samples = tuple(times)
+            yield from follow(frames, samples, unframed(base, controller, times=samples))
+        return
     action = plan.action
     direction = -1 if action.endswith("left") else 1
     states = None
@@ -444,7 +455,7 @@ def single_view(plan, controller=None, *, aspect=1.0):
         centers = np.array([o.center for o in cast]) - eyes
         scales = np.array([o.radius for o in cast])
         delta = centers[:, None, :] + scales[:, None, None] * corners
-        if plan.rebound is not None and plan.camera != "tracking":
+        if plan.rebound is not None and plan.camera not in ("tracking", "smooth tracking"):
             # Frame the same full travel envelope for all controlled takes.
             # Keep the lens independent of peak height and impact timing.
             r = cast[0].radius

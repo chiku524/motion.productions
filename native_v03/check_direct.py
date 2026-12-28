@@ -15,6 +15,44 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_smooth_tracking(self):
+        with self.assertRaisesRegex(ValueError, "moving"):
+            parse("A blue sphere stands still with a smooth tracking camera")
+        linear = parse("A yellow ball moves right with a smooth tracking camera")
+        for (a, cast), (b, control) in zip(
+            timeline(linear), timeline(replace(linear, camera="tracking")), strict=True
+        ):
+            self.assertEqual(cast, control)
+            np.testing.assert_allclose(a.eye, b.eye, atol=1e-10)
+            np.testing.assert_allclose(a.target, b.target, atol=1e-10)
+
+    def test_smooth_tracking_cut(self):
+        plan = parse(
+            "A white wooden sphere bounces right with a fixed camera then cut to a smooth tracking camera at frame 11",
+            spin=True,
+        )
+        cut = list(timeline(plan))
+        for name, indices in [("fixed", range(10)), ("smooth tracking", range(10, 32))]:
+            single = replace(plan, camera=name, cuts=())
+            frames = list(timeline(single))
+            for i in indices:
+                self.assertEqual(cut[i], frames[i])
+                cam, objects = cut[i]
+                self.assertEqual(
+                    list(shutter_samples(plan, i, cam)), list(shutter_samples(single, i, cam))
+                )
+        smooth = replace(plan, camera="smooth tracking", cuts=())
+        raw = replace(smooth, camera="tracking")
+        for i in (10, 11, 12, 17):
+            cam = cut[i][0]
+            for (t, c, cast), (tm, _, control) in zip(
+                shutter_samples(smooth, i, cam), shutter_samples(raw, i, cam), strict=True
+            ):
+                self.assertEqual(t, tm)
+                self.assertEqual(cast, control)
+                self.assertEqual(c.fov, cam.fov)
+                self.assertLess(abs(c.target[1] - cam.target[1]), 0.1)
+
     def test_bounce_spin(self):
         for prompt in ("a white sphere bounces right", "a red wooden ball moves left"):
             with self.assertRaisesRegex(ValueError, "wooden"):

@@ -1843,3 +1843,44 @@ crops for a bounce followed by the same comparison for an impact.
 In the two 256×256 shutter folders, metrics.json records the initial
 single-instant test and matched.json records the revised measurements,
 alternating control and spinning clips for each prompt.
+
+## Smooth tracking through impacts
+
+Use “with a smooth tracking camera” for a moving subject. Ordinary
+tracking follows changes of direction immediately. Smooth tracking
+allows some movement within the frame so the view can ease through
+a bounce or collision. It uses the whole shot, including future poses.
+Both modes follow the same action and retain the same underlying model
+weights. The lens is fitted separately to each camera path.
+
+The smoother minimizes squared deviations from the original eye and
+aim positions plus 24 times the sum of squared third differences. A
+natural cubic interpolates between output frames for shutter samples.
+Each camera in an edit gets its own trajectory on the action clock.
+The filter never blends camera positions across a cut.
+
+    python check_steady.py weights study
+    python check_steady.py weights study --resolution 256x256 512x288 832x480
+
+The first command checks 632 rebound requests and 208 scheduled impacts
+at each of the three aspect ratios. We project three fixed landmarks
+at ground level three units behind the scene origin. For each shot the
+peak second and third differences of the projected positions measure
+screen acceleration and jerk. These are geometric estimates. The
+table reports the largest smooth-to-ordinary ratios and largest
+first-subject offsets across the entire sweep.
+
+| Action | Peak acceleration ratio | Peak jerk ratio | Offset as % of picture height |
+|---|---:|---:|---:|
+| Bounce | 0.305 | 0.100 | 8.26% |
+| Collision | 0.262 | 0.069 | 3.01% |
+
+The second command renders five paired 32-frame shots at each size.
+The two held-out sizes reuse the same five prompts. All 480 paired
+frames preserved object poses, with no geometry in the outer two
+pixels. All 30 encoded clips matched the prototype byte for byte.
+At 832×480 a cut to a 90% rebound reduced peak background acceleration
+from 66.42 to 12.74 pixels per frame squared, with a maximum subject
+offset of 39.66 pixels. For the 512×288 eased move, peak jerk slightly
+increased from 0.050 to 0.054 pixels per frame cubed. Prefer ordinary
+tracking for constant-speed travel and tests needing centred crops.

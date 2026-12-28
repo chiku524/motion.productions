@@ -15,6 +15,11 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "steady/layouts.json",
+    "steady/256x256/results.json",
+    "steady/512x288/results.json",
+    "steady/832x480/results.json",
+    "steady/512x288/pairs.mp4",
     "spin-bounce/256x256/metrics.json",
     "spin-bounce/512x288/metrics.json",
     "spin-bounce/832x480/metrics.json",

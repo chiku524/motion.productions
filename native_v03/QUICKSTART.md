@@ -219,3 +219,11 @@ In output/native-v03/spin-hold-shutter/832x480/pairs.mp4 the original
 shot is on the left and the spinning take is on the right. Watch how
 the wood grain turns after a bounce and continues turning through a
 collision. Omit --spin for the original sliding solver.
+
+## Soften camera motion at impact
+
+    python native_v03/take.py "A medium orange wooden sphere bounces right with a 72 percent rebound with a smooth tracking camera" follow --spin --motion-blur --floor oak --buffers --resolution 512x288
+
+The camera anticipates the bounce, letting the ball move slightly away
+from centre. For tighter centring, change “smooth tracking” to “tracking”.
+Compare both views in output/native-v03/steady/512x288/pairs.mp4.
