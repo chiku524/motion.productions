@@ -27,6 +27,11 @@ class ResponseTests(unittest.TestCase):
     @torch.inference_mode(False)
     @patch("appearance.CHECKPOINT_INTERVAL", 1)
     def test_resume(self):
+        for objective in ("components", "lobes"):
+            with self.subTest(objective=objective):
+                self.resume_fit(objective)
+
+    def resume_fit(self, objective):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "response"
             control = Path(folder) / "control"
@@ -34,14 +39,14 @@ class ResponseTests(unittest.TestCase):
                 patch("appearance.print", side_effect=InterruptedError),
                 self.assertRaises(InterruptedError),
             ):
-                train(path, "cpu", 3, False, "components", 902)
+                train(path, "cpu", 3, False, objective, 902)
             with self.assertRaisesRegex(ValueError, "objective"):
                 train(path, "cpu", 3, True, "rgb", 902)
             with self.assertRaisesRegex(ValueError, "seed"):
-                train(path, "cpu", 3, True, "components", 903)
+                train(path, "cpu", 3, True, objective, 903)
             with patch("appearance.print"):
-                train(control, "cpu", 3, False, "components", 902)
-                train(path, "cpu", 3, True, "components", 902)
+                train(control, "cpu", 3, False, objective, 902)
+                train(path, "cpu", 3, True, objective, 902)
             before = load_response(control / "response.pt", "cpu")
             after = load_response(path / "response.pt", "cpu")
             for a, b in zip(before.parameters(), after.parameters(), strict=True):

@@ -2078,3 +2078,44 @@ error at all three sizes and on 14 of 18 brief-size pairs. The white
 metal cone regressed at every size. Most differences are below a single
 RGB level on average, so an improvement in perceived quality remains
 unproven. The front-facing cube also reads as a flat square at mid-shot.
+
+## Fitting compact lighting functions
+
+The white metal cone regression motivated an optional fit constrained
+to the known synthetic shading family. For each finish, learn a highlight
+amplitude and exponent, a diffuse bias and slope, and a constant, scale
+and exponent for both clear and tinted grazing reflections. These 30
+parameters replace 3,228 in the default response network. This tests
+recovery of a known function from synthetic samples. It gives no evidence
+of generalisation to real footage or unknown material families.
+
+    python appearance.py compact-634 --objective lobes --seed 634 --steps 1500
+    python appearance.py compact-635 --objective lobes --seed 635 --steps 1500
+    python relight.py weights/edges2/geometry.pt compact-light --seed 88152 --pair weights/relight-632-components/response.pt compact-634/response.pt --pair weights/relight-633-components/response.pt compact-635/response.pt
+    python compare_checkpoints.py weights comparison --pair relight-632-components compact-634 --resolution 832x480
+
+Train from scratch on component targets with mean squared error. The
+first pilot had rubber MAE 0.000883 at seed 634. Reducing the initial
+highlight amplitude fivefold brought both seeds below 0.00000008 on
+each finish. Checkpoints include optimiser and sampling state every
+500 updates. The tests cover exact interrupted CPU replay.
+
+Across four environments and two seeds, mean unencoded foreground MAE
+fell from 0.000818 to 1.72e-8 and temporal MAE from 0.001075 to 1.89e-8.
+Seed 634 had the lower validation mean. Repeating the six matched briefs
+at each size gave these decoded results. This is a regression set used
+in development. The independent angular and moving-view check above
+used a fresh evaluation seed.
+
+| Size | Default RGB MAE | Compact RGB MAE | Default seconds | Compact seconds |
+|---|---:|---:|---:|---:|
+| 256×256 | 0.5880 | <0.0001 | 0.693 | 0.657 |
+| 512×288 | 0.5195 | <0.0001 | 1.180 | 1.096 |
+| 832×480 | 0.4455 | 0.0168 | 2.905 | 2.639 |
+
+Fifteen of 18 compact MP4s matched the analytic exports byte for byte.
+The 832×480 cone improved from 0.715 to 0.100. Geometry stayed identical.
+Peak allocated GPU memory at 832×480 remained 1466 MiB. Single-run times
+include encoding and buffers. Use --compact-response for close synthetic
+shader matching. Keep the general neural response as the default while
+exploring less constrained lighting.

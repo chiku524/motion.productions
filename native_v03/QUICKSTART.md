@@ -270,3 +270,12 @@ extracted root, substitute the path to your downloaded score file.
 This reports per-shot and mean ratings for each checkpoint along with
 render time and retries. File names and cost data are hidden in the
 review. The two native versions look very similar. Ties are valid.
+
+## Try the compact material fit
+
+    python native_v03/take.py "A large white metal cone stands still with a dolly in camera" cone --compact-response --resolution 512x288 --buffers
+
+This optional checkpoint closely reproduces the synthetic shader for
+rubber, plastic and sharp metal. It leaves wood, rough metal and glass
+on their existing paths. See output/native-v03/compact-light/review.mp4
+for the analytic target, default model, compact fit and two error views.

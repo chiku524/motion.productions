@@ -172,6 +172,7 @@ def take(
     object_reflections=False,
     ambient=False,
     spin=False,
+    compact_response=False,
     floor=None,
     motion_blur=False,
     focus=None,
@@ -179,6 +180,9 @@ def take(
     lens_preview=False,
 ):
     plan = parse(prompt, spin=spin)
+    names = modules(plan)
+    if compact_response and "response" not in names:
+        raise ValueError("Compact response requires a rubber, plastic or sharp metal subject")
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if motion_blur:
         validate_blur(plan)
@@ -199,11 +203,12 @@ def take(
     models = {}
     sources = {}
     start = time.perf_counter()
-    names = modules(plan)
     if ambient:
         names.append("ambient")
     for name in names:
         relative, loader = MODELS[name]
+        if compact_response and name == "response":
+            relative = "compact-634/response.pt"
         path = weights / relative
         if entries is not None and path.relative_to(ROOT).as_posix() not in entries:
             raise ValueError(f"Missing model from kit manifest: {relative}")
@@ -249,6 +254,7 @@ def take(
     report = dict(
         prompt=prompt,
         ambient=ambient,
+        compact_response=compact_response,
         kit_revision=revision,
         device=device,
         models=sources,
@@ -270,6 +276,11 @@ def take(
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--compact-response",
+        action="store_true",
+        help="Use the 30-parameter synthetic lighting fit",
+    )
     lens.arguments(p)
     p.add_argument(
         "--spin",

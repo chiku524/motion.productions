@@ -23,21 +23,23 @@ BRIEFS = (
     "A small red plastic ball passes behind a large green metal cylinder under light moving from back to front",
     "A large white metal cone stands still with a dolly in camera",
 )
-MODELS = ("appearance", "relight-632-components")
+DEFAULT_PAIR = ("appearance", "relight-632-components")
 
 
-def run(weights, out, device, resolution):
+def run(weights, out, device, resolution, pair=DEFAULT_PAIR):
+    if len(set(pair)) != 2 or any(Path(k).name != k or k in ("analytic", "..", "") for k in pair):
+        raise ValueError("Use two distinct response folder names")
     out.mkdir(parents=True)
     field = load_field(weights / "edges2/geometry.pt", device)
-    models = {k: load_response(weights / k / "response.pt", device) for k in MODELS}
+    models = {k: load_response(weights / k / "response.pt", device) for k in pair}
     versions = {
-        k: hashlib.sha256((weights / k / "response.pt").read_bytes()).hexdigest() for k in MODELS
+        k: hashlib.sha256((weights / k / "response.pt").read_bytes()).hexdigest() for k in pair
     }
     rows = []
     for i, prompt in enumerate(BRIEFS):
         plan = parse(prompt)
         paths = {}
-        order = MODELS if i % 2 == 0 else MODELS[::-1]
+        order = pair if i % 2 == 0 else pair[::-1]
         # Analytic first to warm up fixed geometry. Alternate candidate order.
         for name in ("analytic", *order):
             path = out / f"{i}-{name}.mp4"
@@ -88,8 +90,8 @@ def run(weights, out, device, resolution):
                     ).mean()
                 ),
             )
-        rows.append(dict(prompt=prompt, candidates={k: paths[k] for k in MODELS}))
-        print(i, [(k, round(paths[k]["foreground_mae"], 3)) for k in MODELS], flush=True)
+        rows.append(dict(prompt=prompt, candidates={k: paths[k] for k in pair}))
+        print(i, [(k, round(paths[k]["foreground_mae"], 3)) for k in pair], flush=True)
     (out / "comparison.json").write_text(
         json.dumps(dict(resolution=resolution, versions=versions, rows=rows), indent=2)
     )
@@ -101,6 +103,7 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--resolution", choices=RESOLUTIONS, default="512x288")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--pair", nargs=2, default=DEFAULT_PAIR)
     args = p.parse_args()
     torch.set_num_threads(4)
     run(**vars(args))

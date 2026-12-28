@@ -56,6 +56,8 @@ def cpu_checks():
         ("native_v03/check_studio.py", geometry),
         ("native_v03/check_response.py", geometry, WEIGHTS / "appearance/response.pt"),
         ("native_v03/check_response.py", geometry, WEIGHTS / "relight-632-components/response.pt"),
+        ("native_v03/check_response.py", geometry, WEIGHTS / "compact-634/response.pt"),
+        ("native_v03/check_response.py", geometry, WEIGHTS / "compact-635/response.pt"),
         ("native_v03/check_direct.py",),
         ("native_v03/check_review.py",),
         ("native_v03/check_composition.py",),

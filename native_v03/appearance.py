@@ -50,6 +50,33 @@ class Response(nn.Module):
         return self(normal, eye, light, base, environment)[..., OPAQUE.index(material), :]
 
 
+class LobeResponse(Response):
+    """Fit independent highlight, diffuse and grazing responses for each finish."""
+
+    def __init__(self):
+        nn.Module.__init__(self)
+        self.lobes = nn.Parameter(torch.rand(len(OPAQUE), 10) * 0.4)
+        with torch.no_grad():
+            # Large initial highlights slow width fitting for dim finishes.
+            self.lobes[:, 0] *= 0.2
+            self.lobes[:, 1] += math.log(24)
+            self.lobes[:, [6, 9]] += math.log(3)
+
+    def coefficients(self, normal, eye, light):
+        amp, width, bias, slope, clear, edge, falloff, tint, rim, roll = self.lobes.unbind(-1)
+        h = dot(normal, normalize(light + eye, dim=-1))
+        grazing = 1 - dot(normal, eye)
+        return torch.stack(
+            (
+                amp * h.pow(width.exp()),
+                bias + slope * dot(normal, light),
+                clear + edge * grazing.pow(falloff.exp()),
+                tint + rim * grazing.pow(roll.exp()),
+            ),
+            -1,
+        )
+
+
 def sample(n, g):
     def vectors():
         return normalize(torch.randn(n, 3, generator=g, device=g.device), dim=-1)
@@ -68,8 +95,9 @@ def reference(normal, eye, light, base):
 
 
 def load_response(path, device):
-    model = Response()
-    model.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    model = LobeResponse() if "lobes" in state else Response()
+    model.load_state_dict(state)
     return model.to(device).eval()
 
 
@@ -109,13 +137,14 @@ def targets(normal, eye, light):
 def train(out, device, steps, resume, objective="rgb", seed=631):
     if steps < 1:
         raise ValueError("Steps must be positive")
-    if objective not in ("rgb", "components") or not 0 <= seed < 2**32:
-        raise ValueError("Expected rgb or components and an unsigned 32-bit seed")
+    if objective not in ("rgb", "components", "lobes") or not 0 <= seed < 2**32:
+        raise ValueError("Expected rgb, components or lobes and an unsigned 32-bit seed")
     out.mkdir(exist_ok=resume, parents=True)
     torch.manual_seed(seed)
     g = torch.Generator(device=device).manual_seed(seed * 100 + 1)
-    model = Response().to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=0.003)
+    compact = objective == "lobes"
+    model = (LobeResponse() if compact else Response()).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=0.003, weight_decay=0 if compact else 0.01)
     ckpt = out / "latest.pt"
     start = 0
     if resume:
@@ -131,15 +160,16 @@ def train(out, device, steps, resume, objective="rgb", seed=631):
     else:
         (out / "initial.json").write_text(json.dumps(evaluate(model, device), indent=2))
     for step in range(start + 1, steps + 1):
-        opt.param_groups[0]["lr"] = 0.000025 + 0.0014875 * (
-            1 + math.cos(math.pi * (step - 1) / steps)
+        schedule = 1 + math.cos(math.pi * (step - 1) / steps)
+        opt.param_groups[0]["lr"] = (
+            1e-6 + 0.0125 * schedule if compact else 0.000025 + 0.0014875 * schedule
         )
         batch = sample(4096, g)
-        if objective == "components":
+        if objective in ("components", "lobes"):
             delta = model.coefficients(*batch[:3]) - targets(*batch[:3])
         else:
             delta = model(*batch) - reference(*batch)
-        loss = (delta.square() + 0.01 * delta.abs()).mean()
+        loss = delta.square().mean() if compact else (delta.square() + 0.01 * delta.abs()).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -173,7 +203,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
     p.add_argument("--steps", type=int, default=6000)
-    p.add_argument("--objective", choices=("rgb", "components"), default="rgb")
+    p.add_argument("--objective", choices=("rgb", "components", "lobes"), default="rgb")
     p.add_argument("--seed", type=int, default=631)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resume", action="store_true")
