@@ -7,7 +7,10 @@ from pathlib import Path
 import imageio.v2 as io
 import numpy as np
 import torch
-from observer import COLORS, load_observer, rgb
+from observer import COLORS, SphereObserver, load_observer, rgb
+from direct import RESOLUTIONS
+
+SHAPES = {(h, w, 3) for w, h in RESOLUTIONS.values()}
 
 
 @torch.inference_mode()
@@ -17,23 +20,33 @@ def estimate(model, video, color):
     device = next(model.parameters()).device
     frames = torch.tensor(np.asarray(video), device=device, dtype=torch.float32) / 255
     cue = frames.new_tensor(rgb(color))[None].expand(len(frames), -1)
-    return (model(frames, cue) > 0).cpu().numpy()
+    # Bound activation memory at the largest native resolution.
+    batch = max(1, 8 * 256 * 256 // (frames.shape[1] * frames.shape[2]))
+    return np.concatenate(
+        [
+            (model(x, c) > 0).cpu().numpy()
+            for x, c in zip(frames.split(batch), cue.split(batch), strict=True)
+        ]
+    )
 
 
 def moving_pixels(video):
     """Static camera only. The subject must leave each pixel for most frames."""
-    if video.ndim != 4 or not 3 <= len(video) <= 64 or video.shape[1:] != (256, 256, 3):
-        raise ValueError("Expected 3 to 64 native 256 by 256 frames")
+    if video.ndim != 4 or not 3 <= len(video) <= 64 or video.shape[1:] not in SHAPES:
+        raise ValueError("Expected 3 to 64 native frames")
     if video.dtype != np.uint8:
         raise ValueError("Expected 8-bit RGB")
     background = np.median(video, axis=0).astype(np.int16)
-    delta = np.abs(video.astype(np.int16) - background).max(axis=-1)
-    changed = torch.from_numpy(delta >= 17).float()
-    dense = torch.nn.functional.avg_pool2d(changed, 3, stride=1, padding=1)
-    return (dense >= 0.5).numpy()
+    result = np.empty(video.shape[:3], dtype=bool)
+    for i in range(0, len(video), 4):
+        delta = np.abs(video[i : i + 4].astype(np.int16) - background).max(axis=-1)
+        changed = torch.from_numpy(delta >= 17).float()
+        dense = torch.nn.functional.avg_pool2d(changed, 3, stride=1, padding=1)
+        result[i : i + 4] = (dense >= 0.5).numpy()
+    return result
 
 
-def trajectory(masks):
+def trajectory(masks, *, tracking=False):
     """Offline linear fit for one horizontal crossing. Never fill a missing mask."""
     area = masks.sum((1, 2))
     keep = np.flatnonzero(area >= max(12, 0.75 * np.percentile(area, 90)))
@@ -44,36 +57,47 @@ def trajectory(masks):
     a, b = np.where((keep[None, :] - keep[:, None]) >= 0.4 * (n - 1))
     slope = np.median((points[b] - points[a]) / (keep[b] - keep[a])[:, None], axis=0)
     origin = np.median(points - keep[:, None] * slope, axis=0)
-    support = np.linalg.norm(points - (origin + keep[:, None] * slope), axis=1) < 4
+    scale = masks.shape[1] / 256
+    support = np.linalg.norm(points - (origin + keep[:, None] * slope), axis=1) < 4 * scale
     good = keep[support]
     if len(good) < max(4, 0.6 * len(keep)) or np.ptp(good) < 0.6 * (n - 1):
         return None
     slope, origin = np.polyfit(good, points[support], 1)
-    if abs(slope[0]) * (n - 1) < 40 or abs(slope[1]) * (n - 1) > 8:
+    if (not tracking and abs(slope[0]) * (n - 1) < 40 * scale) or abs(slope[1]) * (
+        n - 1
+    ) > 8 * scale:
         return None
     return dict(support=good.tolist(), fit_xy=(origin + np.arange(n)[:, None] * slope).tolist())
 
 
 def mark_center(frame, point):
     x, y = map(int, point)
-    if 5 <= x < 251 and 5 <= y < 251:
+    if 5 <= x < frame.shape[1] - 5 and 5 <= y < frame.shape[0] - 5:
         frame[y - 5 : y + 6, x] = frame[y, x - 5 : x + 6] = [255, 170, 0]
 
 
-def inspect(weights, clip, color, out, device, fixed_pass=False):
+def inspect(weights, clip, color, out, device, fixed_pass=False, tracking_pass=False):
     model = load_observer(weights, device)
-    fixed = None
-    if fixed_pass:
+    if tracking_pass and (fixed_pass or not isinstance(model, SphereObserver)):
+        raise ValueError("Use a sphere checkpoint alone for a tracking pass")
+    pass_masks = None
+    if fixed_pass or tracking_pass:
         with io.get_reader(clip) as source:
             sample = []
             for image in source:
-                if len(sample) >= 64 or image.shape != (256, 256, 3):
-                    raise ValueError("Use short 256 by 256 native passes")
+                if len(sample) >= 64 or image.shape not in SHAPES:
+                    raise ValueError("Use short native passes")
                 sample.append(image)
-        fixed = moving_pixels(np.asarray(sample))
+        if len(sample) < 3:
+            raise ValueError("A pass requires at least three frames")
+        pass_masks = (
+            moving_pixels(np.asarray(sample))
+            if fixed_pass
+            else np.ones((len(sample), *sample[0].shape[:2]), dtype=bool)
+        )
         for i in range(0, len(sample), 8):
-            fixed[i : i + 8] &= estimate(model, sample[i : i + 8], color)
-        track = trajectory(fixed)
+            pass_masks[i : i + 8] &= estimate(model, sample[i : i + 8], color)
+        track = trajectory(pass_masks, tracking=tracking_pass)
     out.mkdir(parents=True, exist_ok=False)
     rows = []
     with io.get_reader(clip) as reader:
@@ -86,8 +110,8 @@ def inspect(weights, clip, color, out, device, fixed_pass=False):
             def flush():
                 masks = (
                     estimate(model, list(frames), color)
-                    if fixed is None
-                    else fixed[len(rows) : len(rows) + len(frames)]
+                    if pass_masks is None
+                    else pass_masks[len(rows) : len(rows) + len(frames)]
                 )
                 for mask in masks:
                     frame = frames.popleft()
@@ -99,20 +123,22 @@ def inspect(weights, clip, color, out, device, fixed_pass=False):
                     )
                     marked = frame.copy()
                     marked[mask] = [255, 255, 255]
-                    if fixed is not None and track is not None:
+                    if pass_masks is not None and track is not None:
                         mark_center(marked, track["fit_xy"][len(rows) - 1])
                     writer.append_data(np.concatenate([frame, marked], axis=1))
 
-            for frame in reader if fixed is None else sample:
-                if frame.shape != (256, 256, 3):
-                    raise ValueError("Expected 256 by 256 native RGB clips")
+            for frame in reader if pass_masks is None else sample:
+                if frame.shape not in SHAPES:
+                    raise ValueError("Expected native RGB clips")
                 frames.append(frame)
                 if len(frames) == 8:
                     flush()
             if frames:
                 flush()
     report = dict(color=color, fps=fps, frames=rows, fixed_pass=fixed_pass)
-    if fixed_pass:
+    if tracking_pass:
+        report["tracking_pass"] = True
+    if fixed_pass or tracking_pass:
         report["linear_track"] = track
     (out / "visibility.json").write_text(json.dumps(report, indent=2))
     print(color, "visible", sum(row["visible"] for row in rows), "of", len(rows), "frames")
@@ -125,7 +151,13 @@ if __name__ == "__main__":
     parser.add_argument("color", choices=COLORS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--tracking-pass",
+        action="store_true",
+        help="Follow one small sphere moving horizontally with the camera",
+    )
+    mode.add_argument(
         "--fixed-pass", action="store_true", help="One moving subject crossing a fixed shot"
     )
     torch.set_num_threads(4)

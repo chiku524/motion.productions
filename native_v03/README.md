@@ -307,7 +307,7 @@ On the 16 encoded high-contrast clips all three methods detected all 558
 frames with at least 24 reference pixels and stayed silent on all 132 fully
 hidden frames. Fourteen partials were excluded. The sidecar supplies reference
 counts for evaluation. The standalone observer only needs the requested
-colour and decoded native 256 × 256 video. Inspect masks.mp4 and visibility.json.
+colour and decoded native video. Inspect masks.mp4 and visibility.json.
 It segments each frame independently and can confuse similar colours or join
 two objects of one colour. Use it for review only. It cannot establish identity
 after occlusion or reliably reject a shot.
@@ -460,7 +460,7 @@ Repeat with seed 66293 and fresh destinations. The lens preserves vertical
 field of view and extends the horizontal view. The central square uses exactly
 the same rays as a square camera at that height. The renderer samples the
 fitted scene directly at the requested resolution. Existing square shots
-default to 256 × 256. The optional observer still requires square 256 input.
+default to 256 × 256. The optional observer accepts all three native resolutions.
 
 Twelve matched single-sphere shots per resolution, 32 frames each, passed the
 in-frame, mean silhouette IoU ≥ 0.92 and maximum centroid error ≤ 2 px checks.
@@ -481,3 +481,58 @@ and showed the sphere disappearing behind the cube for seven frames before
 passing in front of the cylinder. The original 12 square composition clips
 and their metadata still reproduced byte for byte. These checks cover simple
 synthetic shapes. They do not measure photorealism or general visual quality.
+
+## Tracking a sphere through moving-camera occlusions
+
+Use the specialised observer when the camera follows one small opaque sphere
+passing large cubes or cylinders of the same colour. For a unique colour,
+the chroma observer remains useful. For a stationary camera and one moving
+subject use --fixed-pass. Both options work at the three native resolutions.
+
+    python test_visibility.py
+    python observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-sphere --sphere --steps 3500
+    python observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-sphere-plus --sphere --varied --steps 5000
+    python check_tracking.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/observer-sphere-plus/observer.pt track-d --intermediate ../output/native-v03/observer-sphere/observer.pt --seed 67053
+    python observe.py ../output/native-v03/observer-sphere-plus/observer.pt track-d/832x480-3.mp4 blue demo --tracking-pass --device cpu
+
+Repeat the comparison with seed 67054 and a fresh output folder. The panel
+order is input, chroma, first sphere model, varied sphere model. The white
+pixels mark the mask. The amber marker follows a fitted path across gaps.
+A tracking camera can keep the subject almost stationary within the frame,
+so this mode allows a zero slope and omits background subtraction.
+
+Each 40,921-parameter encoder-decoder started from random weights. Training
+used 2,048 synthetic frames with varied shapes, viewing angles and occlusion.
+The second run added 1,536 examples with longer camera distances, antialiasing
+and shadows, plus deliberately mismatched colour queries during optimisation.
+The model sees RGB and the requested colour. It has no camera, trajectory
+or ID inputs. Training uses 96 rows. On the six development clips at 256 × 256,
+144 rows at inference improved visible mask overlap from 75.7% to 89.1%.
+Use --sphere-height 96 in check_tracking.py to replay the smaller grid.
+
+The evaluation below uses 12 new prompts rendered at all three resolutions,
+32 frames per clip. For each frame, the reference mask is the sphere's
+centre-ray ID buffer. A frame with at least 24 reference pixels counts as
+visible, zero counts as hidden and the other partials are excluded. Detection
+requires 12 predicted pixels. A return counts when IoU reaches 0.5 or more
+within the first three scorable frames after full occlusion. The control query
+asks for a contrasting colour absent from the scene.
+
+| Observer | Mean visible IoU | Detected / 894 | False alarms / 216 hidden | Returns / 42 | Wrong query alarms / 1,152 |
+|---|---:|---:|---:|---:|---:|
+| Chroma | 5.65% | 894 | 216 | 0 | 0 |
+| Sphere | 84.64% | 856 | 0 | 42 | 34 |
+| Varied sphere | 84.01% | 877 | 0 | 42 | 0 |
+
+For tracking shots use the varied checkpoint. It recovered 21 additional
+visible frames and eliminated the 34 control-query failures, with a 0.63
+percentage point reduction in mean overlap versus the first sphere model.
+The original chroma detector often highlighted the blocker. A positive area
+does not establish a correct detection.
+
+The offline fit used visible masks before and after each gap. Its mean
+distance from the projected centre over 216 hidden frames was 0.17 px
+(maximum 0.46 px). This measures a constrained straight pass. Results across
+resolutions share the same 12 prompts. Forty-two tiny partials were excluded
+from presence scoring. This observer does not resolve identity among multiple
+matching spheres, infer arbitrary trajectories, or establish real-video accuracy.

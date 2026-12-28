@@ -4,11 +4,23 @@ import unittest
 from unittest.mock import Mock, patch
 import numpy as np
 import torch
-from observe import moving_pixels, trajectory
-from observer import Observer, publish
+from observe import moving_pixels, trajectory, mark_center
+from observer import Observer, SphereObserver, publish
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_wide_frames(self):
+        model = SphereObserver().eval()
+        for w, h in ((256, 256), (512, 288), (832, 480)):
+            frames = np.zeros((5, h, w, 3), dtype=np.uint8)
+            frames[2, 117:125, w - 21 : w - 13] = 255
+            self.assertTrue(moving_pixels(frames)[2, 120, w - 16])
+            mark_center(frames[0], (w - 16, h - 20))
+            self.assertEqual(frames[0, h - 20, w - 16].tolist(), [255, 170, 0])
+            with torch.inference_mode():
+                out = model(torch.rand(1, h, w, 3), torch.rand(1, 3))
+            self.assertEqual(out.shape, (1, h, w))
+
     def test_disappear_and_return(self):
         frames = np.zeros((24, 256, 256, 3), dtype=np.uint8)
         frames[:, 100:140, 50:80] = 200
@@ -36,6 +48,10 @@ class VisibilityTests(unittest.TestCase):
         self.assertIsNone(trajectory(masks))
         masks[:, 100:150, 20:60] = True
         self.assertIsNone(trajectory(masks))
+        masks[3:5] = False
+        track = trajectory(masks, tracking=True)
+        np.testing.assert_allclose(track["fit_xy"][3], [40, 125], atol=1e-5)
+        self.assertNotIn(3, track["support"])
         for sample in (frames[:2], frames[:, ::2], frames.astype(float)):
             with self.assertRaises(ValueError):
                 moving_pixels(sample)

@@ -48,7 +48,7 @@ def repeated():
             )
 
 
-def projected_center(cam, obj):
+def projected_center(cam, obj, width=256, height=256):
     eye = np.array(cam.eye)
     forward = np.array(cam.target) - eye
     forward /= np.linalg.norm(forward)
@@ -56,7 +56,7 @@ def projected_center(cam, obj):
     right /= np.linalg.norm(right)
     up = np.cross(right, forward)
     rel = np.array(obj.center) - eye
-    return 128 + 128 * np.array([rel @ right, -rel @ up]) / (
+    return np.array([width / 2, height / 2]) + height / 2 * np.array([rel @ right, -rel @ up]) / (
         (rel @ forward) * np.tan(np.radians(cam.fov / 2))
     )
 

@@ -82,9 +82,112 @@ class Observer(nn.Module):
         return self.net(x).squeeze(1)
 
 
+class SphereObserver(nn.Module):
+    """One small opaque sphere in a scene with non-spherical blockers."""
+
+    def __init__(self):
+        super().__init__()
+        self.inference_height = 144
+
+        def block(n, m):
+            return nn.Sequential(
+                nn.Conv2d(n, m, 3, padding=1), nn.SiLU(), nn.Conv2d(m, m, 3, padding=1), nn.SiLU()
+            )
+
+        self.detail = block(9, 12)
+        self.middle = block(12, 20)
+        self.deep = block(20, 32)
+        self.recover = block(52, 20)
+        self.decode = nn.Sequential(block(32, 12), nn.Conv2d(12, 1, 1))
+
+    def forward(self, frames, target):
+        h, w = frames.shape[1:3]
+        x = frames.permute(0, 3, 1, 2)
+        # Training samples use 96 rows. At inference a larger grid preserves more
+        # of the small silhouette when the camera follows a three-object shot.
+        size = 96 if self.training else min(self.inference_height, h)
+        if h != size or w % 4:
+            x = F.interpolate(x, size=(size, 4 * round(size * w / (4 * h))), mode="area")
+        t = target[:, :, None, None].expand_as(x)
+        diff = (F.normalize(x, dim=1, eps=0.1) - F.normalize(t, dim=1)).abs()
+        a = self.detail(torch.cat([x, t, diff], 1))
+        b = self.middle(F.avg_pool2d(a, 2))
+        c = self.deep(F.avg_pool2d(b, 2))
+
+        def combine(skip, low):
+            return torch.cat([skip, F.interpolate(low, size=skip.shape[-2:], mode="bilinear")], 1)
+
+        mask = self.decode(combine(a, self.recover(combine(b, c))))
+        return F.interpolate(mask, size=(h, w), mode="bilinear").squeeze(1)
+
+
+@torch.no_grad()
+def spheres(field, seed, count, varied=False):
+    rng = random.Random(seed)
+    images, labels, targets = [], [], []
+    for i in range(count):
+        name, other = rng.sample(COLORS, 2)
+        cue = rgb(name)
+        z = rng.uniform(5.4, 10)
+        x = rng.uniform(-1.0, 1.0)
+        camera = Camera(
+            (x, rng.uniform(0.76, 1.9), z), (rng.uniform(-0.7, 0.7), 0.52, 0), rng.uniform(39, 55)
+        )
+        bodies = []
+        r = rng.uniform(0.21, 0.39)
+        target_x = rng.uniform(-1.9, 1.9)
+        if i % 10 != 0:
+            bodies.append(
+                Object(1, "sphere", (target_x, r, 0), r, cue, rng.choice(("plastic", "rubber")))
+            )
+        for j in range(1 + i % 2):
+            radius = rng.uniform(0.52, 0.77)
+            px = (
+                rng.uniform(-1.3, 1.3)
+                if not i % 2
+                else (-1 if j == 0 else 1) * rng.uniform(0.85, 1.75)
+            )
+            pz = 1.25 if rng.random() < 0.8 else -1.25
+            bodies.append(
+                Object(
+                    j + 2,
+                    rng.choice(("cube", "cylinder")),
+                    (px, radius, pz),
+                    radius,
+                    cue if rng.random() < 0.72 else rgb(other),
+                    rng.choice(("plastic", "rubber")),
+                    rng.uniform(-0.3, 0.3),
+                )
+            )
+        light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.9), rng.uniform(0.3, 0.85))
+        if varied:
+            z = rng.uniform(5.8, 13.5)
+            focus = rng.uniform(-1.15, 1.15)
+            camera = Camera(
+                (focus, rng.uniform(0.68, 1.35), z),
+                (focus, rng.uniform(0.19, 0.59), 0),
+                rng.uniform(36, 49),
+            )
+            image, ids, _ = render(field, camera, bodies, 192, light, fast=True, shadows=True)
+            image = image.view(96, 2, 96, 2, 3).mean((1, 3))
+            ids = ((ids == 1).view(96, 2, 96, 2).sum((1, 3)) >= 3).long()
+        else:
+            image, ids, _ = render(field, camera, bodies, 96, light, fast=True)
+        images.append(image)
+        labels.append((ids == 1).float())
+        targets.append(cue)
+    return torch.stack(images), torch.stack(labels), images[0].new_tensor(targets)
+
+
 def load_observer(path, device):
     state = torch.load(path, map_location="cpu", weights_only=True)
-    m = Observer(chroma=state["net.0.weight"].shape[1] == 9, context="surround.0.weight" in state)
+    m = (
+        SphereObserver()
+        if "detail.0.weight" in state
+        else Observer(
+            chroma=state["net.0.weight"].shape[1] == 9, context="surround.0.weight" in state
+        )
+    )
     m.load_state_dict(state)
     return m.eval().to(device)
 
@@ -144,19 +247,29 @@ def publish(temp, ckpt):
             time.sleep(min(0.05 * 2**attempt, 1.0))
 
 
-def train(weights, out, device, steps, resume, chroma=False, context=False):
+def train(
+    weights, out, device, steps, resume, chroma=False, context=False, sphere=False, varied=False
+):
+    if varied and not sphere:
+        raise ValueError("Varied training requires --sphere")
+    if sphere and (context or chroma):
+        raise ValueError("Choose sphere or general colour training")
     if steps < 1:
         raise ValueError("steps must be positive")
     out.mkdir(parents=True, exist_ok=resume)
     torch.manual_seed(650)
     g = torch.Generator(device=device).manual_seed(65001)
-    model = Observer(chroma or context, context).to(device, memory_format=torch.channels_last)
+    model = (SphereObserver() if sphere else Observer(chroma or context, context)).to(
+        device, memory_format=torch.channels_last
+    )
     opt = torch.optim.AdamW(model.parameters(), lr=0.003)
     ckpt = out / "latest.pt"
     source = hashlib.sha256(weights.read_bytes()).hexdigest()
     start = 0
     if resume:
         state = torch.load(ckpt, map_location="cpu", weights_only=True)
+        if state.get("varied", False) != varied:
+            raise ValueError("Resume with matching training data")
         if (device, steps, source) != (state["device"], state["steps"], state["source"]):
             raise ValueError("Resume with original device, steps and geometry checkpoint")
         start = state["step"]
@@ -164,7 +277,10 @@ def train(weights, out, device, steps, resume, chroma=False, context=False):
         opt.load_state_dict(state["opt"])
         g.set_state(state["rng"])
     field = load_field(weights, device)
-    data = synthetic(field, 65002, 768)
+    data = spheres(field, 67001, 2048) if sphere else synthetic(field, 65002, 768)
+    if varied:
+        extra = spheres(field, 67002, 1536, varied=True)
+        data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     if context:
         extra = synthetic(field, 65400, 768, paired=True)
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
@@ -184,7 +300,14 @@ def train(weights, out, device, steps, resume, chroma=False, context=False):
         blur = F.avg_pool2d(x.permute(0, 3, 1, 2), 3, 1, 1).permute(0, 2, 3, 1)
         x = torch.lerp(x, blur, torch.rand(16, 1, 1, 1, generator=g, device=device) * 0.55)
         x = (x + 0.012 * torch.randn(x.shape, generator=g, device=device)).clamp(0, 1)
-        logits = model(x, targets[idx])
+        cues = targets[idx]
+        if varied:
+            alternate = cues.roll(1, 0)
+            dissimilar = F.cosine_similarity(cues, alternate) < 0.88
+            negative = dissimilar & (torch.rand(16, device=device, generator=g) < 0.18)
+            cues = torch.where(negative[:, None], alternate, cues)
+            y = y.masked_fill(negative[:, None, None], 0)
+        logits = model(x, cues)
         pred = logits.sigmoid()
         loss = F.binary_cross_entropy_with_logits(logits, y, pos_weight=x.new_tensor(4.0))
         loss = loss + 1 - (2 * (pred * y).sum() + 1) / (pred.sum() + y.sum() + 1)
@@ -201,6 +324,7 @@ def train(weights, out, device, steps, resume, chroma=False, context=False):
                     step=step,
                     model=model.state_dict(),
                     source=source,
+                    varied=varied,
                     device=device,
                     opt=opt.state_dict(),
                     rng=g.get_state(),
@@ -223,7 +347,15 @@ if __name__ == "__main__":
     p.add_argument("--resume", action="store_true")
     p.add_argument("--chroma", action="store_true")
     p.add_argument(
+        "--sphere", action="store_true", help="Specialise for a small sphere among blocks"
+    )
+    p.add_argument(
         "--context", action="store_true", help="Train with wider context and hard negatives"
+    )
+    p.add_argument(
+        "--varied",
+        action="store_true",
+        help="Include distant cameras, shadows and mismatched queries",
     )
     torch.set_num_threads(4)
     train(**vars(p.parse_args()))
