@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from .verification import intent, SETTINGS
+from .motion import choreography
 
 from .model_render import (
     PHOTOREAL_SUFFIX, _CAMERA, _LIGHTING, _SHOT, _lab_to_srgb, _srgb_to_lab, color_match, palette_phrase,
@@ -31,6 +32,7 @@ class RenderPlan:
     balance_night: bool = True
     vehicle_color: str = ""
     direction: str = ""
+    motion: str = ""
 
     @property
     def mode(self) -> str:
@@ -59,7 +61,10 @@ def subject_request(text: str) -> tuple[str, int, bool]:
     return "", 1, False
 
 
-def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> RenderPlan:
+def plan_scene(
+    prompt: str, spec: Any, *, palette_words: bool = False,
+    motion_control: bool = True, vehicle_control: bool = True,
+) -> RenderPlan:
     """Keep the user's description first. Add compatible staging and lighting cues."""
     text = prompt.strip().rstrip(".")
     # Only move standalone exclusion clauses. Preserve embedded qualifiers such
@@ -228,6 +233,15 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         if not has(r"sunrise|sunset|dawn|dusk|morning|evening|golden hour|daylight|moonlight|candlelight"):
             if light in _LIGHTING and not excluded(re.escape(light.replace("_", " "))):
                 parts.append(_LIGHTING[light])
+    motion = ""
+    if motion_control and not (
+        close or aerial or has(r"macro|first.person|pov|handheld|zoom|tilt|front view|rear view|from behind")
+    ):
+        motion, staging = choreography(positive, camera, action, direction, count)
+        if motion:
+            parts.insert(1, staging)
+            parts.append("single continuous shot, consistent appearance and proportions throughout")
+            negatives.extend(["jump cuts", "teleportation", "changing identity"])
     if palette_words:
         parts.append(palette_phrase(getattr(spec, "palette_colors", None)))
     if (water or wildlife or surf) and not dark:
@@ -240,11 +254,18 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
     # Avoid silhouette masks, which can replace moving subjects with rigid shapes.
     scale, reason = 0.0, "no reliable structural prior"
     if (
+        vehicle_control and motion == "cross" and subject == "car" and count == 1
+        and environment == "street" and has("taxi|cab")
+        and not has(r"alley|turns?|turning|taxis|cabs|van|minivan|suv|truck|water taxi")
+    ):
+        scale, reason = 0.45, "lateral vehicle path"
+    elif (
         close
         or aerial
         or water
         or running
         or crossing
+        or motion
         or camera in ("explicit", "pan")
         or has(
             r"indoors?|kitchen|interior|snow\w*|waterfalls?|rivers?|lakes?|streams?|waves?|traffic|trams?"
@@ -275,6 +296,7 @@ def plan_scene(prompt: str, spec: Any, *, palette_words: bool = False) -> Render
         balance_night,
         paint[1] if paint else "",
         direction,
+        motion,
     )
 
 

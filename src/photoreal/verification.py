@@ -92,14 +92,21 @@ def load_scene_checker(required=False):
         return None
 
     def check(frames, setting):
-        target, alternatives, _ = SETTINGS[setting]
-        # Include other plausible locations as well as the nearest failure modes.
-        others = [
-            item[0]
-            for key, item in SETTINGS.items()
-            if key != setting and {key, setting} != {"street", "diner"}
-        ]
-        texts = ["a photo of " + t for t in (target, *alternatives, *others)]
+        if setting == "side_profile":
+            labels = [
+                "a person walking in side profile, legs apart",
+                "a person seen from behind walking away",
+                "a person walking directly towards the camera",
+            ]
+        else:
+            target, alternatives, _ = SETTINGS[setting]
+            labels = [target, *alternatives]
+            labels.extend(
+                item[0]
+                for key, item in SETTINGS.items()
+                if key != setting and {key, setting} != {"street", "diner"}
+            )
+        texts = ["a photo of " + t for t in labels]
         inputs = processor(
             images=list(frames),
             text=texts,
@@ -233,6 +240,9 @@ def camera_request(plan, camera):
     """Check for gross mismatches only on explicitly requested camera moves."""
     text = plan.structure_prompt
     if plan.camera == "pan" and re.search(r"\b(?:pans?|panning)\b", text):
+        if plan.motion.startswith("pan_"):
+            sign = -1 if plan.motion == "pan_left" else 1
+            return "pan", sign * camera["horizontal_travel"] >= 0.04
         return "pan", camera["horizontal_span"] >= 0.04
     extent = max(camera["horizontal_span"], camera["vertical_span"], camera["scale_change"])
     if re.search(r"\b(?:tracking shot|tracking camera|camera follows)\b", text):
@@ -244,6 +254,7 @@ def camera_request(plan, camera):
 
 def track_evidence(boxes, plan, samples=None, exclusions=None, video=None):
     from .camera import stabilize
+    from .motion import parked_similarity
 
     # A follow shot can move many frame widths. Match before projecting.
     tracks = associate(boxes)
@@ -263,6 +274,12 @@ def track_evidence(boxes, plan, samples=None, exclusions=None, video=None):
     )
     usable = bool(plan.action and reliable and stable)
     paths = [trajectory(t, plan.action, plan.direction) for t in aligned] if usable else []
+    if samples is not None and plan.action == "parked" and plan.motion.startswith("pan_"):
+        for path, track in zip(paths, stable):
+            similarity = parked_similarity(samples, track)
+            path["appearance_similarity"] = similarity
+            if similarity is not None and similarity < 0.45:
+                path["matches"] = False
     return dict(
         tracks=stable,
         minimum_samples=minimum,

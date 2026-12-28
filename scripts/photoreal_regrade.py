@@ -24,6 +24,7 @@ def main() -> int:
     from scripts.photoreal_bakeoff import AUTO, read_video, write_video
     from src.photoreal.model_render import color_match, mean_lab_distance
     from src.photoreal.scene_control import grade_scene
+    from src.photoreal.motion import steady_exposure
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", type=Path)
@@ -46,6 +47,8 @@ def main() -> int:
             if plan:
                 g = grade_scene(raw[:n], guide[:n], plan["exposure"], strength=plan.get("match"), fidelity=f,
                                 balance_night=plan.get("balance_night", False))
+                if f == 0 and plan.get("framing", {}).get("steady_exposure"):
+                    g = steady_exposure(g)
             else:
                 g = color_match(raw[:n], guide[:n], fidelity=f)
             panels.append(g)
