@@ -17,6 +17,8 @@ from surface import valid_fit
 PALETTE = json.loads(
     (Path(__file__).resolve().parents[1] / "native_v02" / "primaries.json").read_text()
 )
+DISCOVERIES = json.loads(Path(__file__).with_name("discoveries.json").read_text(encoding="utf8"))
+COLORS = {name: row["rgb"] for name, row in DISCOVERIES.items()} | PALETTE
 FINISH = {
     "plastic": "plastic",
     "glossy": "plastic",
@@ -44,7 +46,7 @@ GRAMMAR = re.compile(
     + ACTION
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
-    + r"(?: with (?:an? )?(fixed|tracking|orbit|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
+    + r"(?: with (?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
 )
 
 
@@ -70,7 +72,7 @@ class Plan:
 
 def subject(i, modifiers, noun, default_radius):
     words = modifiers.split()
-    colors = [w for w in words if w in PALETTE]
+    colors = [w for w in words if w in COLORS]
     finishes = [w for w in words if w in FINISH]
     sizes = [w for w in words if w in CONTROLS["radius"]]
     if (
@@ -84,7 +86,7 @@ def subject(i, modifiers, noun, default_radius):
     shape = "sphere" if noun == "ball" else noun
     radius = CONTROLS["radius"][sizes[0]] if sizes else default_radius
     return Object(
-        i, shape, (0, radius, 0), radius, tuple(c / 255 for c in PALETTE[colors[0]]), material
+        i, shape, (0, radius, 0), radius, tuple(c / 255 for c in COLORS[colors[0]]), material
     )
 
 
@@ -98,6 +100,7 @@ def parse(prompt):
     )
     if source and source == dest:
         raise ValueError("A light sweep requires opposite sides")
+    cam = {"static": "fixed", "arc": "orbit"}.get(cam, cam)
     action = pair or single
     passing = action.startswith("passes")
     moving = action.startswith("moves")
@@ -313,6 +316,7 @@ def export(model, prompt, out, *, response=None, quality="baseline", buffers=Fal
     for row, sizes in zip(metadata, torch.stack(counts).tolist(), strict=True):
         row["visible_pixels"] = [round(n / factor**2) for n in sizes]
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
+    discoveries = {w: DISCOVERIES[w] for w in prompt.lower().split() if w in DISCOVERIES}
     if buffers:
         np.savez_compressed(
             out.with_suffix(".npz"),
@@ -327,6 +331,7 @@ def export(model, prompt, out, *, response=None, quality="baseline", buffers=Fal
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **({"discoveries": discoveries} if discoveries else {}),
             ),
             indent=2,
         )

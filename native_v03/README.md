@@ -109,8 +109,8 @@ The JSON sidecar records the camera, light, stable instance IDs, motion plan and
 visible pixel counts before encoding. Zero visible pixels can indicate occlusion.
 
 The grammar takes one noun phrase and action, optional lighting and optional
-camera direction. Articles are optional. Use one of the 16 registry colours
-from native_v02/primaries.json, an optional material and sphere (or ball),
+camera direction. Articles are optional. Use a registry colour from
+native_v02/primaries.json or discoveries.json, an optional material and sphere (or ball),
 cube, cylinder or cone. The material can precede or follow the colour. Use
 rubber (matte), plastic (glossy, default), wood (wooden), metal (metallic)
 or glass. Wood uses a coloured stain. Baseline glass is a single-object preview.
@@ -426,3 +426,26 @@ and unrelated files stay outside the archive. Choose a fresh destination.
     python bundle.py ../output native-kit.zip
 
 See QUICKSTART.md for the standalone CPU replay.
+
+## Named registry colours and controlled edits
+
+    python registry_snapshot.py
+    python check_direct.py
+    python check_recolour.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt registry-edit
+
+The standalone renderer accepts 16 primaries and 79 additional names, including
+slate, lilac and coral. The frozen February 21, 2026 export contains 244 colour
+discoveries with 82 distinct names. Native primary values take precedence for
+cyan, teal and olive. For other duplicates we select the highest recorded count,
+then the lexicographically first key. The JSON sidecar retains the selected key
+and RGB values. Only the snapshot verification command needs the original export
+in the repository. The visibility CNN remains limited to its 11 trained colours.
+
+The canonical camera names static and arc select the existing fixed view and
+orbit path. Try "A softlilac cylinder stands still with an arc camera."
+For eight matched pairs, including a red-to-blue edit, the planner changed
+only the first subject’s colour. All 256 paired centre-ray frames had identical
+depth and IDs. The maximum absolute RGB change outside the subject was zero
+before compression. Encoded clips were checked separately for shape and a
+visible difference. These cases use opaque materials. Glass transmission
+can carry a colour change into another object's visible region.

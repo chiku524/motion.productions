@@ -26,6 +26,11 @@ for name in (
     "visibility-repeated/review.mp4",
     "visibility-repeated/results.json",
     "visibility-final/results.json",
+    "light-test2/review.mp4",
+    "light-test2/results.json",
+    "light-test1/results.json",
+    "registry-edit/paired.mp4",
+    "registry-edit/results.json",
 ):
     ARTIFACTS["output/native-v03/" + name] = "native-v03/" + name
 

@@ -3,10 +3,25 @@
 import json
 from pathlib import Path
 import unittest
-from direct import PALETTE, parse, timeline
+from direct import DISCOVERIES, PALETTE, parse, timeline
+from registry_snapshot import EXPORT, derive
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_discoveries(self):
+        self.assertEqual(len(DISCOVERIES), 79)
+        self.assertFalse(PALETTE.keys() & DISCOVERIES.keys())
+        if EXPORT.exists():
+            self.assertEqual(DISCOVERIES, derive())
+        for name, entry in DISCOVERIES.items():
+            obj = parse(f"a small {name} cube stands still").objects[0]
+            self.assertEqual(obj.color, tuple(c / 255 for c in entry["rgb"]))
+        for alias, original in (("static", "fixed"), ("arc", "orbit")):
+            self.assertEqual(
+                parse(f"plum cube stands still with an {alias} camera"),
+                parse(f"plum cube stands still with a {original} camera"),
+            )
+
     def test_sweep(self):
         for side, other in [("left", "right"), ("right", "left")]:
             plan = parse(f"red sphere moves right under light moving from {side} to {other}")
