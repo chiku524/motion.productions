@@ -1253,3 +1253,64 @@ unchanged compared with the square controls. Two 512×288 frames of a
 cone behind glass gained two directly visible pixels each. At 832×480
 the largest recorded peak was 1,567 MiB allocated by PyTorch. These are
 local synthetic tests, with no live registry, network or Wan dependency.
+
+## Inspecting small spheres with learned finishes
+
+The standard sphere observer was trained on rubber and plastic. We
+trained two more 40,921-parameter observers from scratch. Both use
+3,584 synthetic examples, 5,000 updates, and the existing near-colour
+negative queries. A separate random stream changes the sphere finish to
+metal in 35% of draws and wood in 25%. It also varies some blockers.
+The second model adds small cubes, cones and cylinders to the 10% of
+training scenes with no sphere. These objects have the requested colour
+but their target masks are empty.
+
+```sh
+python observer.py ../output/native-v03/edges2/geometry.pt observer-finishes --steps 5000 --sphere --varied --hard-negatives --finishes wood/texture.pt rough/reflection.pt
+python observer.py ../output/native-v03/edges2/geometry.pt observer-foils --steps 5000 --sphere --varied --hard-negatives --finishes wood/texture.pt rough/reflection.pt --shape-negatives
+python check_finishes.py ../output/native-v03 audit --resolution 832x480 --seed 130152
+```
+
+The audit expects the kit layout, including observer-sphere-plus,
+observer-finishes and observer-foils under the weight directory. To resume
+new training runs keep both finish weights, training options, geometry and
+schedule unchanged. A short CPU interrupted run reproduced all 22 tensors.
+
+The experimental --median-evidence flag for observe.py requires a
+--verifier and --tracking-pass. It ranks colours by the lower median
+across frames of the mean strongest pixel logits. The area is 24 pixels
+at 256 rows and scales with the square of image height. Ties and
+nonpositive winners abstain. The usual frame-count rule stays available
+and remains the default. This ranking assumes a single small sphere
+visible for more than half the clip. Treat the logits as uncalibrated
+model scores.
+
+We used seed 130135 at 512×288 during development. Held-out seed 130152
+produced the same 51 briefs at both 256×256 and 832×480. Per size, each
+of the three surface groups contained 11 colours and six matched controls
+without spheres. The mask tests below give the true colour to each
+observer and use 540 scorable frames per group across the two sizes.
+IoU measures overlap with centre-ray labels. A return requires at least
+50% IoU in one of the first three scorable frames after a gap.
+
+| Surface | Original IoU | Mixed finishes IoU | Mixed with shape negatives IoU | Returns in that order |
+|---|---:|---:|---:|---|
+| Plastic or rubber | 88.30% | 84.99% | 78.02% | 22, 22, 19 of 22 |
+| Wood | 70.34% | 80.79% | 79.44% | 20, 19, 20 of 22 |
+| Satin metal | 13.34% | 81.44% | 83.57% | 4, 22, 21 of 22 |
+
+In the separate colour selection test, the model with shape negatives
+made 92 correct decisions out of 102 with median ranking, up from 76
+using positive frame counts. It abstained correctly on all 36 no-sphere
+controls. Fixed and scaled pooling areas made identical decisions here.
+The mixed model without shape negatives made 88 correct decisions with
+the median. It falsely selected a colour on ten absent targets.
+
+For a known small satin metal sphere, try observer-finishes for masks and
+observer-foils for median verification. This pairing retained all 22 metal
+returns and selected correctly on the 34 metal takes including controls.
+Keep observer-sphere-plus for rubber and plastic. Wood masks improved on
+average but the mixed model missed one more return. Automatic colour
+selection still confuses cyan with teal and purple with magenta. These
+controlled results do not establish reliability on arbitrary objects,
+materials or footage.

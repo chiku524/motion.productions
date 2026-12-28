@@ -96,6 +96,41 @@ def colour_support(model, video):
     return dict(zip(COLORS, torch.stack(counts).tolist(), strict=True))
 
 
+@torch.inference_mode()
+def sphere_scores(model, video):
+    """Count positive frames and pool sustained evidence for a small sphere."""
+    device = next(model.parameters()).device
+    frames = torch.tensor(np.asarray(video), dtype=torch.float32, device=device) / 255
+    inputs = model.prepare(frames)
+    area = max(1, round(24 * (frames.shape[1] / 256) ** 2))
+    scores = []
+    for cue in COLORS:
+        colour = frames.new_tensor(rgb(cue))
+        logits = torch.cat(
+            [
+                model.segment(b, colour.expand(len(b), -1), frames.shape[1:3])
+                for b in inputs.split(4)
+            ]
+        ).flatten(1)
+        top = logits.topk(max(24, area), dim=1).values
+        scores.append(
+            torch.stack(
+                [
+                    ((logits > 0).sum(1) >= 12).sum(),
+                    top[:, :24].mean(1).median(),
+                    top[:, :area].mean(1).median(),
+                ]
+            )
+        )
+    counts, fixed, scaled = torch.stack(scores).T.tolist()
+    return tuple(dict(zip(COLORS, v, strict=True)) for v in (list(map(int, counts)), fixed, scaled))
+
+
+def strongest(scores):
+    winner, second = sorted(scores, key=scores.get, reverse=True)[:2]
+    return winner if scores[winner] > max(0, scores[second]) else None
+
+
 def moving_pixels(video):
     """Static camera only. The subject must leave each pixel for most frames."""
     if video.ndim != 4 or not 3 <= len(video) <= 64 or video.shape[1:] not in SHAPES:
@@ -169,7 +204,10 @@ def inspect(
     infer_easing=False,
     verifier=None,
     grade=None,
+    median_evidence=False,
 ):
+    if median_evidence and not verifier:
+        raise ValueError("Use --median-evidence with --verifier")
     if verifier and not tracking_pass:
         raise ValueError("The sphere colour verifier requires --tracking-pass")
     if infer_easing and not (fixed_pass or tracking_pass):
@@ -203,8 +241,12 @@ def inspect(
             if not isinstance(judge, SphereObserver):
                 raise ValueError("Expected a sphere observer for colour verification")
             judge.inference_height = model.inference_height
-            counts = colour_support(judge, analysis)
-            selected = select_colour(counts, len(sample))
+            if median_evidence:
+                counts, _, scores = sphere_scores(judge, analysis)
+                selected = strongest(scores)
+            else:
+                counts = colour_support(judge, analysis)
+                selected = select_colour(counts, len(sample))
             if selected != color:
                 pass_masks.fill(False)
         track = trajectory(pass_masks, tracking=tracking_pass, infer_easing=infer_easing)
@@ -252,7 +294,10 @@ def inspect(
         report["tracking_pass"] = True
         if verifier:
             report["verification"] = dict(
-                selected=selected, frame_counts=counts, accepted=selected == color
+                selected=selected,
+                frame_counts=counts,
+                accepted=selected == color,
+                **({"median_logits": scores} if median_evidence else {}),
             )
         if infer_easing:
             report["inference_height"] = model.inference_height
@@ -278,6 +323,11 @@ if __name__ == "__main__":
         "--verifier",
         type=Path,
         help="Optional hard-negative checkpoint for a single sphere of constant colour",
+    )
+    parser.add_argument(
+        "--median-evidence",
+        action="store_true",
+        help="Experimental sustained logit ranking with a mixed-finish sphere verifier",
     )
     parser.add_argument(
         "--infer-easing", action="store_true", help="Fit linear or eased horizontal screen motion"

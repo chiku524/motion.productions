@@ -1,6 +1,7 @@
 """Synthetic colour-conditioned visibility estimator. Inputs are RGB and requested colour only."""
 
 from pathlib import Path
+from dataclasses import replace
 import argparse
 import hashlib
 import math
@@ -14,6 +15,8 @@ from torch.nn import functional as F
 from camera import Camera, Object, render
 from direct import PALETTE
 from learn import load_field
+
+CHECKPOINT_INTERVAL = 250
 
 COLORS = (
     "red",
@@ -128,7 +131,17 @@ class SphereObserver(nn.Module):
 
 
 @torch.no_grad()
-def spheres(field, seed, count, varied=False):
+def spheres(field, seed, count, varied=False, finishes=None, shape_negatives=False):
+    if finishes:
+        from reflection import MetalResponse, load_reflection
+        from grain import WoodResponse, load_texture
+
+        device = next(field.parameters()).device
+        metal = load_reflection(finishes[1], device)
+        wood = WoodResponse(load_texture(finishes[0], device))
+        # Keep camera, shape and palette draws paired with the original dataset.
+        materials = random.Random(seed + 7000)
+        foils = random.Random(seed + 7100)
     rng = random.Random(seed)
     images, labels, targets = [], [], []
     for i in range(count):
@@ -165,6 +178,25 @@ def spheres(field, seed, count, varied=False):
                     rng.uniform(-0.3, 0.3),
                 )
             )
+        response = None
+        if finishes:
+            for index, body in enumerate(bodies):
+                chance = materials.random()
+                if body.identity != 1 and materials.random() > 0.3:
+                    continue
+                if chance < 0.35:
+                    bodies[index] = replace(body, material="metal")
+                elif chance < 0.6:
+                    spin = materials.uniform(-math.pi, math.pi) if body.shape == "sphere" else None
+                    bodies[index] = replace(body, material="wood", roll=spin)
+            if shape_negatives and i % 10 == 0:
+                # ID 4 gets no positive pixels even when the colour and size match.
+                shape = foils.choice(("cube", "cylinder", "cone"))
+                material = foils.choice(("plastic", "rubber", "wood", "metal"))
+                bodies.append(
+                    Object(4, shape, (target_x, r, 0), r, cue, material, foils.uniform(-0.25, 0.25))
+                )
+            response = MetalResponse(metal, materials.uniform(0.05, 0.43), wood)
         light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.9), rng.uniform(0.3, 0.85))
         if varied:
             z = rng.uniform(5.8, 13.5)
@@ -174,11 +206,13 @@ def spheres(field, seed, count, varied=False):
                 (focus, rng.uniform(0.19, 0.59), 0),
                 rng.uniform(36, 49),
             )
-            image, ids, _ = render(field, camera, bodies, 192, light, fast=True, shadows=True)
+            image, ids, _ = render(
+                field, camera, bodies, 192, light, fast=True, shadows=True, response=response
+            )
             image = image.view(96, 2, 96, 2, 3).mean((1, 3))
             ids = ((ids == 1).view(96, 2, 96, 2).sum((1, 3)) >= 3).long()
         else:
-            image, ids, _ = render(field, camera, bodies, 96, light, fast=True)
+            image, ids, _ = render(field, camera, bodies, 96, light, fast=True, response=response)
         images.append(image)
         labels.append((ids == 1).float())
         targets.append(cue)
@@ -273,7 +307,16 @@ def train(
     sphere=False,
     varied=False,
     hard_negatives=False,
+    finishes=None,
+    shape_negatives=False,
 ):
+    if shape_negatives and not finishes:
+        raise ValueError("Use --shape-negatives with --finishes")
+    if finishes is not None and (not varied or len(finishes) != 2):
+        raise ValueError("Use --finishes with two checkpoints, --sphere and --varied")
+    material_sources = (
+        [hashlib.sha256(path.read_bytes()).hexdigest() for path in finishes] if finishes else None
+    )
     if hard_negatives and not varied:
         raise ValueError("Use --hard-negatives with --sphere --varied")
     if varied and not sphere:
@@ -297,6 +340,8 @@ def train(
         if (
             state.get("varied", False) != varied
             or state.get("hard_negatives", False) != hard_negatives
+            or state.get("material_sources") != material_sources
+            or state.get("shape_negatives", False) != shape_negatives
         ):
             raise ValueError("Resume with matching training data")
         if (device, steps, source) != (state["device"], state["steps"], state["source"]):
@@ -306,9 +351,15 @@ def train(
         opt.load_state_dict(state["opt"])
         g.set_state(state["rng"])
     field = load_field(weights, device)
-    data = spheres(field, 67001, 2048) if sphere else synthetic(field, 65002, 768)
+    data = (
+        spheres(field, 67001, 2048, finishes=finishes, shape_negatives=shape_negatives)
+        if sphere
+        else synthetic(field, 65002, 768)
+    )
     if varied:
-        extra = spheres(field, 67002, 1536, varied=True)
+        extra = spheres(
+            field, 67002, 1536, varied=True, finishes=finishes, shape_negatives=shape_negatives
+        )
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     if context:
         extra = synthetic(field, 65400, 768, paired=True)
@@ -351,7 +402,7 @@ def train(
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
-        if step % 250 == 0 or step == steps:
+        if step % CHECKPOINT_INTERVAL == 0 or step == steps:
             if not torch.isfinite(loss):
                 raise ArithmeticError("nonfinite loss")
             temp = ckpt.with_suffix(".tmp")
@@ -363,6 +414,8 @@ def train(
                     source=source,
                     varied=varied,
                     hard_negatives=hard_negatives,
+                    material_sources=material_sources,
+                    shape_negatives=shape_negatives,
                     device=device,
                     opt=opt.state_dict(),
                     rng=g.get_state(),
@@ -384,6 +437,18 @@ if __name__ == "__main__":
     p.add_argument("--steps", type=int, default=2500)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--chroma", action="store_true")
+    p.add_argument(
+        "--shape-negatives",
+        action="store_true",
+        help="Include small non-spheres in absent-target examples with --finishes",
+    )
+    p.add_argument(
+        "--finishes",
+        type=Path,
+        nargs=2,
+        metavar=("TEXTURE", "REFLECTION"),
+        help="Mix learned wood and metal into sphere training",
+    )
     p.add_argument(
         "--hard-negatives",
         action="store_true",

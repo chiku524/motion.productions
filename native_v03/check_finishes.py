@@ -1,0 +1,102 @@
+"""Compare sphere masks and colour decisions across controlled material changes."""
+
+import argparse
+import json
+from pathlib import Path
+import random
+import re
+
+import imageio.v2 as io
+import numpy as np
+import torch
+
+from check_tracking import metrics, palette_shots
+from direct import RESOLUTIONS
+from observe import estimate, select_colour, sphere_scores, strongest
+from observer import COLORS, load_observer
+from take import take
+
+
+def shots(seed):
+    rng = random.Random(seed + 540)
+    for name in ("original", "wooden", "satin metal"):
+        for cue, prompt in palette_shots(seed):
+            if cue is None:
+                continue
+            if name != "original":
+                prompt = re.sub("plastic|rubber", name, prompt)
+            yield name, cue, prompt
+        finish = name if name != "original" else "plastic"
+        for j in range(6):
+            cue, other = rng.sample(COLORS, 2)
+            shape = ("cube", "cylinder", "cone")[j % 3]
+            if j % 2:
+                action = f"passes behind a large {other} cube under light moving from left to right with a tracking camera"
+            else:
+                action = (
+                    f"stands directly behind a medium {other} cylinder with a truck left camera"
+                )
+            yield name, None, f"a small {finish} {cue} {shape} {action}"
+
+
+@torch.inference_mode()
+def decisions(model, video):
+    """Compare the existing frame count rule and two experimental pooling areas."""
+    counts, fixed, scaled = sphere_scores(model, video)
+    return dict(
+        count=select_colour(counts, len(video)), fixed=strongest(fixed), scaled=strongest(scaled)
+    )
+
+
+def run(weights, out, resolution, seed, device, existing):
+    models = {
+        name: load_observer(weights / folder / "observer.pt", device)
+        for name, folder in (
+            ("prior", "observer-sphere-plus"),
+            ("materials", "observer-finishes"),
+            ("controls", "observer-foils"),
+        )
+    }
+    out.mkdir(parents=True)
+    rows = []
+    for i, (material, cue, prompt) in enumerate(shots(seed)):
+        dest = (existing or out) / str(i)
+        if not existing:
+            take(
+                prompt,
+                dest,
+                weights=weights,
+                device=device,
+                resolution=resolution,
+                buffers=bool(cue),
+            )
+        meta = json.loads((dest / "take.json").read_text())
+        assert meta["prompt"] == prompt and meta["framing"] == "fit"
+        video = np.stack(io.mimread(dest / "take.mp4", memtest=False))
+        assert video.shape == (32, *reversed(RESOLUTIONS[resolution]), 3)
+        row = dict(prompt=prompt, expected=cue, material=material)
+        if cue:
+            with np.load(dest / "take.npz", allow_pickle=False) as data:
+                truth = data["instance_id"] == 1
+        for name, model in models.items():
+            model.inference_height = 192 if "truck" in prompt else 144
+            result = {} if name == "prior" else decisions(model, video)
+            if cue:
+                result.update(metrics(estimate(model, video, cue), truth))
+            row[name] = result
+        rows.append(row)
+        if (i + 1) % 17 == 0:
+            (out / "metrics.json").write_text(json.dumps(rows, indent=2))
+            print(resolution, material, flush=True)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("weights", type=Path)
+    p.add_argument("out", type=Path)
+    p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
+    p.add_argument("--seed", type=int, default=130152)
+    p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--existing", type=Path, help="Reuse an existing matching set of numbered takes")
+    torch.set_num_threads(4)
+    run(**vars(p.parse_args()))

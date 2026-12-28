@@ -12,6 +12,8 @@ from observe import (
     mark_center,
     select_colour,
     colour_support,
+    sphere_scores,
+    strongest,
     estimate,
     compensate,
 )
@@ -43,6 +45,19 @@ class VisibilityTests(unittest.TestCase):
             path.write_bytes(b"fixture")
             with self.assertRaisesRegex(ValueError, "varied"):
                 train(path, folder, "cpu", 1, True, sphere=True, hard_negatives=True)
+            with self.assertRaisesRegex(ValueError, "finishes"):
+                train(path, folder, "cpu", 1, True, sphere=True, finishes=[path, path])
+            with self.assertRaisesRegex(ValueError, "shape-negatives"):
+                train(path, folder, "cpu", 1, True, sphere=True, varied=True, shape_negatives=True)
+            torch.save({"varied": True, "shape_negatives": True}, folder / "latest.pt")
+            with self.assertRaisesRegex(ValueError, "matching training data"):
+                train(path, folder, "cpu", 1, True, sphere=True, varied=True)
+            torch.save(
+                {"varied": True, "material_sources": ["wood", "metal"]}, folder / "latest.pt"
+            )
+            for finishes in (None, [path, path]):
+                with self.assertRaisesRegex(ValueError, "matching training data"):
+                    train(path, folder, "cpu", 1, True, sphere=True, varied=True, finishes=finishes)
             for stored, requested in [(True, False), (False, True)]:
                 state = {"varied": True}
                 if stored:
@@ -77,9 +92,25 @@ class VisibilityTests(unittest.TestCase):
         model = SphereObserver().eval()
         video = np.zeros((4, 32, 64, 3), dtype=np.uint8)
         counts = colour_support(model, video)
+        self.assertEqual(sphere_scores(model, video)[0], counts)
         for name in COLORS:
             expected = (estimate(model, video, name).sum((1, 2)) >= 12).sum()
             self.assertEqual(counts[name], expected)
+
+    def test_median_evidence(self):
+        self.assertIsNone(strongest({"red": 1, "blue": 1}))
+        self.assertIsNone(strongest({"red": 0, "blue": -1}))
+        self.assertEqual(strongest({"red": 2, "blue": 1}), "red")
+        # A single large response cannot override three absent frames.
+        model = SphereObserver().eval()
+        video = np.zeros((4, 256, 256, 3), dtype=np.uint8)
+        logits = torch.full((4, 256, 256), -1.0)
+        logits[0, :, :] = 50
+        with patch.object(model, "segment", return_value=logits):
+            counts, fixed, scaled = sphere_scores(model, video)
+        self.assertEqual(counts["red"], 1)
+        self.assertEqual(fixed, scaled)
+        self.assertEqual(scaled["red"], -1)
 
     def test_truck_occlusion(self):
         t = np.linspace(0, 1, 32)

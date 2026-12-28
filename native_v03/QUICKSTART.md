@@ -127,6 +127,12 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 - output/native-v03/timing-replay/timings.mp4 shows the same pair making
   contact on frames 13, 17 and 25. Try “a medium red ball collides with
   a large cyan sphere at frame 20”.
+- For one small satin metal sphere, try the experimental material observer.
+  This example follows a yellow sphere behind an orange cylinder. Open
+  metal-review/masks.mp4 to check the detection and the estimated track.
+
+      python native_v03/observe.py output/native-v03/observer-finishes/observer.pt output/native-v03/finish-cues-hold/256x256/41/take.mp4 yellow metal-review --tracking-pass --verifier output/native-v03/observer-foils/observer.pt --median-evidence --device cpu
+
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.
