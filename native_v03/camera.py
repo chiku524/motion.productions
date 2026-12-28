@@ -295,8 +295,9 @@ def mirror_layer(model, objects, eye, d, key, response, shadows, ids, rgb):
         rays = d[visible]
         if not len(rays):
             continue
-        _, t, p, n = fitted_hit(model, mirror, eye, rays)
-        world = eye + rays * t[:, None]
+        origin = eye if eye.ndim == 1 else eye[visible]
+        _, t, p, n = fitted_hit(model, mirror, origin, rays)
+        world = origin + rays * t[:, None]
         bounce = rays - 2 * (n * rays).sum(-1, keepdim=True) * n
         hit, light = reflected_objects(
             model, mirror, objects, world, bounce, key, response, shadows

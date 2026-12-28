@@ -13,6 +13,21 @@ from lens import Lens, disk, distance, validate_focus
 
 
 class CameraChecks(unittest.TestCase):
+    def test_tiled_lens(self):
+        offsets = tuple(disk(0.16))[:4]
+        cam = Lens(aperture_offset=offsets)
+        cast = [self.mirror, self.ball]
+        options = dict(fast=True, object_reflections=True)
+        result = render(model, cam, cast, 64, **options)
+        for i, point in enumerate(offsets):
+            view = replace(cam, aperture_offset=point)
+            expected = render(model, view, cast, 64, **options)
+            row, col = divmod(i, 2)
+            for a, b in zip(result, expected, strict=True):
+                torch.testing.assert_close(a[row::2, col::2], b[row::2, col::2])
+        with self.assertRaises(ValueError):
+            validate_focus(parse("a red ball stands still"), None, None, True)
+
     def test_joint_disk(self):
         points = torch.tensor(list(disk(0.2, 20)))
         for j in range(5):

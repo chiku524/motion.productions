@@ -104,9 +104,10 @@ def take(
     motion_blur=False,
     focus=None,
     aperture=None,
+    lens_preview=False,
 ):
     plan = parse(prompt)
-    lens.validate_focus(plan, focus, aperture)
+    lens.validate_focus(plan, focus, aperture, lens_preview)
     if motion_blur:
         validate_blur(plan)
     if object_reflections:
@@ -143,6 +144,7 @@ def take(
         motion_blur=motion_blur,
         focus=focus,
         aperture=aperture,
+        lens_preview=lens_preview,
         buffers=buffers,
         **models,
     )
@@ -160,6 +162,7 @@ def take(
         object_reflections=object_reflections,
         **({"motion_blur": True} if motion_blur else {}),
         **(dict(focus=focus, aperture=aperture or lens.DEFAULT_RADIUS) if focus else {}),
+        **(dict(lens_preview=True) if lens_preview else {}),
     )
     (out / "verified.json").write_text(json.dumps(report, indent=2))
     return report

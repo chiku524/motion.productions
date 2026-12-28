@@ -27,7 +27,16 @@ class Lens(Camera):
         forward = normalize(eye.new_tensor(self.target) - eye, dim=0)
         right = normalize(torch.linalg.cross(forward, eye.new_tensor((0.0, 1.0, 0.0))), dim=0)
         up = torch.linalg.cross(right, forward)
-        offset = right * self.aperture_offset[0] + up * self.aperture_offset[1]
+        if len(self.aperture_offset) == 4:
+            # The four spatial samples of a studio pixel each see a different
+            # aperture point. Each tile is the same to avoid temporal noise.
+            h, w = d.shape[:2]
+            if h % 2 or w % 2:
+                raise ValueError("A tiled aperture requires a 2x2 studio grid")
+            tile = eye.new_tensor(self.aperture_offset).view(2, 2, 2)
+            offset = (right * tile[..., 0:1] + up * tile[..., 1:2]).repeat(h // 2, w // 2, 1)
+        else:
+            offset = right * self.aperture_offset[0] + up * self.aperture_offset[1]
         # All aperture samples for one pixel converge on the same point.
         point = d * (self.focus / (d * forward).sum(-1, keepdim=True))
         return eye + offset, normalize(point - offset, dim=-1)
@@ -51,7 +60,9 @@ def disk(radius, count=SAMPLES):
         start += n
 
 
-def validate_focus(plan, focus, aperture):
+def validate_focus(plan, focus, aperture, preview=False):
+    if preview and not focus:
+        raise ValueError("Lens preview requires a focus target")
     if focus is None:
         if aperture is not None:
             raise ValueError("Specify a focus target with the aperture radius")
@@ -82,9 +93,13 @@ def distance(camera, objects, focus, t):
     return 1 / ((1 - u) / a + u / b)
 
 
-def integrate(model, cam, cast, light, options, depth, offsets):
+def integrate(model, cam, cast, light, options, depth, offsets, preview=False):
     if not offsets:
         raise ValueError("At least one lens sample is required")
+    if preview:
+        if len(offsets) % 4:
+            raise ValueError("Use a multiple of four aperture points for preview")
+        offsets = [tuple(offsets[i : i + 4]) for i in range(0, len(offsets), 4)]
     result = None
     for xy in offsets:
         lens = Lens(cam.eye, cam.target, cam.fov, depth, xy)
@@ -94,6 +109,9 @@ def integrate(model, cam, cast, light, options, depth, offsets):
 
 
 def arguments(parser):
+    parser.add_argument(
+        "--lens-preview", action="store_true", help="Share aperture points across studio subpixels"
+    )
     parser.add_argument(
         "--focus",
         choices=FOCUS,

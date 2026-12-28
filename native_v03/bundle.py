@@ -21,6 +21,7 @@ for name in (
     "focus-rings/512x288/pull-lens/take.mp4",
     "focus-rings/256x256/joint-lens/take.mp4",
     "focus-reference.json",
+    "preview-hold/metrics.json",
     "circle-series/256x256/metrics.json",
     "circle-series/512x288/metrics.json",
     "circle-series/832x480/metrics.json",

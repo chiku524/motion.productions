@@ -512,7 +512,17 @@ def expose(model, plan, index, cam, center, options, count=5, controller=None):
 
 
 def focused_exposure(
-    model, plan, index, cam, objects, options, controller, focus, aperture, motion_blur
+    model,
+    plan,
+    index,
+    cam,
+    objects,
+    options,
+    controller,
+    focus,
+    aperture,
+    motion_blur,
+    preview=False,
 ):
     times = [(index, cam, objects)]
     if motion_blur:
@@ -525,7 +535,7 @@ def focused_exposure(
     for j, (t, view, cast) in enumerate(times):
         points = [xy for k, xy in enumerate(offsets) if (k // 2) % len(times) == j]
         depth = lens.distance(view, cast, focus, t / (plan.frames - 1))
-        rgb = lens.integrate(model, view, cast, plan.light_at(t), options, depth, points)
+        rgb = lens.integrate(model, view, cast, plan.light_at(t), options, depth, points, preview)
         total = rgb if total is None else total + rgb
     return total / len(times), count
 
@@ -546,6 +556,7 @@ def export(
     motion_blur=False,
     focus=None,
     aperture=None,
+    lens_preview=False,
     texture=None,
     reflection=None,
     roughness=None,
@@ -554,7 +565,9 @@ def export(
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
     plan = parse(prompt)
-    lens.validate_focus(plan, focus, aperture)
+    lens.validate_focus(plan, focus, aperture, lens_preview)
+    if lens_preview and quality != "studio":
+        raise ValueError("Lens preview requires studio quality")
     if focus and aperture is None:
         aperture = lens.DEFAULT_RADIUS
     if motion_blur:
@@ -605,7 +618,17 @@ def export(
     for i, ((cam, objects), (rgb, ids, depth)) in enumerate(zip(shots, outputs, strict=True)):
         if focus:
             rgb, lens_count = focused_exposure(
-                model, plan, i, cam, objects, options, controller, focus, aperture, motion_blur
+                model,
+                plan,
+                i,
+                cam,
+                objects,
+                options,
+                controller,
+                focus,
+                aperture,
+                motion_blur,
+                lens_preview,
             )
         elif motion_blur:
             rgb = expose(model, plan, i, cam, rgb, options, controller=controller)
@@ -668,6 +691,7 @@ def export(
                 **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
                 **(dict(focus=focus, aperture=aperture) if focus else {}),
+                **(dict(lens_preview=True) if lens_preview else {}),
                 **({"object_shadows": True} if object_shadows else {}),
                 **({"object_reflections": True} if object_reflections else {}),
                 **(
@@ -776,6 +800,7 @@ if __name__ == "__main__":
         motion_blur=args.motion_blur,
         focus=args.focus,
         aperture=args.aperture,
+        lens_preview=args.lens_preview,
         buffers=args.buffers,
         resolution=args.resolution,
         framing=args.framing,

@@ -1576,3 +1576,14 @@ GPU. At 256×256 we also tested a tracking shot through occlusion and
 a circular roll with simultaneous motion blur and reflections. All
 five pairs had identical centre ID and range buffers. Inspect the
 included 512×288 pull and 256×256 combined take under focus-rings.
+
+For faster previews, add --lens-preview to a focused studio take. It
+assigns different aperture positions to the four spatial samples of each
+pixel. Each pixel still covers the same aperture, with fewer rays per
+aperture point. The centre buffers were identical in all five paired
+shots. Decoded foreground mean RGB differences ranged from 0.69 to
+1.32 levels out of 255 compared with full lens sampling. On this GPU
+the 832×480 focus pull took 7.65 seconds including loading, down from
+24.02 seconds. Use full sampling for final shots when fine silhouettes,
+thin reflections or defocused grain matter. Preview has the largest
+frame-to-frame discrepancies in the tracking shot.

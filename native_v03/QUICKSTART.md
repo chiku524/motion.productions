@@ -189,3 +189,6 @@ For moving subjects, --focus first keeps the first named object in focus
 even as another object passes in front of it. Omit --focus and --aperture
 for the original pinhole view. Lens sampling adds substantial render time,
 especially on CPU.
+
+Add --lens-preview to a focused take for faster framing checks.
+Omit that flag for full aperture sampling.
