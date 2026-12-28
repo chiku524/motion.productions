@@ -23,6 +23,8 @@ for name in (
     "grain-studio/512x288.json",
     "grain-studio/832x480.json",
     "grain-studio/rolling.png",
+    "spin-hold/256x256-0.mp4",
+    "spin-hold/results.json",
     "grade-hold/grades.json",
     "grade-hold/256x256.mp4",
     "grade-hold/256x256-0-noir.mp4",

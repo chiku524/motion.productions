@@ -1042,3 +1042,29 @@ error. In the decoded 256×256 tracking shot the central 46×46 pixels
 changed by 6.73 levels per frame on average, versus less than 0.001 for
 sliding. This measures visible motion. All twelve
 prior studio clips reproduced byte for byte.
+
+## Measuring visible rotation
+
+For a single centred wooden sphere with the standard tracking camera and
+a registered size, run `python spin.py ball.mp4 large`. The CPU tool reads
+the decoded RGB clip and the requested size. It uses the known camera
+geometry, an ideal sphere and the analytic grain pattern to estimate angle
+independently of the script and learned checkpoint. It correlates local
+contrast against 360 orientations, interpolates the peak and unwraps the
+sequence. A weak match on any frame or inconsistent motion yields unknown.
+Implied travel is the signed arc length under the no-slip assumption.
+Translation alone cannot be inferred from a centred crop.
+
+```sh
+python spin_views.py ../output/native-v03/edges2/geometry.pt wood/texture.pt held
+```
+
+After 24 development clips, nine new scripts at three sizes gave 936
+decoded frames. The tool identified direction in 12 rolling takes, found
+stationary grain in six sliding takes and abstained on all nine glass,
+rubber and cube controls. All 27 wrong-size queries abstained. Across 18
+matched wood spheres the average of clip mean angular errors was 0.112°.
+The worst frame missed by 1.034° or less and endpoint travel error stayed
+below 0.00218 world units. These tests reuse the same grain family at
+different speeds, lighting and colours. Occlusion, camera cuts, other
+textures and off-centre shots fall outside this calibration.

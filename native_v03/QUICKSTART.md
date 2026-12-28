@@ -99,6 +99,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
       python native_v03/direct.py output/native-v03/edges2/geometry.pt roll.mp4 "a large orange wooden ball rolls right with a tracking camera" --quality studio --texture output/native-v03/wood-uniform/texture.pt --device cpu
 
+- Measure the rotation of a small wooden sphere from the included tracking
+  video. Expect clockwise motion and implied travel near +3 world units.
+
+      python native_v03/spin.py output/native-v03/spin-hold/256x256-0.mp4 small
+
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.
