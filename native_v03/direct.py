@@ -258,7 +258,13 @@ def timeline(plan):
         yield replace(cam, fov=lens), objects
 
 
-def export(model, prompt, out, *, response=None, quality="baseline", buffers=False):
+RESOLUTIONS = {"256x256": (256, 256), "512x288": (512, 288), "832x480": (832, 480)}
+
+
+def export(
+    model, prompt, out, *, response=None, quality="baseline", buffers=False, resolution="256x256"
+):
+    width, height = RESOLUTIONS[resolution]
     plan = parse(prompt)
     if quality not in ("baseline", "fast", "studio"):
         raise ValueError("Expected baseline, fast or studio")
@@ -277,7 +283,7 @@ def export(model, prompt, out, *, response=None, quality="baseline", buffers=Fal
     counts = []
     ranges, instances = [], []
     options = dict(
-        size=256 * factor,
+        size=(width * factor, height * factor),
         response=response,
         fast=quality != "baseline",
         shadows=quality == "studio",
@@ -295,13 +301,15 @@ def export(model, prompt, out, *, response=None, quality="baseline", buffers=Fal
             if factor > 1:
                 # Pixel centres are between the four studio subrays. Trace them
                 # explicitly so foreground and background depths never average.
-                _, labels, depth = render(model, cam, objects, 256, plan.light_at(i), fast=True)
+                _, labels, depth = render(
+                    model, cam, objects, (width, height), plan.light_at(i), fast=True
+                )
             else:
                 labels = ids
             ranges.append(depth)
             instances.append(labels.byte())
         if factor > 1:
-            rgb = rgb.view(256, factor, 256, factor, 3).mean((1, 3))
+            rgb = rgb.view(height, factor, width, factor, 3).mean((1, 3))
         frames.append(rgb)
         counts.append(torch.stack([(ids == o.identity).sum() for o in objects]))
         metadata.append(
@@ -331,6 +339,7 @@ def export(model, prompt, out, *, response=None, quality="baseline", buffers=Fal
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **({"resolution": resolution} if width != height else {}),
                 **({"discoveries": discoveries} if discoveries else {}),
             ),
             indent=2,
@@ -345,6 +354,7 @@ if __name__ == "__main__":
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
     p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
+    p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument(
         "--buffers",
         action="store_true",
@@ -367,4 +377,5 @@ if __name__ == "__main__":
         response=response,
         quality=args.quality,
         buffers=args.buffers,
+        resolution=args.resolution,
     )

@@ -449,3 +449,35 @@ depth and IDs. The maximum absolute RGB change outside the subject was zero
 before compression. Encoded clips were checked separately for shape and a
 visible difference. These cases use opaque materials. Glass transmission
 can carry a colour change into another object's visible region.
+
+## Widescreen validation
+
+    python direct.py ../output/native-v03/edges2/geometry.pt wide.mp4 "A small glossy coral sphere passes behind a large cyan cube and in front of a yellow cylinder under light moving from left to right." --response ../output/native-v03/appearance/response.pt --resolution 832x480 --quality studio --buffers
+    python check_resolution.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt res-b --seed 66292 --resolutions 256x256 512x288
+    python check_resolution.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt res-large-b --seed 66292 --resolutions 832x480
+
+Repeat with seed 66293 and fresh destinations. The lens preserves vertical
+field of view and extends the horizontal view. The central square uses exactly
+the same rays as a square camera at that height. The renderer samples the
+fitted scene directly at the requested resolution. Existing square shots
+default to 256 × 256. The optional observer still requires square 256 input.
+
+Twelve matched single-sphere shots per resolution, 32 frames each, passed the
+in-frame, mean silhouette IoU ≥ 0.92 and maximum centroid error ≤ 2 px checks.
+The reference is independent ray/sphere intersection against the scripted pose.
+Decoded red masks measure outline detail and motion. Timings on the local RTX
+5060 Ti include studio rendering and encoding after one warm-up per resolution.
+Memory is peak allocated PyTorch GPU memory. No retries or optional buffers
+were used for timing.
+
+| Output | Mean IoU | Worst centroid error | Peak MiB | Seconds per passing clip |
+|---|---:|---:|---:|---:|
+| 256 × 256 | 95.25% | 0.71 px | 174 | 0.226 |
+| 512 × 288 | 95.91% | 0.71 px | 385 | 0.399 |
+| 832 × 480 | 97.31% | 0.72 px | 1,007 | 0.974 |
+
+A separate 832 × 480 studio crossing exported full range and instance arrays
+and showed the sphere disappearing behind the cube for seven frames before
+passing in front of the cylinder. The original 12 square composition clips
+and their metadata still reproduced byte for byte. These checks cover simple
+synthetic shapes. They do not measure photorealism or general visual quality.

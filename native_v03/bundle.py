@@ -31,6 +31,12 @@ for name in (
     "light-test1/results.json",
     "registry-edit/paired.mp4",
     "registry-edit/results.json",
+    "res-b/results.json",
+    "res-c/results.json",
+    "res-large-b/results.json",
+    "res-large-c/results.json",
+    "res-large-b/crossing.mp4",
+    "res-large-b/crossing.json",
 ):
     ARTIFACTS["output/native-v03/" + name] = "native-v03/" + name
 

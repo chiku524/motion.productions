@@ -17,7 +17,9 @@ class Camera:
     fov: float = 42.0
 
     def rays(self, size, device):
-        if not 0 < self.fov < 170 or size < 1:
+        # Tuple dimensions follow video order (width, height). Keep vertical FOV.
+        width, height = size if isinstance(size, tuple) else (size, size)
+        if not 0 < self.fov < 170 or min(width, height) < 1:
             raise ValueError("Invalid camera field of view or size")
         if (self.eye[0], self.eye[2]) == (self.target[0], self.target[2]):
             raise ValueError("Vertical view needs a different up vector")
@@ -25,10 +27,17 @@ class Camera:
         forward = normalize(eye.new_tensor(self.target) - eye, dim=0)
         right = normalize(torch.linalg.cross(forward, eye.new_tensor([0.0, 1.0, 0.0])), dim=0)
         up = torch.linalg.cross(right, forward)
-        u = ((torch.arange(size, device=device) + 0.5) / size * 2 - 1) * math.tan(
-            math.radians(self.fov / 2)
+        scale = math.tan(math.radians(self.fov / 2))
+        v = ((torch.arange(height, device=device) + 0.5) / height * 2 - 1) * scale
+        u = (
+            v
+            if width == height
+            else (
+                (torch.arange(width, device=device) + 0.5 - (width - height) / 2) / height * 2 - 1
+            )
+            * scale
         )
-        y, x = torch.meshgrid(-u, u, indexing="ij")
+        y, x = torch.meshgrid(-v, u, indexing="ij")
         return eye, normalize(forward + x[..., None] * right + y[..., None] * up, dim=-1)
 
 

@@ -23,6 +23,8 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 - output/native-v03/light-test2/review.mp4 compares a fixed light, a sweeping
   light and camera range. Add --buffers to direct.py to export raw range and IDs.
 - output/native-v03/registry-edit/paired.mp4 shows eight single-colour edits.
+- output/native-v03/res-large-b/crossing.mp4 shows a three-object 832 × 480 shot.
+  Use --resolution 832x480 for a wide take. The observer currently requires 256 × 256.
 - output/native-v03/visibility-repeated/review.mp4 shows the original shot, two learned
   masks and the fixed-camera motion filter from left to right.
 - native_v03/README.md covers training, measurements and limitations. Commands there
