@@ -14,7 +14,7 @@ from direct import RESOLUTIONS, export, parse, timeline
 from compare_visibility import projected_center
 from learn import load_field
 from observe import estimate, trajectory, mark_center
-from observer import SphereObserver, load_observer
+from observer import COLORS, SphereObserver, load_observer
 
 
 def shots(seed, truck=False):
@@ -160,6 +160,108 @@ def run(args):
         (args.out / "metrics.json").write_text(json.dumps(report, indent=2))
 
 
+def palette_shots(seed):
+    """Eleven colours, their near neighbours as blockers, and two absent targets."""
+    rng = random.Random(seed)
+    shades = list(COLORS)
+    rng.shuffle(shades)
+    neighbours = dict(
+        magenta="purple",
+        purple="magenta",
+        teal="cyan",
+        cyan="teal",
+        orange="yellow",
+        yellow="orange",
+        pink="white",
+        white="pink",
+    )
+    for i, colour in enumerate(shades):
+        other = neighbours.get(colour, colour)
+        shape = rng.choice(["cube", "cylinder"])
+        finish = rng.choice(["plastic", "rubber"])
+        light = rng.choice(["from the right", "from the left", "moving from left to right"])
+        side = rng.choice(["right", "left"])
+        if i % 2:
+            motion = f"passes behind a large {other} {shape} from left to right"
+            camera = "tracking"
+        else:
+            motion = f"stands directly behind a medium {other} {shape}"
+            camera = "truck " + side
+        yield (
+            colour,
+            f"a small {finish} {colour} sphere {motion} under light {light} with a {camera} camera",
+        )
+    yield (
+        None,
+        "a small purple cube stands directly behind a medium teal cylinder with a truck right camera",
+    )
+    yield None, "a small yellow cylinder passes behind a large orange cube with a tracking camera"
+
+
+def audit_palette(args):
+    from observe import colour_support, select_colour
+
+    models = [load_observer(p, args.device) for p in (args.prior, args.candidate)]
+    if not all(isinstance(m, SphereObserver) for m in models):
+        raise ValueError("Use the original and hard-negative sphere observers")
+    if not args.existing:
+        field = load_field(args.geometry, args.device)
+        response = load_response(args.response, args.device)
+    args.out.mkdir(parents=True, exist_ok=False)
+    report = {}
+    for label in args.resolutions:
+        width, height = RESOLUTIONS[label]
+        rows = []
+        with io.get_writer(args.out / f"{label}.mp4", fps=16, codec="libx264", quality=9) as writer:
+            for i, (cue, prompt) in enumerate(palette_shots(args.seed)):
+                path = (args.existing or args.out) / f"{label}-{i}.mp4"
+                if not args.existing:
+                    export(
+                        field,
+                        prompt,
+                        path,
+                        response=response,
+                        quality="studio",
+                        buffers=True,
+                        resolution=label,
+                        object_shadows=True,
+                    )
+                assert json.loads(path.with_suffix(".json").read_text())["prompt"] == prompt
+                video = np.asarray(io.mimread(path))
+                assert video.shape == (32, height, width, 3)
+                with np.load(path.with_suffix(".npz"), allow_pickle=False) as data:
+                    truth = (data["instance_id"] == 1) & (cue is not None)
+                for model in models:
+                    model.inference_height = 192 if "truck" in prompt else 144
+                counts = [colour_support(m, video) for m in models]
+                pick = select_colour(counts[1], len(video))
+                wrong = max((c for c in COLORS if c != cue), key=counts[0].get)
+                row = dict(
+                    prompt=prompt,
+                    expected=cue,
+                    selected=pick,
+                    prior=counts[0],
+                    candidate=counts[1],
+                    foil=wrong,
+                )
+                for key, model in zip(("prior", "candidate"), models, strict=True):
+                    if cue:
+                        mask = estimate(model, video, cue)
+                        row[key + "_metrics"] = metrics(mask, truth)
+                panels = [video]
+                for model, name in [(models[0], wrong), (models[1], wrong), (models[0], pick)]:
+                    marked = video.copy()
+                    if name:
+                        marked[estimate(model, video, name)] = 255
+                    panels.append(marked)
+                for frames in zip(*panels, strict=True):
+                    writer.append_data(np.hstack(frames))
+                rows.append(row)
+                print(label, cue, pick, wrong, counts[0][wrong], counts[1][wrong], flush=True)
+        report[label] = rows
+        (args.out / "palette.json").write_text(json.dumps(report, indent=2))
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for name in ("geometry", "response", "prior", "candidate", "out"):
@@ -168,10 +270,18 @@ if __name__ == "__main__":
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resolutions", nargs="+", choices=RESOLUTIONS, default=list(RESOLUTIONS))
     p.add_argument("--existing", type=Path)
-    p.add_argument(
+    group = p.add_mutually_exclusive_group()
+    group.add_argument(
+        "--palette", action="store_true", help="Audit all sphere cues and two no-sphere controls"
+    )
+    group.add_argument(
         "--truck", action="store_true", help="Evaluate a camera moving past a stationary pair"
     )
     p.add_argument("--intermediate", type=Path)
     p.add_argument("--sphere-height", type=int, choices=(96, 144, 176, 192, 224, 256), default=144)
     torch.set_num_threads(4)
-    run(p.parse_args())
+    args = p.parse_args()
+    if args.palette:
+        audit_palette(args)
+    else:
+        run(args)

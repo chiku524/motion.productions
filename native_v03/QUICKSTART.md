@@ -29,6 +29,15 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- output/native-v03/palette-final/256x256.mp4 compares masks for similar
+  colours. The four panels show input, an incorrect query with the original
+  observer, the same query after training with similar colours, and the
+  original mask for the selected colour. To check a cyan sphere passing
+  behind a teal cylinder, run the following command. Repeat with teal and
+  a new output folder to see a rejected query.
+
+      python native_v03/observe.py output/native-v03/observer-sphere-plus/observer.pt output/native-v03/palette-final/256x256-1.mp4 cyan checked --tracking-pass --verifier output/native-v03/observer-hard-pilot/observer.pt --device cpu
+
 - output/native-v03/posed-256x256/review.mp4 compares sideways camera
   travel, panning, dolly motion and alignment. Both objects stay still.
   In output/native-v03/truck-test/256x256.mp4 compare the original frame,

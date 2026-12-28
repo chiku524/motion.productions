@@ -30,6 +30,36 @@ def estimate(model, video, color):
     )
 
 
+def select_colour(counts, frames):
+    """Require repeated and unambiguous support for one sphere across a take."""
+    winner, runner = sorted(counts, key=counts.get, reverse=True)[:2]
+    if counts[winner] >= max(3, frames / 4) and counts[winner] - counts[runner] >= max(
+        2, frames / 8
+    ):
+        return winner
+    return None
+
+
+@torch.inference_mode()
+def colour_support(model, video):
+    """Resize once across sphere queries and only transfer the final counts."""
+    device = next(model.parameters()).device
+    frames = torch.tensor(np.asarray(video), device=device, dtype=torch.float32) / 255
+    cues = frames.new_tensor([rgb(c) for c in COLORS])
+    size = frames.shape[1:3]
+    inputs = model.prepare(frames)
+    del frames
+    batch = min(8, max(1, 4 * 192 * 336 // (inputs.shape[2] * inputs.shape[3])))
+    counts = []
+    for cue in cues:
+        pixels = [
+            (model.segment(x, cue.expand(len(x), -1), size) > 0).sum((1, 2))
+            for x in inputs.split(batch)
+        ]
+        counts.append((torch.cat(pixels) >= 12).sum())
+    return dict(zip(COLORS, torch.stack(counts).tolist(), strict=True))
+
+
 def moving_pixels(video):
     """Static camera only. The subject must leave each pixel for most frames."""
     if video.ndim != 4 or not 3 <= len(video) <= 64 or video.shape[1:] not in SHAPES:
@@ -93,8 +123,18 @@ def mark_center(frame, point):
 
 
 def inspect(
-    weights, clip, color, out, device, fixed_pass=False, tracking_pass=False, infer_easing=False
+    weights,
+    clip,
+    color,
+    out,
+    device,
+    fixed_pass=False,
+    tracking_pass=False,
+    infer_easing=False,
+    verifier=None,
 ):
+    if verifier and not tracking_pass:
+        raise ValueError("The sphere colour verifier requires --tracking-pass")
     if infer_easing and not (fixed_pass or tracking_pass):
         raise ValueError("Use --infer-easing with --fixed-pass or --tracking-pass")
     model = load_observer(weights, device)
@@ -120,6 +160,15 @@ def inspect(
         )
         for i in range(0, len(sample), 8):
             pass_masks[i : i + 8] &= estimate(model, sample[i : i + 8], color)
+        if verifier:
+            judge = load_observer(verifier, device)
+            if not isinstance(judge, SphereObserver):
+                raise ValueError("Expected a sphere observer for colour verification")
+            judge.inference_height = model.inference_height
+            counts = colour_support(judge, np.asarray(sample))
+            selected = select_colour(counts, len(sample))
+            if selected != color:
+                pass_masks.fill(False)
         track = trajectory(pass_masks, tracking=tracking_pass, infer_easing=infer_easing)
     out.mkdir(parents=True, exist_ok=False)
     rows = []
@@ -161,6 +210,10 @@ def inspect(
     report = dict(color=color, fps=fps, frames=rows, fixed_pass=fixed_pass)
     if tracking_pass:
         report["tracking_pass"] = True
+        if verifier:
+            report["verification"] = dict(
+                selected=selected, frame_counts=counts, accepted=selected == color
+            )
         if infer_easing:
             report["inference_height"] = model.inference_height
     if fixed_pass or tracking_pass:
@@ -176,6 +229,11 @@ if __name__ == "__main__":
     parser.add_argument("color", choices=COLORS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--verifier",
+        type=Path,
+        help="Optional hard-negative checkpoint for a single sphere of constant colour",
+    )
     parser.add_argument(
         "--infer-easing", action="store_true", help="Fit linear or eased horizontal screen motion"
     )

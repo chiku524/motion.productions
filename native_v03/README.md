@@ -876,3 +876,68 @@ The 24 frames with 1–23 reference pixels are excluded from presence scoring.
 The three misses at 192 rows came from one prompt. The test covers a single
 small sphere, one cube or cylinder, and a camera translating at constant
 height. Keep using the ordinary tracking mode for a camera following a ball.
+
+## Checking a sphere against the full colour palette
+
+The original varied sphere model can return the same mask for both cyan
+and teal. A wrong query with a very different hue misses this failure. We
+trained a second sphere observer from scratch for 5,000 updates on the same
+3,584 synthetic frames. The new negative examples ask for the closest other
+pigment and require an empty mask. The choice uses Euclidean distance in
+normalized RGB plus one quarter of the distance in original RGB. Sixteen
+percent of training queries use that neighbour. Another 14% are candidates
+for dissimilar negative queries. No input clip supplies its own labels.
+
+    python observer.py ../output/native-v03/edges2/geometry.pt hard --sphere --varied --hard-negatives --steps 5000
+    python check_tracking.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/relight-632-components/response.pt ../output/native-v03/observer-sphere-plus/observer.pt hard/observer.pt palette-final --palette --seed 88082
+    python observe.py ../output/native-v03/observer-sphere-plus/observer.pt palette-final/256x256-1.mp4 cyan checked --tracking-pass --verifier hard/observer.pt
+
+Use a fresh folder for training or repeat the same training options with
+--resume. The packaged verifier is observer-hard-pilot/observer.pt. For a
+stationary sphere filmed with a sideways camera move add --infer-easing
+to the observation command. For a camera following the sphere, omit it.
+
+The optional verifier checks all eleven cues on the full clip. A cue earns
+one vote per frame with at least 12 predicted pixels. The leading cue must
+appear on at least a quarter of frames and lead by at least one eighth of
+the clip, with minimums of three and two frames respectively. This rejects
+ties and weak evidence. A prior rule requiring twice the runner-up count
+abstained on five of 33 positive clips at development seed 88081. After
+switching to the margin rule we tested a fresh seed, 88082.
+
+Only an accepted query keeps the original observer's masks and trajectory.
+Check verification.selected in visibility.json. A null selection means
+insufficient evidence, which can also occur with a fully hidden sphere.
+The verifier assumes a single small opaque sphere of constant colour.
+It sees no prompt, ID mask, geometry or camera metadata.
+
+### Results on 39 synthetic clips
+
+The same eleven positive prompts and two no-sphere controls were rendered
+at 256×256, 512×288 and 832×480 for 32 frames. The controls contain a cube
+and cylinder. The positive scenes mix tracking and truck shots with similar
+colours and varying lights. The comparison video shows the original frame,
+the original and new observers on the strongest wrong cue for the original
+observer, and the original mask for the selected cue. All wrong cues count
+in the table, including every cue on the controls.
+
+| Method | Detected / 796 | Visible IoU | Returns / 33 | Wrong detections / 12,672 frame queries |
+|---|---:|---:|---:|---:|
+| Original varied sphere | 792 | 89.9% | 33 | 629 |
+| Hard negatives alone | 693 | 76.0% | 27 | 73 |
+| Original masks with verifier | 768 | 87.3% | 32 | 0 |
+
+The combined method selected the correct colour on 32 of 33 positive
+clips and abstained on all six controls. It also abstained on a purple
+sphere against magenta at 512×288, with 12 votes versus nine. That cost
+24 correct detections. All methods had zero false positives during 236
+fully hidden frames for the requested true colour. The verified result
+includes zero overlap for rejected clips. These tests cover few independent
+scenes. A clean result on these wrong cues cannot guarantee future accuracy.
+
+Use verification when colour confusion is costly and the whole take is
+available. Use the original observer alone for maximum sensitivity or
+ambiguous colours. Reusing resized inputs preserved all 858 per-clip cue
+counts for both models. Median extra GPU time for the eleven verifier
+queries on a decoded clip was 119, 226 and 218 ms respectively. These local
+measurements include input transfer and exclude video decoding and writing.

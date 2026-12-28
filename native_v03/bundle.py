@@ -15,6 +15,10 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "observer-hard-pilot/observer.pt",
+    "palette-final/256x256-1.mp4",
+    "palette-final/256x256.mp4",
+    "palette-final/palette.json",
     "posed-256x256/review.mp4",
     "posed-256x256/results.json",
     "posed-512x288/results.json",

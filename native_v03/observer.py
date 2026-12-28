@@ -101,6 +101,9 @@ class SphereObserver(nn.Module):
         self.decode = nn.Sequential(block(32, 12), nn.Conv2d(12, 1, 1))
 
     def forward(self, frames, target):
+        return self.segment(self.prepare(frames), target, frames.shape[1:3])
+
+    def prepare(self, frames):
         h, w = frames.shape[1:3]
         x = frames.permute(0, 3, 1, 2)
         # Training samples use 96 rows. At inference a larger grid preserves more
@@ -108,6 +111,9 @@ class SphereObserver(nn.Module):
         size = 96 if self.training else min(self.inference_height, h)
         if h != size or w % 4:
             x = F.interpolate(x, size=(size, 4 * round(size * w / (4 * h))), mode="area")
+        return x
+
+    def segment(self, x, target, output_size):
         t = target[:, :, None, None].expand_as(x)
         diff = (F.normalize(x, dim=1, eps=0.1) - F.normalize(t, dim=1)).abs()
         a = self.detail(torch.cat([x, t, diff], 1))
@@ -118,7 +124,7 @@ class SphereObserver(nn.Module):
             return torch.cat([skip, F.interpolate(low, size=skip.shape[-2:], mode="bilinear")], 1)
 
         mask = self.decode(combine(a, self.recover(combine(b, c))))
-        return F.interpolate(mask, size=(h, w), mode="bilinear").squeeze(1)
+        return F.interpolate(mask, size=output_size, mode="bilinear").squeeze(1)
 
 
 @torch.no_grad()
@@ -247,9 +253,29 @@ def publish(temp, ckpt):
             time.sleep(min(0.05 * 2**attempt, 1.0))
 
 
+def nearest_colours(targets):
+    """Return the closest *other* trained pigment for each synthetic sphere."""
+    palette = targets.new_tensor([rgb(c) for c in COLORS])
+    unit = F.normalize(palette, dim=-1)
+    distance = torch.cdist(unit, unit) + 0.25 * torch.cdist(palette, palette)
+    neighbours = distance.fill_diagonal_(float("inf")).argmin(1)
+    return palette[neighbours[torch.cdist(targets, palette).argmin(1)]]
+
+
 def train(
-    weights, out, device, steps, resume, chroma=False, context=False, sphere=False, varied=False
+    weights,
+    out,
+    device,
+    steps,
+    resume,
+    chroma=False,
+    context=False,
+    sphere=False,
+    varied=False,
+    hard_negatives=False,
 ):
+    if hard_negatives and not varied:
+        raise ValueError("Use --hard-negatives with --sphere --varied")
     if varied and not sphere:
         raise ValueError("Varied training requires --sphere")
     if sphere and (context or chroma):
@@ -268,7 +294,10 @@ def train(
     start = 0
     if resume:
         state = torch.load(ckpt, map_location="cpu", weights_only=True)
-        if state.get("varied", False) != varied:
+        if (
+            state.get("varied", False) != varied
+            or state.get("hard_negatives", False) != hard_negatives
+        ):
             raise ValueError("Resume with matching training data")
         if (device, steps, source) != (state["device"], state["steps"], state["source"]):
             raise ValueError("Resume with original device, steps and geometry checkpoint")
@@ -285,6 +314,8 @@ def train(
         extra = synthetic(field, 65400, 768, paired=True)
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     images, labels, targets = data
+    if hard_negatives:
+        nearest = nearest_colours(targets)
     print(
         "Training frames",
         len(images),
@@ -304,7 +335,13 @@ def train(
         if varied:
             alternate = cues.roll(1, 0)
             dissimilar = F.cosine_similarity(cues, alternate) < 0.88
-            negative = dissimilar & (torch.rand(16, device=device, generator=g) < 0.18)
+            choice = torch.rand(16, device=device, generator=g)
+            if hard_negatives:
+                hard = choice < 0.16
+                negative = hard | (dissimilar & (choice < 0.30))
+                alternate = torch.where(hard[:, None], nearest[idx], alternate)
+            else:
+                negative = dissimilar & (choice < 0.18)
             cues = torch.where(negative[:, None], alternate, cues)
             y = y.masked_fill(negative[:, None, None], 0)
         logits = model(x, cues)
@@ -325,6 +362,7 @@ def train(
                     model=model.state_dict(),
                     source=source,
                     varied=varied,
+                    hard_negatives=hard_negatives,
                     device=device,
                     opt=opt.state_dict(),
                     rng=g.get_state(),
@@ -346,6 +384,11 @@ if __name__ == "__main__":
     p.add_argument("--steps", type=int, default=2500)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--chroma", action="store_true")
+    p.add_argument(
+        "--hard-negatives",
+        action="store_true",
+        help="Include nearest-colour sphere queries with empty masks",
+    )
     p.add_argument(
         "--sphere", action="store_true", help="Specialise for a small sphere among blocks"
     )

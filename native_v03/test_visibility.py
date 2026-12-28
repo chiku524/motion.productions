@@ -1,14 +1,61 @@
 """Small CPU regression checks, no external checkpoints."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import numpy as np
 import torch
-from observe import moving_pixels, trajectory, mark_center
-from observer import Observer, SphereObserver, publish
+from observe import moving_pixels, trajectory, mark_center, select_colour, colour_support, estimate
+from observer import COLORS, Observer, SphereObserver, nearest_colours, rgb, publish, train
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_training_guard(self):
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            path = folder / "geometry.pt"
+            path.write_bytes(b"fixture")
+            with self.assertRaisesRegex(ValueError, "varied"):
+                train(path, folder, "cpu", 1, True, sphere=True, hard_negatives=True)
+            for stored, requested in [(True, False), (False, True)]:
+                state = {"varied": True}
+                if stored:
+                    state["hard_negatives"] = True
+                torch.save(state, folder / "latest.pt")
+                with self.assertRaisesRegex(ValueError, "matching training data"):
+                    train(
+                        path,
+                        folder,
+                        "cpu",
+                        1,
+                        True,
+                        sphere=True,
+                        varied=True,
+                        hard_negatives=requested,
+                    )
+
+    def test_nearest_colours(self):
+        cues = torch.tensor([rgb(c) for c in COLORS])
+        other = nearest_colours(cues)
+        self.assertTrue((other != cues).any(1).all())
+        for a, b in (("teal", "cyan"), ("magenta", "purple"), ("yellow", "orange")):
+            torch.testing.assert_close(other[COLORS.index(a)], cues[COLORS.index(b)])
+
+    def test_reject_ambiguous_colour(self):
+        for a, b in [(0, 0), (7, 1), (12, 9), (24, 24)]:
+            self.assertIsNone(select_colour({"cyan": a, "teal": b}, 32))
+        self.assertEqual(select_colour({"cyan": 4, "teal": 18}, 32), "teal")
+        self.assertEqual(select_colour({"cyan": 8, "teal": 12}, 32), "teal")
+
+    def test_colour_counts(self):
+        model = SphereObserver().eval()
+        video = np.zeros((4, 32, 64, 3), dtype=np.uint8)
+        counts = colour_support(model, video)
+        for name in COLORS:
+            expected = (estimate(model, video, name).sum((1, 2)) >= 12).sum()
+            self.assertEqual(counts[name], expected)
+
     def test_truck_occlusion(self):
         t = np.linspace(0, 1, 32)
         x = 186 - 116 * (3 * t * t - 2 * t**3)

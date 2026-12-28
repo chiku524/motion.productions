@@ -121,6 +121,22 @@ def replay(out):
     rows = json.loads((out / "review/visibility.json").read_text())["frames"]
     if len(rows) != 32 or not all(row["visible"] for row in rows):
         raise ValueError("The red sphere was lost during a camera change")
+    for cue in ("cyan", "teal"):
+        destination = out / cue
+        inspect(
+            WEIGHTS / "observer-sphere-plus/observer.pt",
+            WEIGHTS / "palette-final/256x256-1.mp4",
+            cue,
+            destination,
+            "cpu",
+            tracking_pass=True,
+            verifier=WEIGHTS / "observer-hard-pilot/observer.pt",
+        )
+        report = json.loads((destination / "visibility.json").read_text())
+        if report["verification"]["selected"] != "cyan" or any(
+            row["visible"] for row in report["frames"]
+        ) != (cue == "cyan"):
+            raise ValueError("Failed to distinguish a cyan sphere from a teal cylinder")
     print("CPU replay passed", clip, flush=True)
 
 
