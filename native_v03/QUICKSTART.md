@@ -20,6 +20,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 ## What to review
 
 - output/native-v03/composition/comparison.mp4 shows ordered crossings.
+- output/native-v03/ease-256/paths.mp4 shows varying speeds through occlusion.
+  Run this from the extracted root to recover the first eased path.
+
+      python native_v03/observe.py output/native-v03/observer-chroma/observer.pt output/native-v03/ease-256/0-1.mp4 green timing --fixed-pass --infer-easing --device cpu
+
 - output/native-v03/rebound-256/retakes.mp4 compares three rebound heights.
   The top row uses the direct solver and the bottom row uses the learned controller.
   Try "A medium red ball bounces right with a 35 percent rebound" as the shot

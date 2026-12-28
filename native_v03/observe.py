@@ -8,7 +8,7 @@ import imageio.v2 as io
 import numpy as np
 import torch
 from observer import COLORS, SphereObserver, load_observer, rgb
-from direct import RESOLUTIONS
+from direct import RESOLUTIONS, progress
 
 SHAPES = {(h, w, 3) for w, h in RESOLUTIONS.values()}
 
@@ -46,8 +46,8 @@ def moving_pixels(video):
     return result
 
 
-def trajectory(masks, *, tracking=False):
-    """Offline linear fit for one horizontal crossing. Never fill a missing mask."""
+def trajectory(masks, *, tracking=False, infer_easing=False):
+    """Offline fit for one horizontal crossing. Never fill a missing mask."""
     area = masks.sum((1, 2))
     keep = np.flatnonzero(area >= max(12, 0.75 * np.percentile(area, 90)))
     n = len(area)
@@ -55,19 +55,35 @@ def trajectory(masks, *, tracking=False):
         return None
     points = np.array([np.argwhere(masks[i]).mean(0)[::-1] + 0.5 for i in keep])
     a, b = np.where((keep[None, :] - keep[:, None]) >= 0.4 * (n - 1))
-    slope = np.median((points[b] - points[a]) / (keep[b] - keep[a])[:, None], axis=0)
-    origin = np.median(points - keep[:, None] * slope, axis=0)
     scale = masks.shape[1] / 256
-    support = np.linalg.norm(points - (origin + keep[:, None] * slope), axis=1) < 4 * scale
+    candidates = ("linear", "start", "stop", "start and stop") if infer_easing else ("linear",)
+    best = np.inf
+    for curve in candidates:
+        ticks = (
+            np.arange(n) if curve == "linear" else progress(np.linspace(0, 1, n), curve) * (n - 1)
+        )
+        t = ticks[keep]
+        slope = np.median((points[b] - points[a]) / (t[b] - t[a])[:, None], axis=0)
+        origin = np.median(points - t[:, None] * slope, axis=0)
+        residual = np.linalg.norm(points - (origin + t[:, None] * slope), axis=1)
+        error = np.minimum(residual, 4 * scale).mean()
+        if error < best:
+            best = error
+            selected = curve
+            times = ticks
+            support = residual < 4 * scale
     good = keep[support]
     if len(good) < max(4, 0.6 * len(keep)) or np.ptp(good) < 0.6 * (n - 1):
         return None
-    slope, origin = np.polyfit(good, points[support], 1)
+    slope, origin = np.polyfit(times[good], points[support], 1)
     if (not tracking and abs(slope[0]) * (n - 1) < 40 * scale) or abs(slope[1]) * (
         n - 1
     ) > 8 * scale:
         return None
-    return dict(support=good.tolist(), fit_xy=(origin + np.arange(n)[:, None] * slope).tolist())
+    result = dict(support=good.tolist(), fit_xy=(origin + times[:, None] * slope).tolist())
+    if infer_easing:
+        result["easing"] = selected
+    return result
 
 
 def mark_center(frame, point):
@@ -76,7 +92,11 @@ def mark_center(frame, point):
         frame[y - 5 : y + 6, x] = frame[y, x - 5 : x + 6] = [255, 170, 0]
 
 
-def inspect(weights, clip, color, out, device, fixed_pass=False, tracking_pass=False):
+def inspect(
+    weights, clip, color, out, device, fixed_pass=False, tracking_pass=False, infer_easing=False
+):
+    if infer_easing and not fixed_pass:
+        raise ValueError("Use --infer-easing with --fixed-pass")
     model = load_observer(weights, device)
     if tracking_pass and (fixed_pass or not isinstance(model, SphereObserver)):
         raise ValueError("Use a sphere checkpoint alone for a tracking pass")
@@ -97,7 +117,7 @@ def inspect(weights, clip, color, out, device, fixed_pass=False, tracking_pass=F
         )
         for i in range(0, len(sample), 8):
             pass_masks[i : i + 8] &= estimate(model, sample[i : i + 8], color)
-        track = trajectory(pass_masks, tracking=tracking_pass)
+        track = trajectory(pass_masks, tracking=tracking_pass, infer_easing=infer_easing)
     out.mkdir(parents=True, exist_ok=False)
     rows = []
     with io.get_reader(clip) as reader:
@@ -139,7 +159,7 @@ def inspect(weights, clip, color, out, device, fixed_pass=False, tracking_pass=F
     if tracking_pass:
         report["tracking_pass"] = True
     if fixed_pass or tracking_pass:
-        report["linear_track"] = track
+        report["motion_track" if infer_easing else "linear_track"] = track
     (out / "visibility.json").write_text(json.dumps(report, indent=2))
     print(color, "visible", sum(row["visible"] for row in rows), "of", len(rows), "frames")
 
@@ -151,6 +171,9 @@ if __name__ == "__main__":
     parser.add_argument("color", choices=COLORS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--infer-easing", action="store_true", help="Fit linear or eased motion on a fixed pass"
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--tracking-pass",

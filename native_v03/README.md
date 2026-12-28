@@ -594,3 +594,32 @@ peak error of 1.01 percentage points and endpoint error of 0.031 units.
 Silhouette centroids introduce perspective bias, especially for large spheres.
 In retakes.mp4 the upper panels use the direct solution and the lower panels
 use learned timing. Height increases from left to right.
+
+## Varying travel speed within a shot
+
+    python direct.py ../output/native-v03/edges2/geometry.pt path.mp4 "A small red sphere passes behind a large red cube from left to right with a smooth start and stop." --quality studio
+    python observe.py ../output/native-v03/observer-chroma/observer.pt path.mp4 red timing --fixed-pass --infer-easing
+    python check_easing.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt ../output/native-v03/observer-chroma/observer.pt ease-256 --seed 68400 --resolution 256x256
+
+For moves or passes add "with a smooth start", "with a smooth stop" or
+"with a smooth start and stop" after the action and optional anchors.
+The first two use quadratic acceleration or deceleration. The last uses
+cubic smoothstep. Endpoints and duration stay the same. Combine with slowly
+or quickly to change the duration. The controls do not retime the light,
+independent camera paths, gravity or collisions. A tracking camera follows
+the retimed subject.
+
+With --infer-easing, the fixed-camera observer fits the four supported timing
+curves to the visible mask centres, selects the smallest capped residual and
+can abstain without enough support. The JSON motion_track records the selected
+curve and fit. The fit uses the complete clip and assumes a single horizontal
+pass. The amber marker during occlusion is an estimate. This procedure cannot
+identify arbitrary changes of speed.
+
+Repeat check_easing.py with seeds 68401 at 512x288 and 68402 at 832x480 using
+fresh paths. Across all 36 videos, the selected profile matched all 36 prompts.
+Each resolution covered three durations and four timing curves. Over 475
+fully hidden frames, mean projected position error was 0.19 pixels. Maximum
+error over all frames was 0.67 pixels. The observer only receives the video
+and requested colour. The benchmark uses the camera and scripted position
+for scoring. It exercises the same family of curves used by the generator.

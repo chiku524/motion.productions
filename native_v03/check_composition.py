@@ -53,6 +53,21 @@ class CompositionChecks(unittest.TestCase):
                     self.assertEqual(o.radius, 0.66)
                     self.assertGreaterEqual(o.center[1], o.radius)
 
+    def test_easing_only_changes_subject_timing(self):
+        head = "a small red sphere moves from left to right"
+        tail = " under light moving from left to right with a truck left camera"
+        linear = parse(head + tail)
+        for mode in ("start", "stop", "start and stop"):
+            plan = parse(head + " with a smooth " + mode + tail)
+            shots = list(timeline(plan))
+            constant = list(timeline(linear))
+            self.assertEqual(shots[0][1], constant[0][1])
+            self.assertEqual(shots[-1][1], constant[-1][1])
+            self.assertNotEqual(shots[7][1], constant[7][1])
+            for i, ((cam, _), (ref, _)) in enumerate(zip(shots, constant, strict=True)):
+                self.assertEqual(cam.eye, ref.eye)
+                self.assertEqual(plan.light_at(i), linear.light_at(i))
+
     def test_invalid(self):
         for text in (
             "small large red ball moves left",
@@ -60,6 +75,8 @@ class CompositionChecks(unittest.TestCase):
             "red sphere collides with blue ball and pink ball",
             "red cube moves right from right to left",
             "red sphere quickly bounces left",
+            "red sphere bounces left with a smooth stop",
+            "red ball collides with a blue ball with a smooth start",
             "red sphere moves",
             "red sphere passes behind a cube",
             "small red ball collides with a large pink ball",

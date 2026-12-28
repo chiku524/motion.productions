@@ -47,9 +47,22 @@ GRAMMAR = re.compile(
     + ACTION
     + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
+    + r"(?: with a smooth (start and stop|start|stop))?"
     + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
     + r"(?: with (?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
 )
+
+
+def progress(t, easing):
+    if easing == "start":
+        return t * t
+    if easing == "stop":
+        return t * (2 - t)
+    if easing == "start and stop":
+        return t * t * (3 - 2 * t)
+    if easing == "linear":
+        return t
+    raise ValueError(easing)
 
 
 @dataclass(frozen=True)
@@ -63,6 +76,7 @@ class Plan:
     frames: int = 32
     sweep: bool = False
     rebound: float | None = None
+    easing: str = "linear"
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -112,6 +126,7 @@ def parse(prompt):
         rebound,
         start,
         end,
+        easing,
         side,
         source,
         dest,
@@ -135,7 +150,7 @@ def parse(prompt):
     passing = action.startswith("passes")
     moving = action.startswith("moves")
     collision = action == "collides with"
-    if pace and not (passing or moving):
+    if (pace or easing) and not (passing or moving):
         raise ValueError("Pace applies to kinematic travel only")
     if start and (start == end or not (passing or action == "moves")):
         raise ValueError("Choose distinct anchors after moves or passes")
@@ -190,6 +205,7 @@ def parse(prompt):
         CONTROLS["frames"][pace or "normal"],
         bool(source),
         fraction,
+        easing or "linear",
     )
 
 
@@ -221,6 +237,7 @@ def unframed(plan, controller=None):
     for i in range(plan.frames):
         t = i / (plan.frames - 1)
         u = t * t * (3 - 2 * t)
+        t = progress(t, plan.easing)
         objects = list(plan.objects)
         if states:
             objects = [
@@ -395,6 +412,7 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **({"easing": plan.easing} if plan.easing != "linear" else {}),
                 **(
                     {
                         "rebound": dict(
