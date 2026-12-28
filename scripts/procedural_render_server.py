@@ -6,7 +6,8 @@ POST /render  JSON {
   prompt, duration_seconds?, width?, height?, fps?, seed?,
   engine?: "procedural"|"enhanced"|"photoreal",
   quality?: "draft"|"standard"|"high",
-  film_look?: bool
+  film_look?: bool,
+  palette_fidelity?: 0..1   (photoreal model path: 0 realism first, 1 exact registry colours)
 }
   → video/mp4 bytes
 
@@ -131,6 +132,12 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         config["render"]["engine"] = engine
         if body.get("film_look") is True or engine in ("enhanced", "photoreal"):
             config["render"]["film_look"] = True
+        pf = body.get("palette_fidelity", meta.get("palette_fidelity"))
+        if pf is not None:
+            try:
+                config["render"]["palette_fidelity"] = min(1.0, max(0.0, float(pf)))
+            except (TypeError, ValueError):
+                pass
 
         quality = body.get("quality") or meta.get("quality")
         if quality:
