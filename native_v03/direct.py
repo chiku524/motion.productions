@@ -378,9 +378,12 @@ def export(
     buffers=False,
     resolution="256x256",
     controller=None,
+    object_shadows=False,
 ):
     width, height = RESOLUTIONS[resolution]
     plan = parse(prompt)
+    if object_shadows and quality != "studio":
+        raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
         raise ValueError("Expected baseline, fast or studio")
     if (
@@ -402,6 +405,7 @@ def export(
         response=response,
         fast=quality != "baseline",
         shadows=quality == "studio",
+        object_shadows=object_shadows,
     )
     if plan.sweep:
         # Fixed geometry still changes colour and shadow under a travelling key.
@@ -457,6 +461,7 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **({"object_shadows": True} if object_shadows else {}),
                 **(
                     {
                         "camera_schedule": [
@@ -495,6 +500,11 @@ if __name__ == "__main__":
         "--controller", type=Path, help="Optional learned inverse controller for explicit rebounds"
     )
     p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
+    p.add_argument(
+        "--object-shadows",
+        action="store_true",
+        help="Cast soft shadows between objects in studio mode",
+    )
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument(
         "--buffers",
@@ -517,6 +527,7 @@ if __name__ == "__main__":
         args.output,
         response=response,
         quality=args.quality,
+        object_shadows=args.object_shadows,
         buffers=args.buffers,
         resolution=args.resolution,
         controller=load_controller(args.controller) if args.controller else None,

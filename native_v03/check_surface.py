@@ -1,16 +1,72 @@
 """Compare the accelerated primitive solver to the iterative field evaluation."""
 
 from pathlib import Path
+from dataclasses import replace
 import sys
 import unittest
 import torch
 from geometry import SHAPES
-from camera import Camera, Object, intersect, render, refract
-from surface import fitted_hit, first_hit, valid_fit, soft_visibility
+from camera import Camera, Object, intersect, render, refract, render_sequence
+from surface import (
+    fitted_hit,
+    first_hit,
+    valid_fit,
+    soft_visibility,
+    key_visibility,
+    floor_visibility,
+    disk_directions,
+)
 from learn import load_field
 
 
 class RayChecks(unittest.TestCase):
+    def test_joint_visibility(self):
+        key = torch.tensor([0.0, 1.0, 0.0])
+        directions = disk_directions(key)
+        points = torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        caster = Object(1, "sphere", (0.0, 1.0, 0.0), 0.35, (1.0, 1.0, 1.0))
+        glass = replace(caster, material="glass")
+        opaque = replace(caster, identity=2, center=(0.0, 2.0, 0.0))
+        for objs, expected in [([], 1.0), ([glass], 0.76), ([opaque], 0.0), ([opaque, glass], 0.0)]:
+            got = key_visibility(model, objs, points, directions)
+            torch.testing.assert_close(got, torch.tensor([[expected], [1.0]]))
+        for objs, expected in [
+            ([glass], 0.76),
+            ([caster, opaque], 0.32),
+            ([glass, opaque], 0.32),
+            ([opaque, glass], 0.32),
+        ]:
+            got = floor_visibility(model, objs, points, key)
+            torch.testing.assert_close(got, torch.tensor([[expected], [1.0]]))
+
+    def test_dynamic_shadow(self):
+        cam = Camera((0.0, 1.0, 6.0), (0.0, 1.0, 0.0))
+        receiver = Object(1, "cube", (0.0, 1.0, -1.0), 1.0, (1.0, 1.0, 1.0), "rubber")
+        caster = Object(2, "sphere", (0.8, 1.4, 1.0), 0.3, (1.0, 0.0, 0.0))
+        light = (0.8, 0.4, 1.0)
+        opts = dict(size=97, light=light, fast=True, shadows=True)
+        with self.assertRaisesRegex(ValueError, "studio"):
+            render(model, cam, [receiver, caster], size=32, object_shadows=True)
+        base, ids, depth = render(model, cam, [receiver, caster], **opts)
+        alone = render(model, cam, [receiver], **opts)[0]
+        opts["object_shadows"] = True
+        shadow, ids2, depth2 = render(model, cam, [receiver, caster], **opts)
+        self.assertEqual(ids[48, 48], 1)
+        self.assertAlmostEqual(shadow[48, 48, 0].item(), 0.32, places=4)
+        self.assertGreater((base - shadow)[48, 48, 0], 0.5)
+        self.assertTrue(torch.equal(depth, depth2) and torch.equal(ids, ids2))
+        unaffected = (ids == 0) & (base == alone).all(-1)
+        self.assertTrue(unaffected.any())
+        torch.testing.assert_close(base[unaffected], shadow[unaffected])
+        torch.testing.assert_close(shadow, render(model, cam, [caster, receiver], **opts)[0])
+        self.assertTrue(torch.equal(alone, render(model, cam, [receiver], **opts)[0]))
+        moved = replace(caster, center=(-0.8, 1.4, 1.0))
+        frames = [(cam, [receiver, b]) for b in [caster, moved, caster]]
+        seq = list(render_sequence(model, frames, **opts))
+        for (view, cast), state in zip(frames, seq, strict=True):
+            torch.testing.assert_close(render(model, view, cast, **opts), state)
+        self.assertGreater(seq[1][0][48, 48, 0], 0.8)
+
     def test_shadow_projection(self):
         x = torch.linspace(-3, 3, 601)
         points = torch.stack([x, torch.zeros_like(x), torch.zeros_like(x)], -1)

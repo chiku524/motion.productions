@@ -7,7 +7,7 @@ from torch.nn.functional import normalize
 from geometry import SHAPES, rotation
 from learn import PiecewiseField
 from materials import shader, studio
-from surface import fitted_hit, soft_visibility
+from surface import fitted_hit, soft_visibility, disk_directions, key_visibility, floor_visibility
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ def intersect(model, entity, eye, direction):
     return mask, hi * entity.radius, p, normal
 
 
-def studio_floor(eye, direction, objects, model=None, key=None, static=None):
+def studio_floor(eye, direction, objects, model=None, key=None, static=None, joint=False):
     # Intersect world-space floor; sky rays have an infinite range.
     depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
     p = eye + direction * depth[..., None]
@@ -98,6 +98,9 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None):
     grid = torch.minimum((x - x.round()).abs(), (z - z.round()).abs())
     sky = p.new_tensor([0.06, 0.10, 0.18]) + 0.07 * (direction[..., 1:2] + 0.25)
     floor = p.new_tensor([0.20, 0.24, 0.31]) + 0.07 * (1 - grid[..., None] / 0.022).clamp_min(0)
+    if joint and model is not None:
+        floor = floor * floor_visibility(model, objects, p, key, static)
+        objects = ()
     for obj in objects:
         px, py, pz = obj.center
         if model is not None:
@@ -137,7 +140,29 @@ def refract(ray, n, eta):
     return normalize(direction, dim=-1), k >= 0
 
 
-def glass_layer(model, obj, objects, entry, n, d, key, response):
+def shadow_surface(model, obj, objects, lit, visible, world, p, n, d, key, response):
+    """Remove blocked key light without suppressing fill or reflections."""
+    casters = [other for other in objects if other.identity != obj.identity]
+    if not casters:
+        return lit
+    indices = (visible & ((n * key).sum(-1) > 0)).nonzero(as_tuple=True)
+    if not indices[0].numel():
+        return lit
+    points = world[indices]
+    normals = n[indices]
+    directions = disk_directions(key, 61)
+    visibility = torch.cat(
+        [key_visibility(model, casters, chunk, directions) for chunk in points.split(32768)]
+    )
+    # A light pointing into the surface contributes neither diffuse nor specular.
+    indirect = shade_surface(obj, points, p[indices], normals, d[indices], -normals, response)
+    result = lit.clone()
+    direct = (lit[indices] - indirect).clamp_min(0)
+    result[indices] = lit[indices] - direct * (1 - visibility)
+    return result
+
+
+def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=False):
     inside, _ = refract(d, n, 1 / 1.5)
     # The back face is the first hit when tracing back from beyond this convex body.
     beyond = entry + 4 * obj.radius * inside
@@ -145,13 +170,16 @@ def glass_layer(model, obj, objects, entry, n, d, key, response):
     exit_point = beyond - inside * back_t[..., None]
     exit_ray, transmits = refract(inside, -back_n, 1.5)
     others = [o for o in objects if o.identity != obj.identity]
-    through, depth = studio_floor(exit_point, exit_ray, others, model, key)
+    through, depth = studio_floor(exit_point, exit_ray, others, model, key, joint=object_shadows)
     for other in others:
         hit, t, p, normal = fitted_hit(model, other, exit_point, exit_ray)
         closer = hit & (t < depth)
-        color = shade_surface(
-            other, exit_point + exit_ray * t[..., None], p, normal, exit_ray, key, response
-        )
+        world = exit_point + exit_ray * t[..., None]
+        color = shade_surface(other, world, p, normal, exit_ray, key, response)
+        if object_shadows:
+            color = shadow_surface(
+                model, other, objects, color, closer, world, p, normal, exit_ray, key, response
+            )
         through = torch.where(closer[..., None], color, through)
         depth = torch.where(closer, t, depth)
     path = (exit_point - entry).norm(dim=-1, keepdim=True)
@@ -165,7 +193,9 @@ def glass_layer(model, obj, objects, entry, n, d, key, response):
     return torch.lerp(through * tint, reflected, fresnel) + 0.85 * shine
 
 
-def render_sequence(model, frames, size, light, *, response=None, fast=False, shadows=False):
+def render_sequence(
+    model, frames, size, light, *, response=None, fast=False, shadows=False, object_shadows=False
+):
     """Reuse only fixed opaque surfaces for the lifetime of one fixed-camera shot."""
     frames = list(frames)
     static = {}
@@ -183,6 +213,7 @@ def render_sequence(model, frames, size, light, *, response=None, fast=False, sh
             response=response,
             fast=fast,
             shadows=shadows,
+            object_shadows=object_shadows,
             static=static,
         )
 
@@ -197,9 +228,18 @@ def render(
     response=None,
     fast=False,
     shadows=False,
+    object_shadows=False,
 ):
     return _render(
-        model, camera, objects, size, light, response=response, fast=fast, shadows=shadows
+        model,
+        camera,
+        objects,
+        size,
+        light,
+        response=response,
+        fast=fast,
+        shadows=shadows,
+        object_shadows=object_shadows,
     )
 
 
@@ -214,10 +254,13 @@ def _render(
     response=None,
     fast=False,
     shadows=False,
+    object_shadows=False,
     static=None,
 ):
     if not isinstance(model, PiecewiseField):
         raise ValueError("Use the fitted piecewise checkpoint")
+    if object_shadows and not (fast and shadows):
+        raise ValueError("Object shadows require the studio solver and floor shadows")
     if len({obj.identity for obj in objects}) != len(objects):
         raise ValueError("Duplicate object id")
     glass_count = sum(obj.material == "glass" for obj in objects)
@@ -229,22 +272,30 @@ def _render(
     key = normalize(eye.new_tensor(light), dim=0)
     if shadows and light[1] <= 0:
         raise ValueError("The key must be above the ground for shadows")
-    rgb, depth = studio_floor(eye, d, objects, model if shadows else None, key, static)
+    rgb, depth = studio_floor(
+        eye, d, objects, model if shadows else None, key, static, joint=object_shadows
+    )
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:
         cached = static.get(obj.identity) if static else None
         if cached is not None and "surface" in cached:
             mask, t, lit = cached["surface"]
+            if object_shadows:
+                world, p, n = cached["geometry"]
         else:
             mask, t, p, n = (fitted_hit if fast else intersect)(model, obj, eye, d)
             world = eye + d * t[..., None]
             if fast and obj.material == "glass":
-                lit = glass_layer(model, obj, objects, world, n, d, key, response)
+                lit = glass_layer(model, obj, objects, world, n, d, key, response, object_shadows)
             else:
                 lit = shade_surface(obj, world, p, n, d, key, response)
             if cached is not None:
                 cached["surface"] = (mask, t, lit)
+                if object_shadows:
+                    cached["geometry"] = (world, p, n)
         visible = mask & (t < depth)
+        if object_shadows and obj.material != "glass":
+            lit = shadow_surface(model, obj, objects, lit, visible, world, p, n, d, key, response)
         rgb = torch.where(visible[..., None], lit, rgb)
         ids = torch.where(visible, obj.identity, ids)
         depth = torch.where(visible, t, depth)

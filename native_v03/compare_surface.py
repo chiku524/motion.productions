@@ -4,11 +4,127 @@ from pathlib import Path
 import argparse
 import json
 import time
+import imageio.v2 as io
+import numpy as np
 import torch
 from learn import load_field
 from camera import Camera, Object, render
 from appearance import load_response
-from direct import timeline, parse
+from direct import timeline, parse, export, RESOLUTIONS
+from surface import disk_directions, key_visibility
+from torch.nn.functional import normalize
+
+
+@torch.inference_mode()
+def shadow_clips(model, response, out, resolution):
+    out.mkdir(parents=True, exist_ok=False)
+    w, h = RESOLUTIONS[resolution]
+    prompts = [
+        "a large red sphere passes in front of a large cyan cube",
+        "a small green ball passes behind a large yellow cube under light from the right",
+        "a large blue sphere passes behind a large coral cylinder with a tracking camera",
+        "a medium yellow sphere passes behind a large green glass cube",
+        "a large coral cube passes in front of a large blue cylinder under light moving from left to right",
+        "a large yellow cube passes behind a large red cone then cut to a tracking camera at frame 18",
+    ]
+    rows = []
+    # Warm both paths before timing rendering, video encoding and metadata.
+    for enabled in (False, True):
+        export(
+            model,
+            prompts[0],
+            out / f"warm-{enabled}.mp4",
+            response=response,
+            quality="studio",
+            resolution=resolution,
+            object_shadows=enabled,
+        )
+    cuda = next(model.parameters()).is_cuda
+    with io.get_writer(out / "comparison.mp4", fps=16, codec="libx264", quality=9) as writer:
+        for i, prompt in enumerate(prompts):
+            row = dict(prompt=prompt)
+            clips = {}
+            states = []
+            for enabled in (False, True) if i % 2 == 0 else (True, False):
+                label = "both" if enabled else "floor"
+                path = out / f"{i}-{label}.mp4"
+                if cuda:
+                    torch.cuda.synchronize()
+                    torch.cuda.reset_peak_memory_stats()
+                start = time.perf_counter()
+                export(
+                    model,
+                    prompt,
+                    path,
+                    response=response,
+                    quality="studio",
+                    resolution=resolution,
+                    object_shadows=enabled,
+                )
+                if cuda:
+                    torch.cuda.synchronize()
+                    row[label + "_MiB"] = torch.cuda.max_memory_allocated() / 2**20
+                row[label + "_seconds"] = time.perf_counter() - start
+                states.append(json.loads(path.with_suffix(".json").read_text())["frames"])
+                clips[label] = np.asarray(io.mimread(path))
+                assert clips[label].shape == (32, h, w, 3)
+            assert states[0] == states[1]
+            changed = 0
+            for a, b in zip(clips["floor"], clips["both"], strict=True):
+                delta = np.maximum(a.astype(np.int16) - b, 0)
+                changed += int((delta.max(-1) > 20).sum())
+                writer.append_data(np.hstack([a, b, (delta * 4).clip(0, 255).astype(np.uint8)]))
+            row["darker_pixels"] = changed
+            assert changed > 0, prompt
+            rows.append(row)
+            print(row, flush=True)
+    return rows
+
+
+@torch.inference_mode()
+def shadow_sampling(model):
+    """Moving occluders over a receiver plane, against independent grid quadrature."""
+    device = next(model.parameters()).device
+    key = normalize(torch.tensor([0.27, 0.91, 0.34], device=device), dim=0)
+    tangent = normalize(torch.linalg.cross(key, key.new_tensor([0.0, 0.0, 1.0])), dim=0)
+    up = torch.linalg.cross(key, tangent)
+    grid = (torch.arange(36, device=device) + 0.5) / 18 - 1
+    xy = torch.cartesian_prod(grid, grid)
+    xy = 0.11 * xy[xy.square().sum(-1) < 1]
+    reference = normalize(key + xy[:, :1] * tangent + xy[:, 1:] * up, dim=-1)
+    patterns = [disk_directions(key, k) for k in [13, 37, 61]] + [reference]
+    u, v = torch.cartesian_prod(
+        torch.linspace(-1.2, 1.2, 64, device=device), torch.linspace(-0.7, 0.7, 19, device=device)
+    ).unbind(1)
+    points = torch.stack([u, u * 0, v], 1)
+    result = {}
+    for shape in ("sphere", "cube", "cylinder", "cone"):
+        frames = []
+        for i in range(24):
+            obj = Object(
+                1,
+                shape,
+                (0.12 + 0.021 * i, 1.27, 0.42),
+                0.39,
+                (1.0, 1.0, 1.0),
+                yaw=0.21,
+                pitch=-0.15,
+            )
+            frames.append(
+                torch.stack(
+                    [
+                        key_visibility(model, [obj], points, pattern).squeeze(-1)
+                        for pattern in patterns
+                    ]
+                )
+            )
+        values = torch.stack(frames)
+        delta = values[:, :3] - values[:, 3:]
+        edge = (values[:, 3] > 0) & (values[:, 3] < 1)
+        mae = delta.transpose(1, 2)[edge].abs().mean(0)
+        change = delta.diff(dim=0).transpose(1, 2)[edge[1:] | edge[:-1]].abs().mean(0)
+        result[shape] = dict(visibility_mae=mae.tolist(), motion_mae=change.tolist())
+    return dict(samples=[13, 37, 61], reference_rays=len(reference), shapes=result)
 
 
 def averaged(x, factor):
@@ -88,10 +204,19 @@ if __name__ == "__main__":
     parser.add_argument("response", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--object-shadows", action="store_true")
+    parser.add_argument("--clips", type=Path)
+    parser.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     args = parser.parse_args()
     torch.set_num_threads(4)
     model = load_field(args.geometry, args.device)
     neural = load_response(args.response, args.device)
-    report = dict(sampling=sampling(model), timing=timing(model, neural))
-    print(report)
+    report = (
+        shadow_sampling(model)
+        if args.object_shadows
+        else dict(sampling=sampling(model), timing=timing(model, neural))
+    )
+    if args.clips:
+        report["clips"] = shadow_clips(model, neural, args.clips, args.resolution)
+    print(report if not args.clips else "Clip comparison complete")
     args.output.write_text(json.dumps(report, indent=2))

@@ -12,24 +12,73 @@ def valid_fit(model):
         raise ValueError("Use a converged, convex piecewise checkpoint")
 
 
-def soft_visibility(model, obj, points, key):
-    """Deterministic 13-ray disk light at infinity. Approximate glass attenuation."""
+def disk_directions(key, samples=13):
+    """Use the original floor pattern or a uniform-area sunflower disk."""
     helper = key.new_tensor([0.0, 0.0, 1.0])
     tangent = normalize(torch.linalg.cross(key, helper), dim=0)
     up = torch.linalg.cross(key, tangent)
     # Fixed pattern prevents independent frame noise.
-    offsets = [(0.0, 0.0)]
-    for count, radius, phase in [(4, 0.045, 0.0), (8, 0.095, 0.5)]:
-        for i in range(count):
-            a = 2 * math.pi * (i + phase) / count
+    offsets = []
+    if samples == 13:
+        offsets.append((0.0, 0.0))
+        for count, radius, phase in [(4, 0.045, 0.0), (8, 0.095, 0.5)]:
+            for i in range(count):
+                a = 2 * math.pi * (i + phase) / count
+                offsets.append((radius * math.cos(a), radius * math.sin(a)))
+    else:
+        for i in range(samples):
+            a = i * math.pi * (3 - math.sqrt(5))
+            radius = 0.11 * math.sqrt((i + 0.5) / samples)
             offsets.append((radius * math.cos(a), radius * math.sin(a)))
     disk = key.new_tensor(offsets)
-    directions = normalize(key + disk[:, :1] * tangent + disk[:, 1:] * up, dim=-1)
-    turn = rotation(obj.yaw, obj.pitch, key.device)
+    return normalize(key + disk[:, :1] * tangent + disk[:, 1:] * up, dim=-1)
+
+
+def blocked_rays(model, obj, points, directions):
+    turn = rotation(obj.yaw, obj.pitch, points.device)
     origins = (points - points.new_tensor(obj.center)) @ turn / obj.radius
     hits = first_hit(model, obj.shape, origins.unsqueeze(-2), directions @ turn)
-    blocked = torch.isfinite(hits).float().mean(-1, keepdim=True)
+    return torch.isfinite(hits)
+
+
+def soft_visibility(model, obj, points, key):
+    """Floor response, including ambient fill and approximate glass attenuation."""
+    blocked = blocked_rays(model, obj, points, disk_directions(key)).float().mean(-1, keepdim=True)
     return 1 - (0.24 if obj.material == "glass" else 0.68) * blocked
+
+
+def key_visibility(model, casters, points, directions):
+    """Fraction of direct light reaching a visible surface, jointly over all casters."""
+    transmission = points.new_ones((*points.shape[:-1], len(directions)))
+    for obj in casters:
+        hit = blocked_rays(model, obj, points, directions)
+        transmission *= 1.0 - hit.float() * (0.24 if obj.material == "glass" else 1.0)
+    return transmission.mean(-1, keepdim=True)
+
+
+def floor_visibility(model, objects, points, key, static=None):
+    """Share floor light samples. A ray occluded twice loses the direct term only once."""
+    directions = disk_directions(key)
+    opaque = glass = None
+    for obj in objects:
+        cache = static.get(obj.identity) if static else None
+        if cache is not None and "floor_hits" in cache:
+            hits = cache["floor_hits"]
+        else:
+            hits = blocked_rays(model, obj, points, directions)
+            if cache is not None:
+                cache["floor_hits"] = hits
+        if obj.material == "glass":
+            glass = hits
+        else:
+            opaque = hits if opaque is None else opaque | hits
+    result = 1.0
+    if opaque is not None:
+        result = result - 0.68 * opaque.float().mean(-1, keepdim=True)
+    if glass is not None:
+        transmitted = glass if opaque is None else glass & ~opaque
+        result = result - 0.24 * transmitted.float().mean(-1, keepdim=True)
+    return result
 
 
 def roots(a, b, c):

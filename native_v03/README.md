@@ -685,3 +685,40 @@ views. Across the 18 edits, all 576 frames matched the designated camera,
 object state and visibility counts exactly. The largest frame-wise mean
 absolute RGB difference after independent MP4 encoding was 0.216 on a 0–255
 scale. The tests vary cut points and mood across a common set of actions.
+
+## Soft shadows between objects
+
+    python compare_surface.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt shadows.json --object-shadows --clips paired --resolution 256x256
+
+Use --quality studio --object-shadows in direct.py for this optional lighting
+pass. The renderer traces a fixed disk of light directions from each lit
+opaque surface towards other objects. It attenuates the estimated direct
+term and leaves the fill and reflected environment in place. The ground
+uses shared coverage to avoid applying the same shadow twice. Glass blocks
+24% of the light on each covered ray. Glass highlights and caustics are
+outside the scope of this approximation. All weights were frozen.
+
+For four moving shapes over a plane, 61 rays reduced mean absolute error in
+partly shadowed regions from 0.0290–0.0327 with 13 rays to 0.0104–0.0107.
+Error in frame-to-frame visibility changes fell from 0.0331–0.0379 to
+0.0135–0.0143. The reference uses the same fitted geometry with a separate
+1,020-ray grid. These figures measure sampling accuracy under one light.
+
+Six paired 32-frame shots per size cover occlusion, tracking, glass, moving
+light and a camera cut. Frame metadata matched in every pair. The comparison
+video shows floor only, both, and positive darkening amplified 4× after
+encoding. Local GPU means in seconds per clip include encoding and metadata.
+
+| Size | Floor only | Both | Peak PyTorch allocation with both |
+|---|---:|---:|---:|
+| 256×256 | 0.404 | 0.549 | 243 MiB |
+| 512×288 | 0.814 | 0.974 | 536 MiB |
+| 832×480 | 2.128 | 2.343 | 1403 MiB |
+
+As a compatibility check, the existing chroma observer averaged 0.9275 vs
+0.9310 mask IoU across the 15 opaque pairs. We compared decoded video with
+centre-ray IDs for the first object except in the moving-light shot, where
+we used the blue cylinder. Glass was excluded because the visible colour
+through glass can differ from the first surface ID. The sample is too small
+to infer a general tracking improvement. With the option off, all 12 earlier
+studio videos reproduced byte for byte.

@@ -15,6 +15,10 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "shadow-final-256/comparison.mp4",
+    "shadow-final-256.json",
+    "shadow-final-512.json",
+    "shadow-final-832.json",
     "looks-dev/grades.mp4",
     "looks-dev/results.json",
     "looks-512/results.json",

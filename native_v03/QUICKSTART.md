@@ -29,6 +29,10 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- output/native-v03/shadow-final-256/comparison.mp4 shows floor shadows,
+  then shadows between objects, then the darkening amplified four times
+  from left to right. Add --object-shadows to the studio command above to
+  try this on a crossing. It takes extra rendering time.
 - output/native-v03/composition/comparison.mp4 shows ordered crossings.
 - output/native-v03/looks-dev/grades.mp4 compares neutral, full-strength and
   adapted colour grades. End a prompt with "in a dreamy mood" to try one.
