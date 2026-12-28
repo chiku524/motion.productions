@@ -21,7 +21,7 @@ from reflection import load_environment, load_reflection
 from reflector_guard import load_guard
 import lens
 from ground import FLOORS
-from environments import MAPS, validate_environment
+from environments import MAPS
 from ambient import load_ambient, validate_cast
 from verify_kit import ROOT, WEIGHTS, verify
 
@@ -178,7 +178,7 @@ def take(
     spin=False,
     compact_response=False,
     floor=None,
-    environment="studio",
+    environment=None,
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -186,7 +186,7 @@ def take(
 ):
     plan = parse(prompt, spin=spin)
     names = modules(plan)
-    validate_environment(plan.objects, environment)
+    floor, environment = plan.stage_settings(floor, environment)
     if compact_response and "response" not in names:
         raise ValueError("Compact response requires a rubber, plastic or sharp metal subject")
     lens.validate_focus(plan, focus, aperture, lens_preview)
@@ -196,8 +196,6 @@ def take(
         validate_cast(plan.objects)
     if object_reflections:
         validate_reflections(plan.objects)
-    if floor is not None and floor not in FLOORS:
-        raise ValueError("Use a supported floor")
     if out.exists():
         raise FileExistsError(f"Use a fresh take directory: {out}")
     revision = None
@@ -303,7 +301,7 @@ if __name__ == "__main__":
         help="Rotate wooden spheres during bounces and collisions",
     )
     p.add_argument("--floor", choices=FLOORS)
-    p.add_argument("--environment", choices=MAPS, default="studio", help="Reflection lighting only")
+    p.add_argument("--environment", choices=MAPS, help="Reflection lighting only")
     p.add_argument("--ambient", action="store_true", help="Enable ambient floor occlusion")
     p.add_argument("prompt")
     p.add_argument("out", type=Path, help="New take directory")

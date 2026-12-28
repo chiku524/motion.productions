@@ -316,3 +316,14 @@ The order is dense reference, basic network and selected network.
 Use sunset-fill to lift dark reflections and soften strong highlights.
 Use sunset for deeper shadows. This affects reflective materials only.
 See output/native-v03/fill-final/256x256/pairs.mp4 for matched examples.
+
+## Describe the floor and reflections in the prompt
+
+    python native_v03/take.py "A large polished orange metal cube moves left with a smooth stop on an oak floor with filled sunset reflections under light moving from front to back with a three-quarter right camera" warm-cube --buffers
+    python native_v03/take.py "A small green plastic ball rolls behind a large white glass cylinder on a slate floor with softbox reflections with a tracking camera then cut to a fixed camera at frame 20 in a dreamy mood" reveal --buffers
+
+Put the floor after the motion, then the reflections, key and camera.
+Use oak, slate or stone. Choose studio, softbox, overcast, sunset or
+filled sunset reflections. You can still use --floor or --environment.
+Conflicting directions stop before rendering. The four-shot preview
+is in output/native-v03/stage-verified/256x256/shots.mp4.

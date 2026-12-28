@@ -113,8 +113,8 @@ to retain previous results. direct.py defaults to 32 frames at 256 × 256 and 16
 The JSON sidecar records the camera, light, stable instance IDs, motion plan and
 visible pixel counts before encoding. Zero visible pixels can indicate occlusion.
 
-The grammar takes one noun phrase and action, optional lighting and optional
-camera direction. Articles are optional. Use a registry colour from
+The grammar takes a subject and action followed by optional floor,
+reflections, key lighting and camera directions. Articles are optional. Use a registry colour from
 native_v02/primaries.json or discoveries.json, an optional material and sphere (or ball),
 cube, cylinder or cone. The material can precede or follow the colour. Use
 rubber (matte), plastic (glossy, default), wood (wooden), metal (metallic)
@@ -2243,3 +2243,21 @@ to zero. A tracked collision went from 30.74% to 11.73% with bright
 channels dropping from 6.06% to 0.95%. The green cone showed neither
 extreme with either setting. The fill reduces contrast and can mute
 the sky colour. It does not guarantee shadow detail on every subject.
+
+## Prompt-driven stage settings
+
+    python check_stage.py weights stage-verified --resolution 256x256 512x288 832x480
+
+Use "on an oak floor" or "with softbox reflections" individually or
+together after easing and before the light or camera. The phrase
+"with filled sunset reflections" selects --environment sunset-fill.
+Explicit flags and prompt values must agree. Only subject modifiers
+supply colour provenance, because stone, slate and sunset are also
+registered colours.
+
+Four briefs at three sizes produced twelve pairs of 32-frame takes.
+Prompt and flag variants chose the same weights, produced identical
+MP4 and buffer bytes and agreed on scene metadata except for the
+prompt text. The 256-square cube reproduced the preceding kit via
+flags. Its prompt version also matched the direct.py CLI including
+the JSON sidecar. This checks the defined grammar, not free-form text.

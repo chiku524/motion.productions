@@ -57,6 +57,8 @@ GRAMMAR = re.compile(
     + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: with a smooth (start and stop|start|stop))?"
+    + r"(?: on (?:(?:an?|the) )?(oak|stone|slate) floor)?"
+    + r"(?: with (studio|softbox|sunset|overcast|filled sunset|sunset-fill) reflections)?"
     + r"(?: under light (?:from the (left|right|centre|front|back|back left|back right)"
     + r"|moving from (left|right|front|back) to (left|right|front|back)))?"
     + r"(?: with "
@@ -93,6 +95,28 @@ class Plan:
     cuts: tuple[tuple[int, str], ...] = ()
     impact: int | None = None
     spin: bool = False
+    floor: str | None = None
+    environment: str | None = None
+    discovery_names: tuple[str, ...] = ()
+
+    def stage_settings(self, floor=None, environment=None):
+        """Resolve explicit options once, rejecting contradictory directions."""
+        if floor is not None and self.floor is not None and floor != self.floor:
+            raise ValueError("Prompt floor conflicts with --floor")
+        if (
+            environment is not None
+            and self.environment is not None
+            and environment != self.environment
+        ):
+            raise ValueError("Prompt reflections conflict with --environment")
+        if floor is None:
+            floor = self.floor
+        if floor is not None and floor not in FLOORS:
+            raise ValueError("Use a supported floor")
+        if environment is None:
+            environment = self.environment or "studio"
+        validate_environment(self.objects, environment)
+        return floor, environment
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -163,6 +187,8 @@ def parse(prompt, *, spin=False):
         start,
         end,
         easing,
+        floor,
+        environment,
         side,
         source,
         dest,
@@ -171,6 +197,8 @@ def parse(prompt, *, spin=False):
     if source and {source, dest} not in ({"left", "right"}, {"front", "back"}):
         raise ValueError("A light sweep requires opposite sides")
     cam = camera_name(cam)
+    if environment == "filled sunset":
+        environment = "sunset-fill"
     action = pair or single
     fraction = None
     if rebound:
@@ -280,6 +308,15 @@ def parse(prompt, *, spin=False):
         tuple(views[1:]),
         int(impact) if impact else None,
         spin,
+        floor,
+        environment,
+        tuple(
+            word
+            for phrase in (m1, m2, m3)
+            if phrase
+            for word in phrase.split()
+            if word in DISCOVERIES
+        ),
     )
 
 
@@ -594,7 +631,7 @@ def export(
     ambient=None,
     spin=False,
     floor=None,
-    environment="studio",
+    environment=None,
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -607,6 +644,7 @@ def export(
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
     plan = parse(prompt, spin=spin)
+    floor, environment = plan.stage_settings(floor, environment)
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if lens_preview and quality != "studio":
         raise ValueError("Lens preview requires studio quality")
@@ -622,7 +660,6 @@ def export(
         shading = WoodResponse(texture, response)
     else:
         shading = response
-    validate_environment(plan.objects, environment)
     if reflection is not None and getattr(reflection, "environment_name", "studio") != environment:
         raise ValueError("Rough reflection checkpoint does not match the environment")
     if environment != "studio":
@@ -720,8 +757,8 @@ def export(
     for row, sizes in zip(metadata, torch.stack(counts).tolist(), strict=True):
         row["visible_pixels"] = [round(n / factor**2) for n in sizes]
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
-    subject_text, _ = resolve(" ".join(prompt.lower().strip().rstrip(".").split()))
-    discoveries = {w: DISCOVERIES[w] for w in subject_text.split() if w in DISCOVERIES}
+    # Floor and environment names such as slate and sunset can also be colours.
+    discoveries = {w: DISCOVERIES[w] for w in plan.discovery_names}
     if buffers:
         labels = torch.stack(instances)
         if object_reflections:
@@ -793,7 +830,7 @@ if __name__ == "__main__":
         help="Rotate wooden spheres during bounces and collisions",
     )
     p.add_argument("--floor", choices=FLOORS)
-    p.add_argument("--environment", choices=MAPS, default="studio", help="Reflection lighting only")
+    p.add_argument("--environment", choices=MAPS, help="Reflection lighting only")
     p.add_argument("--ambient", type=Path, help="Use learned floor occlusion in studio quality")
     p.add_argument("weights", type=Path)
     p.add_argument("output", type=Path)
@@ -835,6 +872,9 @@ if __name__ == "__main__":
     args = p.parse_args()
     if args.output.suffix.lower() != ".mp4":
         p.error("Use an MP4 destination")
+    args.floor, args.environment = parse(args.prompt, spin=args.spin).stage_settings(
+        args.floor, args.environment
+    )
     torch.set_num_threads(4)
     response = None
     if args.response:

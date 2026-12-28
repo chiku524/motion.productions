@@ -15,6 +15,40 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_stage_controls(self):
+        subject = "A large blue metal sphere stands still"
+        self.assertEqual(
+            parse(subject + " on a slate floor with sunset reflections").discovery_names, ()
+        )
+        named = parse(
+            "A sunset ball passes behind a slate cube on a stone floor with sunset reflections"
+        )
+        self.assertEqual(named.discovery_names, ("sunset", "slate"))
+        self.assertEqual(parse(subject).stage_settings(), (None, "studio"))
+        self.assertEqual(parse(subject).stage_settings("oak", "overcast"), ("oak", "overcast"))
+        for name in ("softbox", "studio", "sunset", "overcast", "sunset-fill", "filled sunset"):
+            env = "sunset-fill" if name == "filled sunset" else name
+            plan = parse(subject + " on the slate floor with " + name + " reflections")
+            self.assertEqual(plan.stage_settings(), ("slate", env))
+            self.assertEqual(plan.stage_settings("slate", env), ("slate", env))
+        for bad in (
+            " on a tile floor",
+            " with sunset reflections with overcast reflections",
+            " on a stone floor on an oak floor",
+            " with neon reflections",
+        ):
+            with self.assertRaises(ValueError):
+                parse(subject + bad)
+        with self.assertRaisesRegex(ValueError, "plastic"):
+            parse("A red rubber sphere stands still with overcast reflections").stage_settings()
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "take"
+            prompt = subject + " on an oak floor with sunset reflections"
+            for opts in (dict(environment="studio"), dict(floor="stone")):
+                with self.assertRaisesRegex(ValueError, "conflict"):
+                    take(prompt, dst, **opts)
+                self.assertFalse(dst.exists())
+
     def test_three_quarter(self):
         base = "A large violet cube moves right"
         front = list(timeline(parse(base)))
