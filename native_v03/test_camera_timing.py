@@ -8,6 +8,29 @@ from take import check_plan
 
 
 class CameraTimingTests(unittest.TestCase):
+    def test_light(self):
+        for path, axis in (("left to right", 0), ("back to front", 2)):
+            prefix = f"A red ball quickly rolls left under light moving from {path}"
+            timed = parse(
+                prefix + " from frame 6 to 18 with a dolly in camera moving from frame 3 to 11"
+            )
+            full = parse(prefix + " with a dolly in camera moving from frame 3 to 11")
+            self.assertEqual(list(timeline(timed)), list(timeline(full)))
+            self.assertEqual(timed.light_at(4.8), full.light_at(0))
+            self.assertEqual(timed.light_at(17.2), full.light_at(23))
+            self.assertEqual(timed.light_at(11)[axis], 0)
+            self.assertLess(timed.light_at(10.8)[axis], timed.light_at(11.2)[axis])
+            for suffix in (" from frame 2 to 25", " from frame 7 to 7"):
+                with self.assertRaisesRegex(ValueError, "Light timing"):
+                    parse(prefix + suffix)
+            with self.assertRaisesRegex(ValueError, "light timing"):
+                check_plan(
+                    {"frames": [{}] * 24, "camera_schedule": timed.schedule()},
+                    timed,
+                    "256x256",
+                    "square",
+                )
+
     def test_focus(self):
         shot = "A blue wooden cube stands behind a green cone"
         fixed = parse(shot + " focusing on the second subject")

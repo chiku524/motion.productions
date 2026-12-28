@@ -402,3 +402,12 @@ Give the focus direction after camera cuts and before mood or grading.
 Omit the frame interval to shift over the whole take. Remove
 --lens-preview to use the full lens sampler. View both timings side
 by side in output/native-v03/focus-clock/256x256/compare.mp4.
+
+## Time a light sweep
+
+    python native_v03/take.py "A large yellow rubber sphere stands still under light moving from front to back from frame 10 to 23" backlight
+
+Use opposing directions on the front/back or left/right axis. The
+light holds at its opening direction until frame 10 and reaches its
+final direction on frame 23. Place the timing before any camera cue.
+Omit the frame range for a full-shot sweep.

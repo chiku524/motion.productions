@@ -68,7 +68,8 @@ GRAMMAR = re.compile(
     + r"(?: on (?:(?:an?|the) )?(oak|stone|slate) floor)?"
     + r"(?: with (studio|softbox|sunset|overcast|filled sunset|sunset-fill) reflections)?"
     + r"(?: under light (?:from the (left|right|centre|front|back|back left|back right)"
-    + r"|moving from (left|right|front|back) to (left|right|front|back)))?"
+    + r"|moving from (left|right|front|back) to (left|right|front|back)"
+    + r"(?: from frame ([1-9][0-9]?) to ([1-9][0-9]?))?))?"
     + r"(?: with "
     + CAMERA
     + MOVE
@@ -132,17 +133,22 @@ class Plan:
     camera_windows: tuple[tuple[int, int] | None, ...] = ()
     focus: str | None = None
     focus_window: tuple[int, int] | None = None
+    light_window: tuple[int, int] | None = None
 
     def resolve_focus(self, focus):
         if focus and self.focus and focus != self.focus:
             raise ValueError("Prompt focus conflicts with --focus")
         return self.focus or focus
 
-    def focus_time(self, frame):
-        if self.focus_window:
-            a, b = self.focus_window
+    def interval_time(self, frame, window):
+        """Map a zero-based shutter instant to an inclusive one-based interval."""
+        if window:
+            a, b = window
             return min(1.0, max(0.0, (frame - (a - 1)) / (b - a)))
         return frame / (self.frames - 1)
+
+    def focus_time(self, frame):
+        return self.interval_time(frame, self.focus_window)
 
     def schedule(self):
         if not self.cuts and not self.camera_windows:
@@ -165,11 +171,7 @@ class Plan:
         return replace(self, camera=mode, cuts=(), camera_windows=(window,) if window else ())
 
     def camera_progress(self, frame):
-        if self.camera_windows and self.camera_windows[0]:
-            start, end = self.camera_windows[0]
-            t = min(1, max(0, (frame - (start - 1)) / (end - start)))
-        else:
-            t = frame / (self.frames - 1)
+        t = self.interval_time(frame, self.camera_windows[0] if self.camera_windows else None)
         return t * t * (3 - 2 * t)
 
     def travel(self, frame):
@@ -199,7 +201,7 @@ class Plan:
             raise IndexError(frame)
         if not self.sweep:
             return self.light
-        t = frame / (self.frames - 1)
+        t = self.interval_time(frame, self.light_window)
         scale = 1 - 2 * t * t * (3 - 2 * t)
         x, y, z = self.light
         # Left/right sweeps have lateral offset. Front/back sweeps are centred.
@@ -273,6 +275,8 @@ def parse(prompt, *, spin=False):
         side,
         source,
         dest,
+        light_start,
+        light_end,
         cam,
         camera_start,
         camera_end,
@@ -346,6 +350,12 @@ def parse(prompt, *, spin=False):
     ):
         raise ValueError("Dynamics require spherical bodies")
     frames = CONTROLS["frames"][pace or "normal"]
+    light_window = None
+    if light_start:
+        a, b = int(light_start), int(light_end)
+        if not 1 <= a < b <= frames:
+            raise ValueError("Light timing must be within the clip")
+        light_window = (a, b)
     focus = window = None
     if cue:
         focus = cue[1] or f"{cue[2]}-to-{cue[3]}"
@@ -433,6 +443,7 @@ def parse(prompt, *, spin=False):
         tuple(windows) if any(windows) else (),
         focus,
         window,
+        light_window,
     )
 
 
@@ -885,6 +896,7 @@ def export(
                 prompt=prompt,
                 frames=metadata,
                 light=plan.light,
+                **(dict(light_frames=plan.light_window) if plan.light_window else {}),
                 neural_response=response is not None,
                 **({"neural_wood": True} if texture is not None else {}),
                 **({"metal_roughness": roughness} if roughness is not None else {}),

@@ -2488,3 +2488,21 @@ horizontal RGB difference between neighbours inside the ball fell
 from 2.54 to 1.11 as focus left it. Inside the cube the same measure
 rose from 1.04 to 3.14. This measures local texture contrast in the
 decoded clips. It does not rate the artistic quality of the transition.
+
+## Independent light timing
+
+    python check_light_timing.py ../../output/native-v03 new-light-clock --resolution 256x256 512x288 832x480
+
+Follow a light sweep with "from frame 10 to 23" to set its endpoints.
+The interval uses the clip clock, including through camera cuts.
+A shutter sample evaluates the light at its own time. Omitting the
+interval retains the original full-duration sweep.
+
+All 12 continuous and timed pairs across three sizes preserved object
+poses, camera, focus distance, centre-ray identity and range at all
+32 frames. Each timed sweep changed direction only inside its requested
+interval. The opening frame-to-frame RGB change on a stationary yellow
+sphere shot fell from 0.066 to 0.00025 at 832x480. The sphere's mean
+visible RGB level fell from 126 to 60 as the light moved behind it.
+The comparison also covers an oak floor, a subject pause during a pan
+with motion blur, and a cut during a focus pull with lens preview.

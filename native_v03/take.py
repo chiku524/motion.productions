@@ -61,6 +61,8 @@ def check_plan(meta, plan, resolution, framing, controller=None):
         raise ValueError("Unexpected subject pause")
     if meta.get("camera_schedule") != plan.schedule():
         raise ValueError("Unexpected camera schedule")
+    if meta.get("light_frames") != (list(plan.light_window) if plan.light_window else None):
+        raise ValueError("Unexpected light timing")
     if meta.get("focus_frames") != (list(plan.focus_window) if plan.focus_window else None):
         raise ValueError("Unexpected focus timing")
     if plan.focus and meta.get("focus") != plan.focus:
