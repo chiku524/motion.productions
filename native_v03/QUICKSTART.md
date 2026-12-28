@@ -7,6 +7,16 @@ source code. It requires a Python environment with PyTorch, NumPy, imageio, imag
 and Pillow. Tested with Python 3.12, PyTorch 2.11, NumPy 2.5, imageio 2.38,
 imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 
+## Verify the kit
+
+    python native_v03/verify_kit.py --tests --replay smoke
+
+This checks file digests, runs the CPU regression suites and writes a new
+graded take with two camera cuts, a depth file and an observation video in
+smoke. Use a fresh destination on each run. Omit both options for a quick
+checksum check. The v0.2 registry comparison skips outside a full checkout.
+The kit includes the derived palette and mood snapshot.
+
 ## Try a shot
 
     python native_v03/direct.py output/native-v03/edges2/geometry.pt take.mp4 "A small red sphere passes behind a large cyan cube and a large yellow cylinder." --response output/native-v03/appearance/response.pt --quality studio --device cpu
