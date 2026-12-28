@@ -2299,3 +2299,41 @@ lost up to 1.60 percentage points of mean shape overlap. Prefer mixed
 for glass and reflective scenes. Keep the original for opaque controls.
 A transparent cube over a green ball still produced holes and incorrect
 shape labels. Use renderer buffers for authoritative identity and depth.
+
+## Comparing two observers and voting at several scales
+
+    python check_mixed.py weights paired-heads --joint --resolution 256x256 512x288 832x480
+    python check_mixed.py weights scale-validation --multiscale --resolution 256x256 512x288 832x480
+
+First we averaged the class logits of semantic-mixed and semantic-stage
+on the same mixed silhouette. This improved all three development suites
+at 256 square. On 18 fresh briefs at three sizes, widescreen glass
+accuracy fell substantially. In the 832×480 glass group the mean shape
+intersection over union dropped from .749 to .640. On one glass cylinder
+the class overlap fell from .657 to .029. The joint approach remains
+a benchmark only.
+
+Next we compared additional input heights of 80, 112 and 128 pixels
+on those 54 development clips. We chose to use all three alongside
+the existing 96-row pass. Each scale pools temporal evidence separately
+within camera cuts. The votes are combined at 112 rows. Final foreground
+membership comes exclusively from the 96-row pass.
+
+A further 18 new briefs, each rendered for 32 frames at three sizes,
+compared the mixed observer using temporal votes at one or four scales.
+All 1,728 foreground masks matched. Each score averages the four
+foreground class overlaps across a group of six shots.
+
+| Size | Glass one | Glass four | Metal one | Metal four | Opaque one | Opaque four |
+|---|---:|---:|---:|---:|---:|---:|
+| 256×256 | .914 | .917 | .814 | .831 | .889 | .932 |
+| 512×288 | .899 | .883 | .793 | .835 | .842 | .837 |
+| 832×480 | .908 | .894 | .802 | .837 | .884 | .848 |
+
+Four scales helped the mixed observer on metal at every size. The older
+semantic-stage observer still led the metal suite at the two smaller
+sizes. Widescreen glass and opaque cases favoured one scale. Mean overlap
+over the nine comparisons rose from .860 to .868. On the last metal shot
+at 832×480, median GPU inference time over five warm runs rose from 44.6
+to 160.8 ms per clip, excluding decoding. Peak allocated memory went
+from 159 to 161 MiB. Keep single-scale analysis as the default.

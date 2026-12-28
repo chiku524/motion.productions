@@ -11,6 +11,26 @@ import shape_net as sn
 
 
 class ShapeTests(unittest.TestCase):
+    def test_joint(self):
+        with TemporaryDirectory() as folder, torch.inference_mode():
+            paths = []
+            first, second = sn.Shapes().eval(), sn.Shapes().eval()
+            for i, net in enumerate((first, second, sn.Pilot())):
+                path = Path(folder) / f"{i}.pt"
+                torch.save(dict(model=net.state_dict(), classes=sn.CLASSES), path)
+                paths.append(path)
+            combined = sn.load_shapes(paths[0], "cpu", second_classifier=paths[1])
+            x = torch.rand(3, 3, 48, 64)
+            silhouette = first.mask(x).sigmoid()
+            expected = (first.classifier(silhouette) + second.classifier(silhouette)) / 2
+            torch.testing.assert_close(combined.classifier(silhouette), expected)
+            torch.testing.assert_close(combined(x)[:, :1], first(x)[:, :1], rtol=0, atol=0)
+            single = sn.load_shapes(paths[0], "cpu", second_classifier=paths[0])
+            torch.testing.assert_close(single(x), first(x))
+            for a, b in ((0, 2), (2, 1)):
+                with self.assertRaisesRegex(ValueError, "two-stage"):
+                    sn.load_shapes(paths[a], "cpu", second_classifier=paths[b])
+
     def test_temporal_cut(self):
         model = sn.Shapes().eval()
         video = np.random.default_rng(120).integers(0, 256, (16, 48, 64, 3), dtype=np.uint8)
@@ -21,6 +41,17 @@ class ShapeTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(joined, separate)
         np.testing.assert_array_equal(joined == 0, baseline == 0)
+        scaled = sn.classify(model, video, temporal=True, cuts=[9], multiscale=True)
+        independent = np.concatenate(
+            [
+                sn.classify(model, part, temporal=True, multiscale=True)
+                for part in np.split(video, 2)
+            ]
+        )
+        np.testing.assert_array_equal(scaled, independent)
+        np.testing.assert_array_equal(scaled == 0, baseline == 0)
+        with self.assertRaisesRegex(ValueError, "temporal"):
+            sn.classify(model, video, multiscale=True)
         for cuts in ([0], [1], [17]):
             with self.assertRaises(ValueError):
                 sn.classify(model, video, temporal=True, cuts=cuts)

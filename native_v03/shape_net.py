@@ -275,37 +275,73 @@ def train(weights, out, steps, device, resume, pilot=False, mixed=False):
     (out / "config.json").write_text(json.dumps(config, indent=2))
 
 
-def load_shapes(path, device):
+class JointClassifier(nn.Module):
+    """Share one silhouette and average the two sets of class logits."""
+
+    def __init__(self, primary, secondary):
+        super().__init__()
+        self.primary = primary
+        self.secondary = secondary
+
+    def forward(self, silhouette):
+        return torch.lerp(self.primary(silhouette), self.secondary(silhouette), 0.5)
+
+
+def load_shapes(path, device, *, second_classifier=None):
     state = torch.load(path, map_location="cpu", weights_only=True)
     if state["classes"] != CLASSES:
         raise ValueError("Unexpected label order")
     net = Shapes() if "mask.detail.0.weight" in state["model"] else Pilot()
     net.load_state_dict(state["model"])
+    if second_classifier is not None:
+        other = load_shapes(second_classifier, "cpu")
+        if not isinstance(net, Shapes) or not isinstance(other, Shapes):
+            raise ValueError("Both checkpoints must be two-stage shape observers")
+        net.classifier = JointClassifier(net.classifier, other.classifier)
     return net.to(device).eval()
 
 
 @torch.inference_mode()
-def classify(net, video, *, temporal=False, cuts=()):
+def classify(net, video, *, temporal=False, cuts=(), multiscale=False):
     """Estimate semantic labels from a short batch of decoded RGB frames."""
     if video.ndim != 4 or video.shape[-1] != 3 or video.dtype != np.uint8 or not len(video):
         raise ValueError("Expected nonempty 8-bit RGB frames")
     _, h, w, _ = video.shape
     if not temporal and cuts:
         raise ValueError("Cuts apply to temporal analysis only")
+    if multiscale and not temporal:
+        raise ValueError("Multi-scale voting requires temporal analysis")
     if temporal and (len(video) > 64 or any(not 2 <= cut <= len(video) for cut in cuts)):
         raise ValueError("Use at most 64 frames and one-based cuts inside the clip")
     device = next(net.parameters()).device
 
-    def resize(part):
-        x = torch.tensor(part, device=device, dtype=torch.float32).permute(0, 3, 1, 2) / 255
-        return F.interpolate(x, size=(96, max(8, 8 * round(12 * w / h))), mode="area")
+    def dims(height):
+        return height, max(8, 8 * round(height * w / (8 * h)))
 
-    x = torch.cat([resize(video[i : i + 8]) for i in range(0, len(video), 8)])
-    scores = torch.cat([net(batch) for batch in x.split(8)])
+    def infer(height):
+        def resize(part):
+            x = torch.tensor(part, device=device, dtype=torch.float32).permute(0, 3, 1, 2) / 255
+            return F.interpolate(x, size=dims(height), mode="area")
+
+        x = torch.cat([resize(video[i : i + 8]) for i in range(0, len(video), 8)])
+        return x, torch.cat([net(batch) for batch in x.split(8)])
+
+    x, scores = infer(96)
     votes = None
     if temporal:
         boundaries = [0] + sorted(set(i - 1 for i in cuts)) + [len(video)]
-        votes = torch.cat([pool(scores[a:b], x[a:b]) for a, b in zip(boundaries, boundaries[1:])])
+
+        def evidence(rgb, logits):
+            return torch.cat(
+                [pool(logits[a:b], rgb[a:b]) for a, b in zip(boundaries, boundaries[1:])]
+            )
+
+        votes = evidence(x, scores)
+        if multiscale:
+            # Only vote on class. Preserve the 96-row foreground decision below.
+            votes = F.interpolate(votes, size=dims(112), mode="bilinear")
+            for height in (128, 80, 112):
+                votes += F.interpolate(evidence(*infer(height)), size=dims(112), mode="bilinear")
     output = []
     for i in range(0, len(video), 8):
         labels = F.interpolate(scores[i : i + 8], size=(h, w), mode="bilinear").argmax(1)

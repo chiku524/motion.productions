@@ -16,16 +16,18 @@ PALETTE = np.array(
 )
 
 
-def inspect(weights, clip, out, device, temporal=False, cut=()):
+def inspect(weights, clip, out, device, temporal=False, cut=(), multiscale=False):
     if cut and not temporal:
         raise ValueError("Use --cut with --temporal")
+    if multiscale and not temporal:
+        raise ValueError("Use --multiscale with --temporal")
     net = load_shapes(weights, device)
     out.mkdir(parents=True)
     batches = []
     pending = []
 
     def emit(writer):
-        batch = classify(net, np.stack(pending), temporal=temporal, cuts=cut)
+        batch = classify(net, np.stack(pending), temporal=temporal, cuts=cut, multiscale=multiscale)
         batches.append(batch)
         for frame, labels in zip(pending, batch, strict=True):
             writer.append_data(np.hstack([frame, PALETTE[labels]]))
@@ -61,6 +63,8 @@ def inspect(weights, clip, out, device, temporal=False, cut=()):
         **(dict(temporal=True, cuts=sorted(set(cut))) if temporal else {}),
         pixels=[np.bincount(f.ravel(), minlength=len(CLASSES)).tolist() for f in labels],
     )
+    if multiscale:
+        report["multiscale"] = True
     (out / "shapes.json").write_text(json.dumps(report, indent=2))
 
 
@@ -69,6 +73,11 @@ if __name__ == "__main__":
     for name in ("weights", "clip", "out"):
         p.add_argument(name, type=Path)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument(
+        "--multiscale",
+        action="store_true",
+        help="Pool four image scales with --temporal",
+    )
     p.add_argument(
         "--temporal", action="store_true", help="Pool shape evidence over neighbouring frames"
     )

@@ -338,3 +338,12 @@ the first surface hit by the camera. A green ball seen through a glass
 cube should be labelled as cube where it is behind the glass. See
 output/native-v03/mixed-validation/256x256/compare.mp4 for the input,
 reference, earlier observer and new observer in that order.
+
+## Check metal shape labels at several scales
+
+    python native_v03/inspect_shapes.py output/native-v03/semantic-mixed/shapes.pt output/native-v03/scale-validation/256x256/metal-5/take.mp4 metal-labels --temporal --multiscale
+
+This optional second pass improves the metal suite at all three sizes.
+It costs about four times as much inference as --temporal alone and
+can reduce accuracy on glass and other materials. The foreground mask
+is unchanged. For comparisons see output/native-v03/scale-validation/256x256/compare.mp4.
