@@ -61,6 +61,10 @@ def check_plan(meta, plan, resolution, framing, controller=None):
         raise ValueError("Unexpected subject pause")
     if meta.get("camera_schedule") != plan.schedule():
         raise ValueError("Unexpected camera schedule")
+    if meta.get("focus_frames") != (list(plan.focus_window) if plan.focus_window else None):
+        raise ValueError("Unexpected focus timing")
+    if plan.focus and meta.get("focus") != plan.focus:
+        raise ValueError("Unexpected focus target")
     shots = timeline(plan, controller, aspect=w / h if framing == "fit" else 1)
     for i, (row, (cam, cast)) in enumerate(zip(meta["frames"], shots, strict=True)):
         expected = dict(
@@ -69,9 +73,7 @@ def check_plan(meta, plan, resolution, framing, controller=None):
             light=plan.light_at(i),
         )
         if meta.get("focus"):
-            expected["focus_distance"] = lens.distance(
-                cam, cast, meta["focus"], i / (plan.frames - 1)
-            )
+            expected["focus_distance"] = lens.distance(cam, cast, meta["focus"], plan.focus_time(i))
         # Normalise tuples to JSON arrays and reject nonfinite control values.
         for key, value in json.loads(json.dumps(expected, allow_nan=False)).items():
             actual = row.get(key, meta.get("light") if key == "light" else None)
@@ -189,6 +191,7 @@ def take(
     lens_preview=False,
 ):
     plan = parse(prompt, spin=spin)
+    focus = plan.resolve_focus(focus)
     names = modules(plan)
     floor, environment = plan.stage_settings(floor, environment)
     if compact_response and "response" not in names:

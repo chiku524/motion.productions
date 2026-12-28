@@ -391,3 +391,14 @@ or your own buffered take, keep its MP4, JSON and NPZ files together.
 
 Choose a new HTML filename each time. The reference tracks come from
 the renderer. The observer only receives decoded frames and cut times.
+
+## Direct focus in the prompt
+
+    python native_v03/take.py "A large orange wooden ball stands in front of a large green wooden cube shifting focus from the first to the second subject from frame 12 to 21" focus-pull --lens-preview
+
+Use "focusing on the first subject" to stay with the ball. First,
+second and third refer to the order of subjects in the prompt.
+Give the focus direction after camera cuts and before mood or grading.
+Omit the frame interval to shift over the whole take. Remove
+--lens-preview to use the full lens sampler. View both timings side
+by side in output/native-v03/focus-clock/256x256/compare.mp4.

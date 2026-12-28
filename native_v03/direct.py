@@ -50,6 +50,11 @@ ACTION = (
 CAMERA = r"(?:an? )?(fixed|static|tracking|smooth tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right|three[- ]quarter (?:left|right)) camera"
 MOVE = r"(?: moving from frame ([1-9][0-9]?) to ([1-9][0-9]?))?"
 MOVING_VIEWS = ("orbit", "pan ", "truck ", "dolly ")
+FOCUS_CUE = re.compile(
+    r" (?:focusing on the (first|second|third) subject"
+    r"|shifting focus from the (first|second|third) to the (first|second|third) subject"
+    r"(?: from frame ([1-9][0-9]?) to ([1-9][0-9]?))?)$"
+)
 CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)" + MOVE)
 GRAMMAR = re.compile(
     NOUN
@@ -125,6 +130,19 @@ class Plan:
     discovery_names: tuple[str, ...] = ()
     pause: tuple[int, int] | None = None
     camera_windows: tuple[tuple[int, int] | None, ...] = ()
+    focus: str | None = None
+    focus_window: tuple[int, int] | None = None
+
+    def resolve_focus(self, focus):
+        if focus and self.focus and focus != self.focus:
+            raise ValueError("Prompt focus conflicts with --focus")
+        return self.focus or focus
+
+    def focus_time(self, frame):
+        if self.focus_window:
+            a, b = self.focus_window
+            return min(1.0, max(0.0, (frame - (a - 1)) / (b - a)))
+        return frame / (self.frames - 1)
 
     def schedule(self):
         if not self.cuts and not self.camera_windows:
@@ -225,6 +243,9 @@ def camera_name(name):
 def parse(prompt, *, spin=False):
     text = " ".join(prompt.lower().strip().rstrip(".").split())
     text, look = resolve(text)
+    cue = FOCUS_CUE.search(text)
+    if cue:
+        text = text[: cue.start()]
     text, *edits = text.split(" then cut to ")
     match = GRAMMAR.fullmatch(text)
     if not match:
@@ -325,6 +346,18 @@ def parse(prompt, *, spin=False):
     ):
         raise ValueError("Dynamics require spherical bodies")
     frames = CONTROLS["frames"][pace or "normal"]
+    focus = window = None
+    if cue:
+        focus = cue[1] or f"{cue[2]}-to-{cue[3]}"
+        if focus not in lens.FOCUS or any(
+            lens.TARGETS.index(k) >= len(objects) for k in focus.split("-to-")
+        ):
+            raise ValueError("Focus needs existing subjects and distinct pull targets")
+        if cue[4]:
+            a, b = int(cue[4]), int(cue[5])
+            if not 1 <= a < b <= frames:
+                raise ValueError("Focus timing must be within the clip")
+            window = (a, b)
     pause = None
     if pause_first:
         first, final = int(pause_first), int(pause_final)
@@ -398,6 +431,8 @@ def parse(prompt, *, spin=False):
         ),
         pause,
         tuple(windows) if any(windows) else (),
+        focus,
+        window,
     )
 
 
@@ -684,7 +719,7 @@ def focused_exposure(
     total = None
     for j, (t, view, cast) in enumerate(times):
         points = [xy for k, xy in enumerate(offsets) if (k // 2) % len(times) == j]
-        depth = lens.distance(view, cast, focus, t / (plan.frames - 1))
+        depth = lens.distance(view, cast, focus, plan.focus_time(t))
         rgb = lens.integrate(model, view, cast, plan.light_at(t), options, depth, points, preview)
         total = rgb if total is None else total + rgb
     return total / len(times), count
@@ -719,6 +754,7 @@ def export(
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
     plan = parse(prompt, spin=spin)
+    focus = plan.resolve_focus(focus)
     floor, environment = plan.stage_settings(floor, environment)
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if lens_preview and quality != "studio":
@@ -817,7 +853,7 @@ def export(
                 camera=asdict(cam),
                 **(
                     dict(
-                        focus_distance=lens.distance(cam, objects, focus, i / (plan.frames - 1)),
+                        focus_distance=lens.distance(cam, objects, focus, plan.focus_time(i)),
                         lens_samples=lens_count,
                     )
                     if focus
@@ -858,6 +894,7 @@ def export(
                 **(dict(environment=environment) if environment != "studio" else {}),
                 **(dict(ambient=True) if ambient is not None else {}),
                 **(dict(focus=focus, aperture=aperture) if focus else {}),
+                **(dict(focus_frames=plan.focus_window) if plan.focus_window else {}),
                 **(dict(lens_preview=True) if lens_preview else {}),
                 **({"object_shadows": True} if object_shadows else {}),
                 **({"object_reflections": True} if object_reflections else {}),

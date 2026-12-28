@@ -2465,3 +2465,26 @@ With the shorter truck move, the cyan ball was fully hidden on frames
 14–19 instead of 12–21 at all sizes. On the blurred orbit, mean decoded
 frame change over the first six frames fell from 4.06, 3.74 and 3.91
 to below 0.001 on the 0–255 scale. The underlying weights are unchanged.
+
+## Timed focus pulls
+
+    python check_focus_timing.py ../../output/native-v03 new-focus-clock --resolution 256x256 512x288 832x480
+
+Specify "focusing on the second subject" or "shifting focus from the
+first to the second subject from frame 12 to 21" after the final camera
+direction and before a grade. A conflicting --focus is rejected.
+The lens interpolates inverse distance from frame 12 to 21, inclusive,
+and follows the corresponding target outside that interval. A cut
+changes the view used to measure depth without resetting the focus
+clock. All shutter samples use their own subframe timing.
+
+Nine pairs of 32-frame takes had identical centre-ray depth and
+identity buffers, object poses, camera paths and endpoint focus
+distances. Each comparison shows the full-duration pull on the left
+and the timed pull on the right. The stationary pair used full samples.
+The camera move and three-subject cut used lens preview, with shutter
+blur on the cut. On the stationary pair at 832x480, mean absolute
+horizontal RGB difference between neighbours inside the ball fell
+from 2.54 to 1.11 as focus left it. Inside the cube the same measure
+rose from 1.04 to 3.14. This measures local texture contrast in the
+decoded clips. It does not rate the artistic quality of the transition.

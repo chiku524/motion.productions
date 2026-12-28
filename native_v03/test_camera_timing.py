@@ -8,6 +8,33 @@ from take import check_plan
 
 
 class CameraTimingTests(unittest.TestCase):
+    def test_focus(self):
+        shot = "A blue wooden cube stands behind a green cone"
+        fixed = parse(shot + " focusing on the second subject")
+        self.assertEqual(fixed.resolve_focus(None), "second")
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            fixed.resolve_focus("first")
+        rack = shot + " shifting focus from the first to the second subject"
+        full = parse(rack)
+        self.assertEqual(full.resolve_focus("first-to-second"), "first-to-second")
+        self.assertEqual(full.focus_time(15.5), 0.5)
+        timed = parse(rack + " from frame 8 to 18 with golden hour grading")
+        self.assertEqual(timed.focus_time(6.8), 0)
+        self.assertEqual(timed.focus_time(7.25), 0.025)
+        self.assertEqual(timed.focus_time(12), 0.5)
+        self.assertEqual(timed.focus_time(17.2), 1)
+        self.assertEqual(timed.look["preset"], "golden_hour")
+        with self.assertRaisesRegex(ValueError, "timing"):
+            check_plan({"frames": [{}] * 32, "look": timed.look}, timed, "256x256", "square")
+        for invalid in (
+            rack + " from frame 2 to 33",
+            rack + " from frame 3 to 3",
+            rack.replace("second", "first"),
+            shot + " focusing on the third subject",
+        ):
+            with self.assertRaisesRegex(ValueError, "Focus"):
+                parse(invalid)
+
     def test_travel(self):
         for mode in ("pan left", "truck right", "dolly in", "arc"):
             plan = parse(f"A red ball stands still with a {mode} camera moving from frame 5 to 20")
