@@ -2261,3 +2261,41 @@ MP4 and buffer bytes and agreed on scene metadata except for the
 prompt text. The 256-square cube reproduced the preceding kit via
 flags. Its prompt version also matched the direct.py CLI including
 the JSON sidecar. This checks the defined grammar, not free-form text.
+
+## Recognising glass and alternate lighting from decoded RGB
+
+    python shape_net.py weights semantic-mixed --mixed --steps 5000
+    python check_mixed.py weights mixed-validation --resolution 256x256 512x288 832x480
+
+Use a fresh training folder under the weights root. Keep the earlier
+semantic-stage checkpoint for comparison. To reuse the original opaque
+suite, add --previous followed by the temporal-held folder.
+
+Trained a new 227,941-parameter observer from scratch. The original
+3,072 synthetic views were supplemented with 2,048 views including
+clear or tinted glass, sharp or rough metal, alternate reflection
+lighting and empty stages. The architecture and step count stayed
+fixed. Training saves model, optimiser and sampling state every 250
+updates. The resume test checks exact CPU recovery and rejects a
+different training set.
+
+Both observers used the same temporal votes and camera cuts. Each
+resolution included eight new glass shots, four new metal shots and
+twelve previous opaque controls, all 32 frames each. Ground truth is
+the first surface ID converted to shape. Input is decoded RGB alone.
+The table gives mean intersection over union across the four foreground
+shape classes, pooling pixels within each suite.
+
+| Size | Glass old | Glass mixed | Metal old | Metal mixed | Controls old | Controls mixed |
+|---|---:|---:|---:|---:|---:|---:|
+| 256×256 | .464 | .863 | .694 | .893 | .880 | .867 |
+| 512×288 | .434 | .859 | .722 | .905 | .897 | .881 |
+| 832×480 | .457 | .883 | .646 | .906 | .889 | .888 |
+
+The mixed observer improved binary foreground overlap and reduced label
+changes on stable foreground pixels in all nine comparisons. At 832×480
+the glass suite change rate fell from 5.02% to 2.38%. The opaque controls
+lost up to 1.60 percentage points of mean shape overlap. Prefer mixed
+for glass and reflective scenes. Keep the original for opaque controls.
+A transparent cube over a green ball still produced holes and incorrect
+shape labels. Use renderer buffers for authoritative identity and depth.

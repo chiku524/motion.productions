@@ -1,4 +1,4 @@
-"""Write a shape label map for each frame of an opaque native studio clip."""
+"""Write a shape label map for each frame of a native studio clip."""
 
 import argparse
 import json

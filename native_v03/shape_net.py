@@ -1,4 +1,4 @@
-"""Small RGB-only semantic observer for native opaque studio primitives."""
+"""Small RGB-only semantic observer for native studio primitives."""
 
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import numpy as np
 import json
 from pathlib import Path
 import random
+from dataclasses import replace
 
 import torch
 from torch import nn
@@ -17,11 +18,15 @@ from geometry import SHAPES
 from grain import WoodResponse
 from ground import Ground, FLOORS
 from observer import COLORS, rgb, publish
-from reflection import MetalResponse
+from reflection import MetalResponse, SelectedMap, load_reflection
+from environments import EnvironmentResponse
 from take import MODELS
 
 INTERVAL = 250
 CLASSES = ("background", *SHAPES)
+SKY_WEIGHTS = "maps-sky-long/reflection.pt"
+# Keep sampling independent of changes to CLI choices and their insertion order.
+MIXED_LIGHTS = ("studio", "softbox", "sunset", "overcast", "sunset-fill")
 
 
 class Pilot(nn.Module):
@@ -107,7 +112,7 @@ class Shapes(nn.Module):
 
 
 @torch.no_grad()
-def data(root, device, seed, count, pilot=False):
+def data(root, device, seed, count, pilot=False, *, mixed=False):
     def load(key):
         path, loader = MODELS[key]
         return loader(root / path, device)
@@ -115,6 +120,8 @@ def data(root, device, seed, count, pilot=False):
     model = load("geometry")
     wood = WoodResponse(load("texture"), load("response"))
     metal = load("reflection")
+    if mixed:
+        sky = load_reflection(root / SKY_WEIGHTS, device, "sky")
     grounds = [None, None, None] + [Ground(k, device) for k in FLOORS]
     rng = random.Random(seed)
     views = []
@@ -141,8 +148,21 @@ def data(root, device, seed, count, pilot=False):
             yaw = 0 if rng.random() < 0.5 else rng.uniform(-1.57, 1.57)
             bodies.append(Object(j + 1, shape, centre, r, rgb(colour), material, yaw=yaw))
         light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.95), rng.uniform(-0.9, 0.9))
+        shading, filtered = wood, metal
+        if mixed and bodies:
+            # Include transparent foregrounds and the same object behind another.
+            j = len(bodies) - 1 if rng.random() < 0.7 else 0
+            glass = rng.random() < 0.65
+            colour = (1.0, 1.0, 1.0) if rng.random() < 0.55 else bodies[j].color
+            bodies[j] = replace(bodies[j], material="glass" if glass else "metal", color=colour)
+            name = rng.choice(MIXED_LIGHTS)
+            if name != "studio":
+                shading = EnvironmentResponse(wood, name)
+                filtered = SelectedMap(sky, name)
         response = (
-            MetalResponse(metal, rng.uniform(0.04, 0.42), wood) if rng.random() < 0.45 else wood
+            MetalResponse(filtered, rng.uniform(0.04, 0.42), shading)
+            if rng.random() < 0.45
+            else shading
         )
         size = rng.choice((96, 192))
         image, ids, _ = render(
@@ -171,7 +191,9 @@ def data(root, device, seed, count, pilot=False):
     return torch.stack(views).permute(0, 3, 1, 2), torch.stack(labels)
 
 
-def train(weights, out, steps, device, resume, pilot=False):
+def train(weights, out, steps, device, resume, pilot=False, mixed=False):
+    if pilot and mixed:
+        raise ValueError("Mixed training requires the two-stage observer")
     if steps < 1:
         raise ValueError("Expected positive steps")
     out.mkdir(parents=True, exist_ok=resume)
@@ -191,6 +213,9 @@ def train(weights, out, steps, device, resume, pilot=False):
     )
     if pilot:
         del config["architecture"]
+    if mixed:
+        config["mixed_views"] = 2048
+        config["hashes"]["sky"] = hashlib.sha256((weights / SKY_WEIGHTS).read_bytes()).hexdigest()
     checkpoint = out / "latest.pt"
     start = 0
     if resume:
@@ -202,6 +227,11 @@ def train(weights, out, steps, device, resume, pilot=False):
         rng.set_state(saved["rng"])
         start = saved["step"]
     images, truth = data(weights, device, 87205, 3072, pilot)
+    if mixed:
+        extra, labels = data(weights, device, 87209, config["mixed_views"], mixed=True)
+        images = torch.cat((images, extra))
+        truth = torch.cat((truth, labels))
+        del extra, labels
     print("images", len(images), "parameters", sum(p.numel() for p in net.parameters()), flush=True)
     w = images.new_tensor([0.28, 1.0, 1.0, 1.0, 1.0])
     for step in range(start + 1, steps + 1):
@@ -304,6 +334,9 @@ if __name__ == "__main__":
     p.add_argument("--steps", type=int, default=5000)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resume", action="store_true")
+    p.add_argument(
+        "--mixed", action="store_true", help="Include glass and alternate reflection lighting"
+    )
     p.add_argument(
         "--pilot", action="store_true", help="Reproduce the earlier single-stage baseline"
     )

@@ -327,3 +327,14 @@ Use oak, slate or stone. Choose studio, softbox, overcast, sunset or
 filled sunset reflections. You can still use --floor or --environment.
 Conflicting directions stop before rendering. The four-shot preview
 is in output/native-v03/stage-verified/256x256/shots.mp4.
+
+## Inspect glass and reflective metal
+
+    python native_v03/inspect_shapes.py output/native-v03/semantic-mixed/shapes.pt output/native-v03/mixed-validation/256x256/glass-2/take.mp4 glass-labels --temporal
+
+Use semantic-mixed for glass or unfamiliar reflections. For familiar
+opaque shots, keep semantic-stage available. The new model learns
+the first surface hit by the camera. A green ball seen through a glass
+cube should be labelled as cube where it is behind the glass. See
+output/native-v03/mixed-validation/256x256/compare.mp4 for the input,
+reference, earlier observer and new observer in that order.
