@@ -1,10 +1,45 @@
 import unittest
 import math
 from itertools import product
-from motion import Ball, IMPACT_FRAMES, contact, simulate, staged_collision
+from motion import Ball, IMPACT_FRAMES, contact, simulate, staged_collision, sample_state
 
 
 class Dynamics(unittest.TestCase):
+    def test_subframe_bounce(self):
+        for r, e in product((0.25, 0.30, 0.42, 0.66), (0.36, 0.5, 0.72, 0.94)):
+            states = simulate([Ball(-1.45, 2.8, 1.6, 0, r)], friction=0.012, restitution=e)
+            time = math.sqrt(2 * (2.8 - r) / 9.81)
+            frame = math.floor(16 * time)
+            for k in (0.1, 0.2, 0.8, 0.9):
+                t = frame + k
+                b = sample_state(states, t, e, 0.012)[0]
+                dt = t / 16 - time
+                truth = (
+                    2.8 - 9.81 * 0.5 * (t / 16) ** 2
+                    if dt < 0
+                    else r + e * 9.81 * time * dt - 0.5 * 9.81 * dt**2
+                )
+                self.assertAlmostEqual(b.y, truth, places=10)
+                self.assertGreaterEqual(b.y, r)
+
+    def test_subframe_impulse(self):
+        for r, s, frame in product(
+            (0.25, 0.32, 0.42, 0.66), (0.25, 0.32, 0.42, 0.66), IMPACT_FRAMES
+        ):
+            series = staged_collision(r, s, frame)
+            for offset in (-0.2, -0.1, 0.1, 0.2):
+                t = frame - 1 + offset
+                a, b = sample_state(series, t, 0.79, 0.02)
+                self.assertGreaterEqual(min(a.y - r, b.y - s), 0)
+                self.assertGreaterEqual(math.hypot(a.x - b.x, a.y - b.y), r + s - 1e-8)
+                if offset < 0:
+                    seconds = t / 16
+                    self.assertAlmostEqual(
+                        a.x, -1.45 + series[0][0].vx * seconds - 0.5 * 9.81 * 0.02 * seconds**2
+                    )
+                else:
+                    self.assertGreater(b.vx - a.vx, 0)
+
     def test_floor_constrained_impact(self):
         for r, s, frame in product(
             (0.25, 0.32, 0.42, 0.66), (0.25, 0.32, 0.42, 0.66), IMPACT_FRAMES

@@ -1498,7 +1498,8 @@ twelve earlier studio clips reproduced byte for byte.
 
 ## Optional motion blur
 
-Use --motion-blur with take.py or direct.py for moves, rolls and passes.
+Use --motion-blur with take.py or direct.py for moves, rolls, passes,
+bounces and collisions.
 The renderer samples a half-frame exposure at five equally spaced midpoint
 times. It recomputes body pose, camera, light, shadows and reflections
 at those times and averages the rendered RGB before grading. This is an
@@ -1519,3 +1520,20 @@ centre labels and ranges, with 128 decoded comparison frames per size.
 Four 832×480 takes took 13.5 seconds in total for loading and rendering
 on the local GPU with blur disabled and 40.5 seconds with it enabled.
 Keep blur optional. It softens fast grain rotation visibly.
+
+For bounces and collisions each sample advances from the previous
+integer state using the existing contact solver, including the chosen
+rebound controller. This avoids drawing a straight segment across a
+bounce. The 64 samples around first floor impacts matched ballistic
+heights within 1e-10 scene units. Straight interpolation had mean
+absolute height error 0.0475 on the same samples. The four shutter
+offsets around each of 208 scheduled impacts kept spheres separated
+and above the floor. Unscheduled contact times still depend on the
+solver's finite time steps.
+
+check_shutter.py --impacts compares two collisions and two bounces,
+including a learned high rebound with a tracking camera. Full-image
+RGB error against 48 samples fell from 0.137 to 0.038 on the 0–255
+scale across 28 selected 256×256 frames. All 28 improved. The highest
+residuals occurred during tracking. Sharp and blurred exports use
+the same underlying motion and centre buffers.

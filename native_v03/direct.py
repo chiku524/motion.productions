@@ -12,7 +12,7 @@ import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from looks import apply_grade, resolve
-from motion import Ball, IMPACT_FRAMES, simulate, staged_collision
+from motion import Ball, IMPACT_FRAMES, simulate, staged_collision, sample_state
 from rebound import load_controller, predict, solve
 from surface import valid_fit
 from reflector_guard import non_spherical_metal, save_guard
@@ -287,10 +287,12 @@ def unframed(plan, controller=None, *, times=None):
     action = plan.action
     direction = -1 if action.endswith("left") else 1
     states = None
+    restitution, friction = 0.79, 0.02
     radius = plan.objects[0].radius
     if controller is not None and plan.rebound is None:
         raise ValueError("A learned controller requires an explicit rebound height")
     if action.startswith("bounces"):
+        friction = 0.012
         speed, restitution = 1.6, 0.72
         if plan.rebound is not None:
             goal = (2.8 - radius, plan.rebound, 2.9, 0.012)
@@ -299,7 +301,7 @@ def unframed(plan, controller=None, *, times=None):
             )
         states = simulate(
             [Ball(-direction * 1.45, 2.8, direction * speed, 0, radius)],
-            friction=0.012,
+            friction=friction,
             restitution=restitution,
         )
     elif action == "collides with" and (plan.impact or radius != plan.objects[1].radius):
@@ -307,8 +309,8 @@ def unframed(plan, controller=None, *, times=None):
     elif action == "collides with":
         states = simulate(
             [Ball(-1.45, radius, 1.7, 0, radius), Ball(1.45, radius, -1.7, 0, radius)],
-            restitution=0.79,
-            friction=0.02,
+            restitution=restitution,
+            friction=friction,
         )
     for i in range(plan.frames) if times is None else times:
         t = i / (plan.frames - 1)
@@ -318,7 +320,9 @@ def unframed(plan, controller=None, *, times=None):
         if states:
             objects = [
                 replace(o, center=(b.x, b.y, 0), radius=b.radius)
-                for o, b in zip(objects, states[i], strict=True)
+                for o, b in zip(
+                    objects, sample_state(states, i, restitution, friction), strict=True
+                )
             ]
         elif action.startswith("stands ") and plan.relations:
             near = 1 if plan.relations[0] == "behind" else 0
@@ -472,11 +476,11 @@ def metal_finishes(objects, reflection, roughness, shading):
 
 
 def validate_blur(plan):
-    if not plan.action.startswith(("moves", "rolls", "passes")):
-        raise ValueError("Motion blur supports moves, rolls and passes")
+    if plan.action.startswith("stands"):
+        raise ValueError("Motion blur requires a moving subject")
 
 
-def shutter_samples(plan, index, cam, count=5):
+def shutter_samples(plan, index, cam, count=5, controller=None):
     """Uniform midpoint samples over half a frame. Stay in the current cut."""
     validate_blur(plan)
     if count < 1 or count % 2 == 0:
@@ -490,16 +494,16 @@ def shutter_samples(plan, index, cam, count=5):
         if start <= index + 1:
             mode = view
     times = [index + j / (2 * count) for j in range(-(count // 2), count // 2 + 1) if j]
-    poses = unframed(replace(plan, camera=mode, cuts=()), times=times)
+    poses = unframed(replace(plan, camera=mode, cuts=()), controller, times=times)
     for t, (view, objects) in zip(times, poses, strict=True):
         yield t, replace(view, fov=cam.fov), objects
 
 
-def expose(model, plan, index, cam, center, options, count=5):
+def expose(model, plan, index, cam, center, options, count=5, controller=None):
     # Keep the primary ID, depth and visibility measurements at shutter centre.
     result = center
     total = 1
-    for t, view, cast in shutter_samples(plan, index, cam, count):
+    for t, view, cast in shutter_samples(plan, index, cam, count, controller):
         sample = render(model, view, cast, light=plan.light_at(t), **options)[0]
         result = result + sample
         total += 1
@@ -575,7 +579,7 @@ def export(
         outputs = render_sequence(model, shots, light=plan.light, **options)
     for i, ((cam, objects), (rgb, ids, depth)) in enumerate(zip(shots, outputs, strict=True)):
         if motion_blur:
-            rgb = expose(model, plan, i, cam, rgb, options)
+            rgb = expose(model, plan, i, cam, rgb, options, controller=controller)
         if buffers:
             if factor > 1:
                 # Pixel centres are between the four studio subrays. Trace them

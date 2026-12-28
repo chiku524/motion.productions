@@ -13,6 +13,14 @@ from direct import RESOLUTIONS, expose, parse, timeline, unframed
 from grain import WoodResponse, load_texture
 from learn import load_field
 from take import take
+from rebound import load_controller
+
+IMPACTS = (
+    "A small orange wooden sphere collides with a large white metal ball at frame 17",
+    "A blue metal sphere collides with a red rubber ball",
+    "A green ball bounces left",
+    "A red rubber sphere bounces right with a high rebound with a tracking camera",
+)
 
 PROMPTS = (
     "A medium orange wooden ball rolls clockwise around a large white metal cylinder",
@@ -23,14 +31,14 @@ PROMPTS = (
 
 
 @torch.inference_mode()
-def dense(weights, device):
+def dense(weights, device, prompts):
     field = load_field(weights / "edges2/geometry.pt", device)
     response = WoodResponse(
         load_texture(weights / "wood-uniform/texture.pt", device),
         load_response(weights / "relight-632-components/response.pt", device),
     )
     rows = []
-    for i, prompt in enumerate(PROMPTS):
+    for i, prompt in enumerate(prompts):
         plan = parse(prompt)
         options = dict(
             size=256,
@@ -40,16 +48,22 @@ def dense(weights, device):
             object_shadows=len(plan.objects) > 1,
             object_reflections=i < 2,
         )
-        shots = list(timeline(plan))
+        controller = (
+            load_controller(weights / "rebound-timing/controller.pt") if plan.rebound else None
+        )
+        shots = list(timeline(plan, controller))
         for frame in [2, 6, 11, 15, 16, 21, 28]:
             camera, objects = shots[frame]
             center = render(field, camera, objects, light=plan.light_at(frame), **options)[0]
-            blur = expose(field, plan, frame, camera, center, options)
+            blur = expose(field, plan, frame, camera, center, options, controller=controller)
             reference = torch.zeros_like(center)
-            mode = "tracking" if i == 3 and frame >= 16 else plan.camera
+            mode = plan.camera
+            for start, view_mode in plan.cuts:
+                if start <= frame + 1:
+                    mode = view_mode
             times = np.linspace(frame - 0.25, frame + 0.25, 48, endpoint=False) + 0.25 / 48
             for t, (view, cast) in zip(
-                times, unframed(replace(plan, camera=mode), times=times), strict=True
+                times, unframed(replace(plan, camera=mode), controller, times=times), strict=True
             ):
                 reference += (
                     render(
@@ -67,15 +81,16 @@ def dense(weights, device):
     return rows
 
 
-def run(weights, out, resolution, device):
+def run(weights, out, resolution, device, impacts=False):
+    prompts = IMPACTS if impacts else PROMPTS
     folder = out / resolution
     folder.mkdir(parents=True)
     if resolution == "256x256":
-        rows = dense(weights, device)
+        rows = dense(weights, device, prompts)
         (folder / "error.json").write_text(json.dumps(rows, indent=2))
     w, h = RESOLUTIONS[resolution]
     with io.get_writer(folder / "pairs.mp4", fps=16, quality=9, codec="libx264") as writer:
-        for i, prompt in enumerate(PROMPTS):
+        for i, prompt in enumerate(prompts):
             pair = []
             for blur in (False, True):
                 target = folder / f"{i}-{int(blur)}"
@@ -103,7 +118,7 @@ def run(weights, out, resolution, device):
         samples = []
         for n, frame in enumerate(reader):
             assert frame.shape == (h, 2 * w, 3)
-            if n % 32 == 4:
+            if n % 32 == ([16, 11, 11, 11][n // 32] if impacts else 4):
                 samples.append(frame)
         assert n == 127
         io.imwrite(folder / "review.png", np.vstack(samples))
@@ -115,4 +130,5 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--resolution", choices=RESOLUTIONS, required=True)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--impacts", action="store_true")
     run(**vars(p.parse_args()))

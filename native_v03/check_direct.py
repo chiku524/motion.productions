@@ -34,13 +34,10 @@ class LanguageChecks(unittest.TestCase):
                     self.assertEqual(view.target, cast[0].center)
         with self.assertRaises(ValueError):
             list(shutter_samples(plan, 15, camera, 4))
-        for prompt in (
-            "red ball bounces left",
-            "red ball stands still",
-            "red ball collides with blue ball",
-        ):
-            with self.assertRaisesRegex(ValueError, "Motion blur"):
-                list(shutter_samples(parse(prompt), 15, camera))
+        with self.assertRaisesRegex(ValueError, "Motion blur"):
+            list(shutter_samples(parse("red ball stands still"), 15, camera))
+        for prompt in ("red ball bounces left", "red ball collides with blue ball"):
+            self.assertEqual(len(list(shutter_samples(parse(prompt), 15, camera))), 4)
 
     def test_circle_contact(self):
         for size in ("small", "medium", "large"):

@@ -105,6 +105,19 @@ def floor_step(b, dt, g, e, mu):
         b.vy -= g * remaining
 
 
+def sample_state(states, frame, restitution, friction):
+    """Advance a copy from the preceding 16 fps state across part of a frame."""
+    if not 0 <= frame <= len(states) - 1:
+        raise IndexError(frame)
+    index = math.floor(frame)
+    fraction = frame - index
+    if not fraction:
+        return states[index]
+    return simulate(
+        states[index], frames=2, fps=16 / fraction, restitution=restitution, friction=friction
+    )[1]
+
+
 def simulate(initial, frames=32, fps=16, gravity=9.81, restitution=0.72, friction=0.05):
     if not (
         1 <= len(initial) <= 2

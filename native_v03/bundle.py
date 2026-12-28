@@ -20,6 +20,8 @@ for name in (
     "circle-series/832x480/metrics.json",
     "shutter-v1/256x256/pairs.mp4",
     "shutter-v1/256x256/error.json",
+    "shutter-impacts/256x256/error.json",
+    "shutter-impacts/256x256/pairs.mp4",
     "mirror-hold2/256x256.mp4",
     "mirror-hold2/metrics.json",
     "guard-final/front/256x256/metrics.json",
