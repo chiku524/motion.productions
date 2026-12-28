@@ -1,0 +1,73 @@
+"""Test the structured planner independently of the fitted renderer."""
+
+import unittest
+from direct import parse, timeline
+
+
+class CompositionChecks(unittest.TestCase):
+    def test_endpoints_and_rate(self):
+        cases = [
+            ("left", "centre", -1.5, 0),
+            ("centre", "right", 0, 1.5),
+            ("right", "left", 1.5, -1.5),
+        ]
+        for start, end, x0, x1 in cases:
+            for pace, n in [("slowly", 64), ("quickly", 24), ("", 32)]:
+                plan = parse(f"a small pink cylinder {pace} moves from {start} to {end}")
+                frames = list(timeline(plan))
+                self.assertEqual(len(frames), n)
+                self.assertEqual(frames[0][1][0].center, (x0, 0.25, 0))
+                self.assertEqual(frames[-1][1][0].center, (x1, 0.25, 0))
+                self.assertEqual(len({cam.fov for cam, _ in frames}), 1)
+                xs = [row[0].center[0] for _, row in frames]
+                for a, b in zip(xs, xs[1:]):
+                    self.assertAlmostEqual(b - a, (x1 - x0) / (n - 1))
+
+    def test_depth_order(self):
+        for direction in ("left to right", "right to left"):
+            plan = parse(
+                "a medium magenta cube passes behind a large white cylinder and "
+                f"in front of a blue cone from {direction}"
+            )
+            self.assertEqual(plan.relations, ("behind", "in front of"))
+            for _, (a, b, c) in timeline(plan):
+                self.assertEqual([o.identity for o in (a, b, c)], [1, 2, 3])
+                self.assertLess(a.center[2] + a.radius, b.center[2] - b.radius)
+                self.assertGreater(a.center[2] - a.radius, c.center[2] + c.radius)
+                self.assertEqual(b.center[0] < c.center[0], direction.startswith("left"))
+                self.assertEqual((a.radius, b.radius, c.radius), (0.42, 0.66, 0.62))
+
+    def test_implicit_repeat(self):
+        plan = parse("a red ball passes behind a green cube and a blue cylinder")
+        self.assertEqual(plan.relations, ("behind", "behind"))
+
+    def test_size_persists(self):
+        for suffix in (
+            "bounces left",
+            "stands still",
+            "moves right",
+            "collides with a large red sphere",
+        ):
+            for _, row in timeline(parse("large rubber blue ball " + suffix)):
+                for o in row:
+                    self.assertEqual(o.radius, 0.66)
+                    self.assertGreaterEqual(o.center[1], o.radius)
+
+    def test_invalid(self):
+        for text in (
+            "small large red ball moves left",
+            "red cube moves from centre to centre",
+            "red sphere collides with blue ball and pink ball",
+            "red cube moves right from right to left",
+            "red sphere quickly bounces left",
+            "red sphere moves",
+            "red sphere passes behind a cube",
+            "small red ball collides with a large pink ball",
+            "red ball passes behind a green sphere from left to centre",
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse(text)
+
+
+if __name__ == "__main__":
+    unittest.main()

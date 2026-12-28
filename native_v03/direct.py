@@ -28,16 +28,21 @@ FINISH = {
     "wooden": "wood",
     "glass": "glass",
 }
-NOUN = r"(?:an? )?([a-z]+(?: [a-z]+)?) (sphere|ball|cube|cylinder|cone)"
+CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
+NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,2}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
-    r"(?:(stands still|bounces left|bounces right|moves left|moves right)|(passes behind|passes in front of|collides with) "
+    r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves))"
+    r"|(passes behind|passes in front of|collides with) "
     + NOUN
-    + r")"
+    + r"(?: and (?:(behind|in front of) )?"
+    + NOUN
+    + r")?)"
 )
 GRAMMAR = re.compile(
     NOUN
-    + " "
+    + r" (?:(slowly|quickly) )?"
     + ACTION
+    + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: under light from the (left|right|centre))?(?: with (?:an? )?(fixed|tracking|orbit|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
 )
 
@@ -48,18 +53,28 @@ class Plan:
     objects: tuple
     camera: str
     light: tuple
+    anchors: tuple | None = None
+    relations: tuple = ()
+    frames: int = 32
 
 
-def subject(i, modifiers, noun):
+def subject(i, modifiers, noun, default_radius):
     words = modifiers.split()
     colors = [w for w in words if w in PALETTE]
     finishes = [w for w in words if w in FINISH]
-    if len(colors) != 1 or len(finishes) + 1 != len(words):
-        raise ValueError(f"Use one registry colour and at most one finish: {modifiers}")
+    sizes = [w for w in words if w in CONTROLS["radius"]]
+    if (
+        len(colors) != 1
+        or len(finishes) > 1
+        or len(sizes) > 1
+        or len(sizes) + len(finishes) + 1 != len(words)
+    ):
+        raise ValueError(f"Use one registry colour and at most one size and finish: {modifiers}")
     material = FINISH[finishes[0]] if finishes else "plastic"
     shape = "sphere" if noun == "ball" else noun
+    radius = CONTROLS["radius"][sizes[0]] if sizes else default_radius
     return Object(
-        i, shape, (0, 0.52, 0), 0.52, tuple(c / 255 for c in PALETTE[colors[0]]), material
+        i, shape, (0, radius, 0), radius, tuple(c / 255 for c in PALETTE[colors[0]]), material
     )
 
 
@@ -68,13 +83,45 @@ def parse(prompt):
     match = GRAMMAR.fullmatch(text)
     if not match:
         raise ValueError("Unsupported instruction. See native_v03/README.md for the grammar.")
-    m1, n1, single, pair, m2, n2, side, cam = match.groups()
-    objects = [subject(1, m1, n1)]
-    if pair:
-        objects.append(subject(2, m2, n2))
-        if all(o.material == "glass" for o in objects):
-            raise ValueError("Only one glass object is supported")
+    m1, n1, pace, single, pair, m2, n2, second, m3, n3, start, end, side, cam = match.groups()
     action = pair or single
+    passing = action.startswith("passes")
+    moving = action.startswith("moves")
+    collision = action == "collides with"
+    if pace and not (passing or moving):
+        raise ValueError("Pace applies to kinematic travel only")
+    if start and (start == end or not (passing or action == "moves")):
+        raise ValueError("Choose distinct anchors after moves or passes")
+    if action == "moves" and not start:
+        raise ValueError("Expected from ... to ... after moves")
+    if passing and start and "centre" in (start, end):
+        raise ValueError("A complete pass requires opposite edges")
+    if collision and m3:
+        raise ValueError("Collision solver supports exactly two bodies")
+    default = (
+        0.37
+        if passing
+        else 0.42
+        if moving
+        else 0.32
+        if collision
+        else 0.30
+        if action.startswith("bounces")
+        else 0.52
+    )
+    objects = [subject(1, m1, n1, default)]
+    relations = ()
+    if pair:
+        objects.append(subject(2, m2, n2, 0.32 if collision else 0.62))
+        if passing:
+            relations = (action.removeprefix("passes "),)
+        if m3:
+            objects.append(subject(3, m3, n3, 0.62))
+            relations += (second or relations[0],)
+        if sum(o.material == "glass" for o in objects) > 1:
+            raise ValueError("Only one glass object is supported")
+    if collision and objects[0].radius != objects[1].radius:
+        raise ValueError("Use equal sizes for a level head-on collision")
     if (action.startswith("bounces") or action == "collides with") and any(
         o.shape != "sphere" for o in objects
     ):
@@ -86,23 +133,34 @@ def parse(prompt):
     if pair and cam not in (None, "fixed", "tracking"):
         raise ValueError("Two-object shots support a fixed or tracking camera")
     light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or "left"], 0.75, 0.65)
-    return Plan(action, tuple(objects), cam or "fixed", light)
+    return Plan(
+        action,
+        tuple(objects),
+        cam or "fixed",
+        light,
+        (start, end) if start else None,
+        relations,
+        CONTROLS["frames"][pace or "normal"],
+    )
 
 
 def unframed(plan):
     action = plan.action
     direction = -1 if action.endswith("left") else 1
     states = None
+    radius = plan.objects[0].radius
     if action.startswith("bounces"):
-        states = simulate([Ball(-direction * 1.45, 2.8, direction * 1.6, 0, 0.3)], friction=0.012)
+        states = simulate(
+            [Ball(-direction * 1.45, 2.8, direction * 1.6, 0, radius)], friction=0.012
+        )
     elif action == "collides with":
         states = simulate(
-            [Ball(-1.45, 0.32, 1.7, 0, 0.32), Ball(1.45, 0.32, -1.7, 0, 0.32)],
+            [Ball(-1.45, radius, 1.7, 0, radius), Ball(1.45, radius, -1.7, 0, radius)],
             restitution=0.79,
             friction=0.02,
         )
-    for i in range(32):
-        t = i / 31
+    for i in range(plan.frames):
+        t = i / (plan.frames - 1)
         u = t * t * (3 - 2 * t)
         objects = list(plan.objects)
         if states:
@@ -111,17 +169,24 @@ def unframed(plan):
                 for o, b in zip(objects, states[i], strict=True)
             ]
         elif action.startswith("moves"):
-            objects[0] = replace(
-                objects[0], center=(direction * (3 * t - 1.5), 0.42, 0), radius=0.42
-            )
+            anchors = plan.anchors or (("left", "right") if direction == 1 else ("right", "left"))
+            a, b = (CONTROLS["anchor_x"][k] for k in anchors)
+            objects[0] = replace(objects[0], center=(a + (b - a) * t, radius, 0))
         elif action.startswith("passes"):
-            behind = action.endswith("behind")
-            objects[0] = replace(
-                objects[0],
-                center=((3.8 if behind else 3.0) * (t - 0.5), 0.37, -0.7 if behind else 0.7),
-                radius=0.37,
-            )
-            objects[1] = replace(objects[1], center=(0, 0.62, 0.7 if behind else -0.7), radius=0.62)
+            sign = -1 if plan.anchors == ("right", "left") else 1
+            if len(objects) == 2:
+                behind = plan.relations[0] == "behind"
+                dz = -0.7 if behind else 0.7
+                span = 1.9 if behind else 1.5
+                objects[0] = replace(objects[0], center=(sign * span * (2 * t - 1), radius, dz))
+                objects[1] = replace(objects[1], center=(0, objects[1].radius, -dz))
+            else:
+                # Name order is encounter order, even when the direction reverses.
+                objects[0] = replace(objects[0], center=(sign * 3.6 * (2 * t - 1), radius, 0))
+                for j, relation in enumerate(plan.relations, 1):
+                    z = 1.42 if relation == "behind" else -1.42
+                    x = sign * (2 * j - 3) * 1.45 * (6 - z) / 6
+                    objects[j] = replace(objects[j], center=(x, objects[j].radius, z))
         target_y = 1.5 if action.startswith("bounces") else 0.58
         eye_y = target_y + 0.58
         x = aim = 0.0
@@ -131,6 +196,11 @@ def unframed(plan):
         if mode == "tracking":
             x = aim = objects[0].center[0]
             target_y = objects[0].center[1]
+            if len(objects) == 3:
+                # A longer follow distance reduces edge stretch for the two
+                # foreground objects. Pan partly instead of translating fully.
+                z = 12.0
+                x = 0.5 * aim
         elif mode == "orbit":
             theta = (u - 0.5) * math.pi * 1.4
             x, z, eye_y = 4.2 * math.sin(theta), 4.2 * math.cos(theta), 2.25

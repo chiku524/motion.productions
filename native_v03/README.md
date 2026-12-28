@@ -104,7 +104,7 @@ python compare_motion.py ../output/native-v02/native-v02.pt ../output/native-v03
 
 Use NumPy alongside the dependencies above. These tools run locally and write
 MP4s, shot plans and evaluation data to the chosen destinations. Use new paths
-to retain previous results. direct.py outputs 32 frames at 256 × 256 and 16 fps.
+to retain previous results. direct.py defaults to 32 frames at 256 × 256 and 16 fps.
 The JSON sidecar records the camera, light, stable instance IDs, motion plan and
 visible pixel counts before encoding. Zero visible pixels can indicate occlusion.
 
@@ -256,3 +256,58 @@ position error was .32 px versus .31 px previously. On a separate 12-shot set
 (seed 63823) it was .31 px with .73 px maximum. Replay the latter by adding
 --seed 63823 --studio-response ../output/native-v03/appearance/response.pt to
 the holdout_camera.py command, using a separate output folder.
+
+## Position, duration and ordered crossings
+
+Try "A small red sphere slowly moves from left to centre" or "A small glossy
+red ball slowly passes behind a large cyan cube and in front of a large yellow
+cylinder from right to left." In the latter shot the cube is encountered first.
+Omitting the second relation repeats the first. Passes span opposite sides.
+Use a fixed or tracking camera for multiple objects. Collisions require equal radii.
+
+The local controls.json defines world radii (small, medium, large), horizontal
+anchors and durations. For moves and passes, quickly gives 24 frames and slowly
+gives 64. The simulator determines bounce and collision timing. The parser and
+path planner are deterministic. The learned fields still supply the geometry.
+
+Run from this directory, using fresh output paths as appropriate.
+
+    python check_composition.py
+    python composition_suite.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/composition --response ../output/native-v03/appearance/response.pt
+    python holdout_composition.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt ../output/native-v03/composition/held
+
+All 12 development and 16 held-out shots passed (568 and 704 decoded frames).
+For the same move the three sizes covered 608, 1,688 and 4,264 red pixels.
+Slow, default and quick motion measured 21.09, 42.85 and 57.74 pixels/s.
+Across 503 sufficiently visible held-out samples the mean horizontal deviation
+from a line joining measured endpoints was 0.169 pixels. This checks straightness
+and cannot establish absolute position by itself.
+
+## Optional colour visibility check
+
+    python observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer
+    python observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-chroma --chroma
+    python check_observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-chroma ../output/native-v03/composition/held
+    python check_observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-chroma ../output/native-v03/composition/held --previous ../output/native-v03/observer/observer.pt --seed 65291
+    python observe.py ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/composition/double_left.mp4 red ../output/native-v03/composition/observed --device cpu
+
+Each CNN trained from scratch for 2,500 steps on 768 synthetic 80 × 80 frames.
+The chroma variant adds normalised colour differences. Repeat the comparison
+with seeds 65291 through 65294 to cover 1,024 independent test draws.
+A detection requires 12 predicted pixels. We exclude 20 tiny partial masks
+from presence scoring and average intersection over union on visible targets.
+
+| Method | Mean mask IoU | Detected of 847 | False positives of 157 absent |
+|---|---:|---:|---:|
+| Cosine colour similarity | 82.37% | 840 | 28 |
+| RGB CNN | 90.08% | 835 | 20 |
+| Chroma CNN | 97.44% | 846 | 15 |
+
+On the 16 encoded high-contrast clips all three methods detected all 558
+frames with at least 24 reference pixels and stayed silent on all 132 fully
+hidden frames. Fourteen partials were excluded. The sidecar supplies reference
+counts for evaluation. The standalone observer only needs the requested
+colour and decoded native 256 × 256 video. Inspect masks.mp4 and visibility.json.
+It segments each frame independently and can confuse similar colours or join
+two objects of one colour. Use it for review only. It cannot establish identity
+after occlusion or reliably reject a shot.

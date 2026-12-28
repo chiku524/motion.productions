@@ -1,0 +1,5 @@
+{
+  "radius": {"small": 0.25, "medium": 0.42, "large": 0.66},
+  "anchor_x": {"left": -1.5, "centre": 0.0, "right": 1.5},
+  "frames": {"quickly": 24, "normal": 32, "slowly": 64}
+}
