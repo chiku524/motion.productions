@@ -1,0 +1,75 @@
+{
+  "defaults": {
+    "bright": "documentary",
+    "calm": "documentary",
+    "dark": "noir",
+    "dreamy": "golden_hour",
+    "energetic": "neon",
+    "moody": "moody"
+  },
+  "grades": {
+    "documentary": [
+      1.05,
+      0.95,
+      0.0,
+      1.0,
+      1.0
+    ],
+    "golden_hour": [
+      1.1,
+      1.2,
+      0.02,
+      0.95,
+      1.1
+    ],
+    "moody": [
+      1.25,
+      0.8,
+      -0.05,
+      1.15,
+      0.95
+    ],
+    "neon": [
+      1.2,
+      1.4,
+      0.0,
+      1.0,
+      1.15
+    ],
+    "neutral": [
+      1.0,
+      1.0,
+      0.0,
+      1.0,
+      1.0
+    ],
+    "noir": [
+      1.3,
+      0.6,
+      -0.1,
+      1.1,
+      0.9
+    ]
+  },
+  "observations": {
+    "bright": {
+      "documentary": 3,
+      "golden_hour": 4,
+      "noir": 1
+    },
+    "calm": {
+      "golden_hour": 1,
+      "neutral": 1
+    },
+    "dark": {},
+    "dreamy": {
+      "golden_hour": 2
+    },
+    "energetic": {},
+    "moody": {
+      "golden_hour": 4,
+      "neon": 1
+    }
+  },
+  "source": "motion-registries-2026-02-21.json"
+}

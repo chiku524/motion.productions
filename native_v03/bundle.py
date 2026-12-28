@@ -15,6 +15,10 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "looks-dev/grades.mp4",
+    "looks-dev/results.json",
+    "looks-512/results.json",
+    "looks-832/results.json",
     "rebound/controller.pt",
     "rebound/test-68310.json",
     "rebound-timing/controller.pt",

@@ -11,6 +11,7 @@ import numpy as np
 import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
+from looks import apply_grade, resolve
 from motion import Ball, simulate
 from rebound import load_controller, predict, solve
 from surface import valid_fit
@@ -77,6 +78,7 @@ class Plan:
     sweep: bool = False
     rebound: float | None = None
     easing: str = "linear"
+    look: dict | None = None
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -109,6 +111,7 @@ def subject(i, modifiers, noun, default_radius):
 
 def parse(prompt):
     text = " ".join(prompt.lower().strip().rstrip(".").split())
+    text, look = resolve(text)
     match = GRAMMAR.fullmatch(text)
     if not match:
         raise ValueError("Unsupported instruction. See native_v03/README.md for the grammar.")
@@ -206,6 +209,7 @@ def parse(prompt):
         bool(source),
         fraction,
         easing or "linear",
+        look,
     )
 
 
@@ -383,6 +387,8 @@ def export(
             instances.append(labels.byte())
         if factor > 1:
             rgb = rgb.view(height, factor, width, factor, 3).mean((1, 3))
+        if plan.look:
+            rgb = apply_grade(rgb, plan.look["preset"])
         frames.append(rgb)
         counts.append(torch.stack([(ids == o.identity).sum() for o in objects]))
         metadata.append(
@@ -397,7 +403,8 @@ def export(
     for row, sizes in zip(metadata, torch.stack(counts).tolist(), strict=True):
         row["visible_pixels"] = [round(n / factor**2) for n in sizes]
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
-    discoveries = {w: DISCOVERIES[w] for w in prompt.lower().split() if w in DISCOVERIES}
+    subject_text, _ = resolve(" ".join(prompt.lower().strip().rstrip(".").split()))
+    discoveries = {w: DISCOVERIES[w] for w in subject_text.split() if w in DISCOVERIES}
     if buffers:
         np.savez_compressed(
             out.with_suffix(".npz"),
@@ -412,6 +419,7 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **({"look": plan.look} if plan.look else {}),
                 **({"easing": plan.easing} if plan.easing != "linear" else {}),
                 **(
                     {

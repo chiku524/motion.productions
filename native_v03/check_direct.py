@@ -4,10 +4,39 @@ import json
 from pathlib import Path
 import unittest
 from direct import DISCOVERIES, PALETTE, parse, timeline
-from registry_snapshot import EXPORT, derive
+from registry_snapshot import EXPORT, derive, derive_looks
+from looks import LOOKS, apply_grade
+import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_mood_and_grade(self):
+        if EXPORT.exists() and (EXPORT.parents[1] / "src/creation/builder.py").exists():
+            self.assertEqual(LOOKS, derive_looks())
+        prompt = "a calm sphere moves right"
+        for mood, grade in LOOKS["defaults"].items():
+            plan = parse(f"{prompt} in a {mood} mood")
+            self.assertEqual(plan.look["preset"], grade)
+            self.assertEqual(list(timeline(plan)), list(timeline(parse(prompt))))
+            self.assertEqual(
+                parse(f"{prompt} in a {mood} mood with neutral grading").look["preset"], "neutral"
+            )
+        self.assertEqual(parse(prompt + " with golden hour grading").look["preset"], "golden_hour")
+        self.assertIsNone(parse(prompt).look)
+        for suffix in [
+            " in a fake mood",
+            " with pink grading",
+            " with moody grading with noir grading",
+        ]:
+            with self.assertRaises(ValueError):
+                parse(prompt + suffix)
+        rgb = torch.linspace(0, 1, 300).view(10, 10, 3)
+        self.assertTrue(torch.equal(rgb, apply_grade(rgb, "neutral")))
+        for preset in LOOKS["grades"]:
+            x = apply_grade(rgb, preset)
+            self.assertTrue((x >= 0).all() and (x <= 1).all())
+            self.assertTrue((x >= 0.449 * rgb).all())
+
     def test_discoveries(self):
         self.assertEqual(len(DISCOVERIES), 79)
         self.assertFalse(PALETTE.keys() & DISCOVERIES.keys())

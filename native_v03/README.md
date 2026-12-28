@@ -623,3 +623,44 @@ fully hidden frames, mean projected position error was 0.19 pixels. Maximum
 error over all frames was 0.67 pixels. The observer only receives the video
 and requested colour. The benchmark uses the camera and scripted position
 for scoring. It exercises the same family of curves used by the generator.
+
+## Mood and colour grading
+
+End a shot description with a mood or an explicit grade. For example, try
+"A coral cube moves left with a tracking camera in a dreamy mood."
+Add "with noir grading" to override the mood's default. "With neutral grading"
+restores the ungraded image. A colour such as calm in "a calm sphere" belongs
+to the subject. Only the mood suffix selects an interpretation.
+
+| Mood | Default project grade |
+|---|---|
+| bright, calm | documentary |
+| dark | noir |
+| dreamy | golden hour |
+| energetic | neon |
+| moody | moody |
+
+The local looks.json snapshot joins the semantic mood vocabulary to the
+project's tone defaults in src/creation/builder.py and contrast, saturation,
+lift, gamma and gain in src/lighting/grading.py. registry_snapshot.py verifies
+both the palette and these mappings in the source checkout. The JSON sidecar
+records the chosen preset, whether it was explicit and aggregate counts from
+the frozen interpretation registry. Those records are sparse and sometimes
+disagree. For example, bright has eight observations across three presets.
+The explicit instruction wins, followed by the project default. No prompt
+records are copied into the kit. This is deterministic interpretation.
+
+Grading affects display RGB after rendering. It leaves material colour,
+light direction, geometry, pose and visibility counts intact. The native
+studio has a dark floor. Full noir pushed 48.5–63.0% of pixels below 5 in
+all three 8-bit channels in the comparison. Blending 55% grade with 45%
+original retained shadow detail. Golden hour also uses a warm channel tint.
+
+    python check_direction.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt looks-dev --seed 69100 --resolution 256x256
+
+Repeat at 512x288 with seed 69101 and 832x480 with 69102 in new folders.
+All 18 distinct combinations passed (54 clips). Neutral overrides matched
+the original MP4 byte for byte. No graded clip had pixels below the stated
+threshold. grades.mp4 shows original, full grade applied to decoded original,
+and the adapted native export. The measurements check implementation and
+shadow retention. They cannot establish subjective mood preference.
