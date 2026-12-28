@@ -14,7 +14,7 @@ imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 This checks file digests, runs the CPU regression suites and writes a new
 graded take with two camera cuts, a depth file and an observation video in
 smoke. Use a fresh destination on each run. Omit both options for a quick
-checksum check. The v0.2 registry comparison skips outside a full checkout.
+checksum check. The v0.2 and v0.3 full registry comparisons skip outside a source checkout.
 The kit includes the derived palette and mood snapshot.
 
 ## Try a shot

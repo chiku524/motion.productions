@@ -57,12 +57,17 @@ def cpu_checks():
     ]
     for case in cases:
         print(case[0], flush=True)
-        subprocess.run(
+        result = subprocess.run(
             [sys.executable, *case],
             cwd=ROOT,
-            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        print(result.stdout, flush=True)
+        result.check_returncode()
 
 
 def replay(out):
