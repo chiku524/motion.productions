@@ -14,6 +14,15 @@ from ambient import Ambient, dense, obstruction, sphere
 
 
 class CameraChecks(unittest.TestCase):
+    def test_floor_rim(self):
+        net = Ambient().eval()
+        points = torch.tensor([[x, 0.0, 0.0] for x in (0.9999, 1.0, 1.0001, 1.005)])
+        for shape in ("cube", "cone", "cylinder"):
+            obj = Object(1, shape, (0, 1, 0), 1, (1, 1, 1))
+            exact = dense(model, shape, points - torch.tensor(obj.center), 4096, 0.917)
+            actual = obstruction(net, obj, points, model).flatten()
+            torch.testing.assert_close(actual, exact, rtol=0, atol=0.02)
+
     def test_floor_occlusion(self):
         net = Ambient().eval()
         points = torch.tensor(

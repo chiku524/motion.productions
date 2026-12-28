@@ -105,7 +105,7 @@ def validate_cast(objects):
         raise ValueError("Ambient floor occlusion requires upright opaque objects above the floor")
 
 
-def obstruction(net, obj, points):
+def obstruction(net, obj, points, field=None):
     """Fraction of diffuse skylight blocked by one upright opaque object."""
     delta = (points - points.new_tensor(obj.center)) / obj.radius
     if obj.yaw:
@@ -125,6 +125,20 @@ def obstruction(net, obj, points):
             )
             weight = (5 - extent[near]).clamp(0, 1)
             result[near] = torch.lerp(result[near], values, weight)
+            # The fitted base can clear the floor by much less than the
+            # network's minimum training gap. Resolve only a narrow band
+            # at that contact edge and feather the transition.
+            if field is not None and obj.center[1] < obj.radius * 1.08:
+                local = flat[near]
+                x, h, z = local.abs().unbind(-1)
+                radial = torch.maximum(x, z) if obj.shape == "cube" else torch.hypot(x, z)
+                width = torch.maximum((radial - 1).abs() / 0.04, (h - 1).abs() / 0.08)
+                rim = (width < 1).nonzero(as_tuple=True)[0]
+                if rim.numel():
+                    idx = near[rim]
+                    traced = dense(field, obj.shape, flat[idx], 512)
+                    blend = (2 * (1 - width[rim])).clamp(0, 1)
+                    result[idx] = torch.lerp(result[idx], traced, blend)
     return result.view(*points.shape[:-1], 1)
 
 

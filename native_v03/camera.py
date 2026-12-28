@@ -143,7 +143,7 @@ def studio_floor(
             if cache is not None and "ambient" in cache:
                 value = cache["ambient"]
             else:
-                value = obstruction(ambient, obj, p)
+                value = obstruction(ambient, obj, p, model)
                 if cache is not None:
                     cache["ambient"] = value
             loss = loss + value

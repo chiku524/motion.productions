@@ -6,7 +6,7 @@ import json
 import imageio.v2 as io
 import numpy as np
 import torch
-from ambient import obstruction, hemisphere, load_ambient
+from ambient import obstruction, hemisphere, load_ambient, dense
 from camera import Object
 from learn import load_field
 from surface import blocked_rays
@@ -65,6 +65,41 @@ def clips(weights, out, device, resolution):
 
 
 @torch.inference_mode()
+def contact(field, net, device):
+    """Probe both sides of a grounded silhouette at subpixel offsets."""
+    result = {}
+    for shape in ("cube", "cylinder", "cone"):
+        points = []
+        for h in (1.0, 1.0001, 1.001, 1.005, 1.015, 1.025):
+            obj = Object(1, shape, (0, h, 0), 1.0, (1, 1, 1))
+            angle = torch.linspace(0.001, 1.569, 37, device=device)
+            dr = torch.logspace(-6, -1.5, 25, device=device)
+            radius = 1 + torch.cat([-dr, dr])
+            coords = torch.stack([torch.cos(angle), torch.sin(angle)], 1)
+            if shape == "cube":
+                coords /= coords.amax(1, keepdim=True)
+            x, z = (radius[:, None, None] * coords).reshape(-1, 2).T
+            world = torch.stack([x, torch.zeros_like(x), z], 1)
+            target = dense(field, shape, world - world.new_tensor(obj.center), 4096, 0.917)
+            points.append(
+                torch.stack(
+                    [
+                        (obstruction(net, obj, world, f).flatten() - target).abs()
+                        for f in (None, field)
+                    ],
+                    1,
+                )
+            )
+        errors = torch.cat(points)
+        result[shape] = dict(
+            mean=errors.mean(0).tolist(),
+            p99=errors.quantile(0.99, dim=0).tolist(),
+            peak=errors.amax(0).tolist(),
+        )
+    return result
+
+
+@torch.inference_mode()
 def compare(field, net, device, seed):
     generator = torch.Generator(device=device).manual_seed(seed)
     rows = []
@@ -90,7 +125,7 @@ def compare(field, net, device, seed):
             .float()
             .mean(1)
         )
-        probs = torch.cat([obstruction(net, obj, points) for obj in objects], dim=1)
+        probs = torch.cat([obstruction(net, obj, points, field) for obj in objects], dim=1)
         estimates = dict(
             maximum=probs.amax(1), product=1 - (1 - probs).prod(1), sum=probs.sum(1).clamp_max(1)
         )
@@ -105,17 +140,15 @@ if __name__ == "__main__":
     mode = p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--seed", type=int)
     mode.add_argument("--resolution")
+    mode.add_argument("--contact", action="store_true")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = p.parse_args()
     if a.resolution:
         clips(a.weights, a.out, a.device, a.resolution)
         raise SystemExit()
-    result = compare(
-        load_field(a.weights / "edges2/geometry.pt", a.device),
-        load_ambient(a.weights / "ambient-edges/ambient.pt", a.device),
-        a.device,
-        a.seed,
-    )
+    field = load_field(a.weights / "edges2/geometry.pt", a.device)
+    net = load_ambient(a.weights / "ambient-edges/ambient.pt", a.device)
+    result = contact(field, net, a.device) if a.contact else compare(field, net, a.device, a.seed)
     print(result)
     with a.out.open("x") as f:
         json.dump(result, f, indent=2)

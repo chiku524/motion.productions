@@ -1604,7 +1604,7 @@ configuration every 500 steps. A reduced CPU run interrupted at step 500
 and resumed to 503 matched all six tensors of the uninterrupted run.
 
     python ambient.py "$W/edges2/geometry.pt" ambient-run --previous "$W/ambient-pilot/ambient.pt"
-    python check_ambient.py "$W" ambient-test.json --seed 91496
+    python check_ambient.py "$W" ambient-test.json --seed 91705
     python check_ambient.py "$W" paired --resolution 256x256
 
 The held-out test used 4,096 points per shape and 4,096 reference rays
@@ -1624,9 +1624,26 @@ can concentrate near contact edges. Peak cylinder error rose from 0.079
 to 0.087 despite its lower mean.
 
 On 24 held-out two- and three-object layouts, adding and capping the
-blocked fractions gave mean error 0.00335, compared with 0.00393 for
-independent transmission and 0.01422 for taking the maximum. Addition
+blocked fractions gave mean error 0.00372, compared with 0.00427 for
+independent transmission and 0.01512 for taking the maximum. Addition
 can double-count overlaps. For the 12 paired shots covering three sizes,
 all 384 decoded frame pairs had identical centre ranges and instance
 IDs. The effect is subtle. The comparison reel shows the original,
 ambient enabled and positive darkening amplified twelve times.
+
+### Contact edge refinement
+
+A sideways camera test exposed an error of 0.37 in estimated blocked
+fill just below a cone rim. The gap between the fitted base and floor
+can be smaller than the smallest training gap. For the narrow band
+within 4% of the radius of a base edge and within 8% of the radius of
+the ground, the renderer now blends in a 512-ray estimate. The largest
+weight is at contact. This extra work applies to cubes, cones and
+cylinders only.
+
+check_ambient.py --contact compares 11,100 locations per shape to 4,096
+rays. The grid deliberately concentrates on the boundary and includes
+both sides of the footprint. Mean absolute error on that grid fell
+from 0.0844 to 0.0012 for cubes, 0.0653 to 0.0016 for cylinders and
+0.0578 to 0.0019 for cones. The grid was used to tune the correction.
+The separate 24-layout comparison above uses seed 91705.
