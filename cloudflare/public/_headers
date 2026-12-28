@@ -1,0 +1,7 @@
+# Speed Brain skips Worker routes. Supply our own empty rules instead of
+# Cloudflare's site-wide link prefetch rule on these static assets.
+/*
+  Speculation-Rules: "/speculation-rules.json"
+
+/speculation-rules.json
+  Content-Type: application/speculationrules+json
