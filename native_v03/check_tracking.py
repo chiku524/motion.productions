@@ -17,7 +17,7 @@ from observe import estimate, trajectory, mark_center
 from observer import SphereObserver, load_observer
 
 
-def shots(seed):
+def shots(seed, truck=False):
     rng = random.Random(seed)
     colours = ["cyan", "green", "red", "magenta", "blue", "yellow"]
     rng.shuffle(colours)
@@ -25,6 +25,17 @@ def shots(seed):
         shape, other = rng.sample(["cube", "cylinder"], 2)
         finish = rng.choice(["plastic", "rubber"])
         light = rng.choice(["from the left", "from the right", "moving from right to left"])
+        if truck:
+            blocker = cue if i < 3 else "orange"
+            side = "left" if i % 2 else "right"
+            yield (
+                cue,
+                (
+                    f"a small {finish} {cue} sphere stands directly behind a medium {blocker} {shape} "
+                    f"under light {light} with a truck {side} camera"
+                ),
+            )
+            continue
         direction = "left to right" if i % 2 == 0 else "right to left"
         relation = "in front of" if i in (2, 5) else "behind"
         second = f" and behind a large {cue} {other}" if i >= 3 else ""
@@ -80,7 +91,7 @@ def run(args):
         w, h = RESOLUTIONS[label]
         rows = []
         with io.get_writer(args.out / f"{label}.mp4", fps=16, codec="libx264", quality=9) as writer:
-            for i, (cue, prompt) in enumerate(shots(args.seed)):
+            for i, (cue, prompt) in enumerate(shots(args.seed, args.truck)):
                 path = (args.existing or args.out) / f"{label}-{i}.mp4"
                 if not args.existing:
                     export(
@@ -116,6 +127,10 @@ def run(args):
                     marked[mask] = 255
                     if key == "candidate":
                         track = trajectory(mask, tracking=True)
+                        if args.truck:
+                            row["linear_fit"] = track is not None
+                            track = trajectory(mask, tracking=True, infer_easing=True)
+                            row["curve"] = track["easing"] if track else None
                         row["hidden_errors"] = []
                         row["fitted"] = track is not None
                         if track:
@@ -153,7 +168,10 @@ if __name__ == "__main__":
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resolutions", nargs="+", choices=RESOLUTIONS, default=list(RESOLUTIONS))
     p.add_argument("--existing", type=Path)
+    p.add_argument(
+        "--truck", action="store_true", help="Evaluate a camera moving past a stationary pair"
+    )
     p.add_argument("--intermediate", type=Path)
-    p.add_argument("--sphere-height", type=int, choices=(96, 144), default=144)
+    p.add_argument("--sphere-height", type=int, choices=(96, 144, 176, 192, 224, 256), default=144)
     torch.set_num_threads(4)
     run(p.parse_args())

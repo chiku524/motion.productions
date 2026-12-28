@@ -95,11 +95,14 @@ def mark_center(frame, point):
 def inspect(
     weights, clip, color, out, device, fixed_pass=False, tracking_pass=False, infer_easing=False
 ):
-    if infer_easing and not fixed_pass:
-        raise ValueError("Use --infer-easing with --fixed-pass")
+    if infer_easing and not (fixed_pass or tracking_pass):
+        raise ValueError("Use --infer-easing with --fixed-pass or --tracking-pass")
     model = load_observer(weights, device)
     if tracking_pass and (fixed_pass or not isinstance(model, SphereObserver)):
         raise ValueError("Use a sphere checkpoint alone for a tracking pass")
+    if tracking_pass and infer_easing:
+        # A stationary target behind the blocker can be only a few pixels wide.
+        model.inference_height = 192
     pass_masks = None
     if fixed_pass or tracking_pass:
         with io.get_reader(clip) as source:
@@ -158,6 +161,8 @@ def inspect(
     report = dict(color=color, fps=fps, frames=rows, fixed_pass=fixed_pass)
     if tracking_pass:
         report["tracking_pass"] = True
+        if infer_easing:
+            report["inference_height"] = model.inference_height
     if fixed_pass or tracking_pass:
         report["motion_track" if infer_easing else "linear_track"] = track
     (out / "visibility.json").write_text(json.dumps(report, indent=2))
@@ -172,13 +177,13 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument(
-        "--infer-easing", action="store_true", help="Fit linear or eased motion on a fixed pass"
+        "--infer-easing", action="store_true", help="Fit linear or eased horizontal screen motion"
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--tracking-pass",
         action="store_true",
-        help="Follow one small sphere moving horizontally with the camera",
+        help="Follow one small sphere in a moving view, including a sideways camera move",
     )
     mode.add_argument(
         "--fixed-pass", action="store_true", help="One moving subject crossing a fixed shot"

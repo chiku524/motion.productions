@@ -36,7 +36,7 @@ CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
 NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,2}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
     r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves))"
-    r"|(passes behind|passes in front of|collides with) "
+    r"|(passes behind|passes in front of|collides with|stands (?:directly )?(?:behind|in front of)) "
     + NOUN
     + r"(?: and (?:(behind|in front of) )?"
     + NOUN
@@ -163,6 +163,7 @@ def parse(prompt):
     passing = action.startswith("passes")
     moving = action.startswith("moves")
     collision = action == "collides with"
+    posed = pair is not None and action.startswith("stands ")
     if (pace or easing) and not (passing or moving):
         raise ValueError("Pace applies to kinematic travel only")
     if start and (start == end or not (passing or action == "moves")):
@@ -173,6 +174,8 @@ def parse(prompt):
         raise ValueError("A complete pass requires opposite edges")
     if collision and m3:
         raise ValueError("Collision solver supports exactly two bodies")
+    if posed and m3:
+        raise ValueError("Place exactly two stationary objects")
     default = (
         0.37
         if passing
@@ -187,9 +190,11 @@ def parse(prompt):
     objects = [subject(1, m1, n1, default)]
     relations = ()
     if pair:
-        objects.append(subject(2, m2, n2, 0.32 if collision else 0.62))
+        objects.append(subject(2, m2, n2, default if collision or posed else 0.62))
         if passing:
             relations = (action.removeprefix("passes "),)
+        if posed:
+            relations = ("behind" if action.endswith("behind") else "in front of",)
         if m3:
             objects.append(subject(3, m3, n3, 0.62))
             relations += (second or relations[0],)
@@ -211,12 +216,12 @@ def parse(prompt):
             raise ValueError("Each cut needs a later frame in this clip and a different camera")
         views.append((frame, camera))
     for _, mode in views:
-        if mode == "tracking" and action == "stands still":
+        if mode == "tracking" and action.startswith("stands "):
             raise ValueError("A tracking shot needs a moving subject")
         if mode == "orbit" and action != "stands still":
-            raise ValueError("Orbits require a stationary subject")
-        if pair and mode not in ("fixed", "tracking"):
-            raise ValueError("Multi-object shots support a fixed or tracking camera")
+            raise ValueError("Orbits require a single stationary subject")
+        if pair and not posed and mode not in ("fixed", "tracking"):
+            raise ValueError("Passes and collisions support a fixed or tracking camera")
     light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or source or "left"], 0.75, 0.65)
     return Plan(
         action,
@@ -271,6 +276,13 @@ def unframed(plan, controller=None):
                 replace(o, center=(b.x, b.y, 0), radius=b.radius)
                 for o, b in zip(objects, states[i], strict=True)
             ]
+        elif action.startswith("stands ") and plan.relations:
+            near = 1 if plan.relations[0] == "behind" else 0
+            for j, obj in enumerate(objects):
+                depth = 1.5 if j == near else -1.5
+                # Keep each subject on its own side unless alignment is explicit.
+                offset = 0 if "directly" in action else (2 * j - 1) * 1.12 * (6 - depth) / 6
+                objects[j] = replace(obj, center=(offset, obj.radius, depth))
         elif action.startswith("moves"):
             anchors = plan.anchors or (("left", "right") if direction == 1 else ("right", "left"))
             a, b = (CONTROLS["anchor_x"][k] for k in anchors)
@@ -292,6 +304,8 @@ def unframed(plan, controller=None):
                     objects[j] = replace(objects[j], center=(x, objects[j].radius, z))
         target_y = 1.5 if action.startswith("bounces") else 0.58
         eye_y = target_y + 0.58
+        if action.startswith("stands ") and plan.relations:
+            target_y = eye_y = 0.7
         x = aim = 0.0
         z = 6.0
         mode = plan.camera
@@ -312,7 +326,8 @@ def unframed(plan, controller=None):
         elif mode.startswith("pan"):
             aim = sign * (1.25 * u - 0.625)
         elif mode.startswith("truck"):
-            x = aim = sign * (1.25 * u - 0.625)
+            span = 4.8 if "directly" in action else 1.25
+            x = aim = sign * (span * u - span / 2)
         yield Camera((x, eye_y, z), (aim, target_y, 0)), objects
 
 

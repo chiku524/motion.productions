@@ -10,6 +10,38 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_stationary_pairs(self):
+        for relation in ("behind", "in front of"):
+            text = f"a large red sphere stands {relation} a large blue cube"
+            for mode in (
+                "fixed",
+                "truck left",
+                "truck right",
+                "dolly in",
+                "dolly out",
+                "pan left",
+                "pan right",
+            ):
+                rows = list(timeline(parse(text + " with a " + mode + " camera")))
+                a, b = rows[0][1]
+                self.assertLess(a.center[0], b.center[0])
+                self.assertEqual(a.center[2] < b.center[2], relation == "behind")
+                self.assertGreater(abs(a.center[2] - b.center[2]), a.radius + b.radius)
+                self.assertTrue(all(objects == [a, b] for cam, objects in rows))
+                self.assertEqual(len({cam.fov for cam, _ in rows}), 1)
+                self.assertEqual(rows[0][0] == rows[-1][0], mode == "fixed")
+            linked = text.replace("stands ", "stands directly ")
+            rows = list(
+                timeline(
+                    parse(
+                        linked + " with a truck right camera then cut to a fixed camera at frame 15"
+                    )
+                )
+            )
+            self.assertTrue(all(a.center[0] == b.center[0] == 0 for cam, (a, b) in rows))
+            self.assertNotEqual(rows[13][0].eye, rows[14][0].eye)
+            self.assertEqual(rows[14][0], rows[-1][0])
+
     def test_synchronised_views(self):
         for subject in (
             "red sphere bounces right with a low rebound",
@@ -122,6 +154,11 @@ class LanguageChecks(unittest.TestCase):
             "a red cube bounces left",
             "a brown cone collides with a blue ball",
             "red sphere stands still with a tracking camera",
+            "red ball stands behind a blue cube with a tracking camera",
+            "red ball stands behind a blue cube and a pink sphere",
+            "red sphere stands in front of a blue sphere then cut to an orbit camera at frame 13",
+            "red sphere slowly stands directly behind a blue cube",
+            "red sphere stands behind a blue cube from left to right",
             "a red ball bounces away",
             "yellow blue cube moves left",
             "a clear yellow ball moves right",

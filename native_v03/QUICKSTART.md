@@ -29,6 +29,14 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- output/native-v03/posed-256x256/review.mp4 compares sideways camera
+  travel, panning, dolly motion and alignment. Both objects stay still.
+  In output/native-v03/truck-test/256x256.mp4 compare the original frame,
+  colour mask and sphere mask. The amber cross estimates the hidden centre.
+  To replay the first shot from the archive root, run
+
+      python native_v03/observe.py output/native-v03/observer-sphere-plus/observer.pt output/native-v03/truck-test/256x256-0.mp4 red sideways --tracking-pass --infer-easing --device cpu
+
 - output/native-v03/impact-final-256x256/sizes.mp4 shows all six ordered
   pairs of different sizes. Try "A small red ball collides with a large cyan
   sphere with a tracking camera" and switch the sizes to see how the paths change.

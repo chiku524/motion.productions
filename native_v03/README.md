@@ -124,7 +124,10 @@ Use fast or studio for transmission through one glass object in a pair.
 * Camera: with a fixed camera, with a tracking camera, with an orbit camera,
   with a pan left/right camera, with a truck left/right camera, or with a
   dolly in/out camera. Tracking requires movement. Orbit requires a static
-  subject. Two-body clips allow fixed or tracking cameras only.
+  single subject. Passes and collisions allow fixed or tracking cameras only.
+  Use "stands behind" or "stands in front of" for two stationary objects.
+  These can use a fixed camera, pan, truck or dolly. Add "directly" after
+  "stands" to align them in depth.
 
 Examples:
 
@@ -263,7 +266,7 @@ Try "A small red sphere slowly moves from left to centre" or "A small glossy
 red ball slowly passes behind a large cyan cube and in front of a large yellow
 cylinder from right to left." In the latter shot the cube is encountered first.
 Omitting the second relation repeats the first. Passes span opposite sides.
-Use a fixed or tracking camera for multiple objects. A collision accepts two
+Use a fixed or tracking camera for a pass or collision. A collision accepts two
 spheres of the same or different sizes.
 
 The local controls.json defines world radii (small, medium, large), horizontal
@@ -819,3 +822,57 @@ Separation recovered 63.5–65.6% of the initial closing distance by frame 32.
 This relative measure accounts for the wider tracking view. An initial
 absolute threshold of 15% of image height rejected a correctly timed
 tracking shot. These checks use red and cyan cues in a controlled studio.
+
+## Two stationary objects and a moving camera
+
+    python direct.py ../output/native-v03/edges2/geometry.pt view.mp4 "A red sphere stands behind a cyan cube with a truck right camera" --quality studio --buffers
+    python direct.py ../output/native-v03/edges2/geometry.pt hidden.mp4 "A small red ball stands directly behind a medium red cube with a truck left camera" --quality studio --response ../output/native-v03/relight-632-components/response.pt
+    python observe.py ../output/native-v03/observer-sphere-plus/observer.pt hidden.mp4 red review --tracking-pass --infer-easing
+    python camera_demo.py ../output/native-v03/edges2/geometry.pt posed-256x256 --parallax ../output/native-v03/relight-632-components/response.pt --seed 95330 --resolution 256x256
+
+With "stands behind" or "stands in front of", the first subject starts on
+the left of the composition and the second on the right. They stay fixed in
+world space, three scene units apart in depth. "Directly" puts both on the
+centre line. A truck moves the camera sideways, covering more ground for
+aligned pairs so the rear subject can come into view. Visibility still
+depends on relative sizes. A pan turns the camera from a fixed point.
+
+Repeat the benchmark with seeds 95331 and 95332 at 512x288 and 832x480.
+In the 12 offset truck shots the nearer sphere travelled 1.667–1.700 times
+as far across the screen as the distant one. For all 18 offset shots,
+including pans and dollies, the largest horizontal error in colour centroids
+from decoded video was 0.71 pixels against the ideal projected silhouette.
+Back-projecting object pixels from all 24 depth exports gave a maximum
+surface distance below 0.00008 scene units. In the six aligned shots the
+ball disappeared for six to eight frames and reappeared on the opposite side.
+The count varies with resolution because IDs are sampled at pixel centres.
+The original twelve studio clips reproduced byte for byte.
+
+### Estimating motion while the sphere is hidden
+
+    python check_tracking.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/relight-632-components/response.pt ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/observer-sphere-plus/observer.pt truck-test --truck --seed 86452 --sphere-height 192
+
+Repeat into another folder with --existing truck-test --sphere-height 144
+to re-score the same clips. The existing weights were frozen. We chose 192
+inference rows after testing grids from 144 to 256 on earlier scenes.
+The combination --tracking-pass --infer-easing uses this grid. Ordinary
+tracking still uses 144 rows. The fit uses only video masks and tests four
+horizontal speed curves. It estimates screen position offline, without
+attributing the motion to a particular camera or object.
+
+Six fresh prompts at three resolutions tested same-colour blockers and
+orange distractors. All 18 fits selected a smooth start and stop. A linear
+fit alone failed the support test on every clip. At 192 rows the mean
+distance from the projected centre over 116 fully hidden frames was
+0.173 pixels and the largest error was below 0.411 pixels.
+
+| Observer | Visible IoU | Detected / 436 | False positives / 116 hidden | Returns / 18 | Wrong colour / 576 |
+|---|---:|---:|---:|---:|---:|
+| Chroma | 44.2% | 436 | 58 | 9 | 32 |
+| Sphere at 144 rows | 87.3% | 429 | 0 | 18 | 0 |
+| Sphere at 192 rows | 90.2% | 433 | 0 | 18 | 0 |
+
+The 24 frames with 1–23 reference pixels are excluded from presence scoring.
+The three misses at 192 rows came from one prompt. The test covers a single
+small sphere, one cube or cylinder, and a camera translating at constant
+height. Keep using the ordinary tracking mode for a camera following a ball.

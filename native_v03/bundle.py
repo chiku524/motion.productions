@@ -15,6 +15,14 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "posed-256x256/review.mp4",
+    "posed-256x256/results.json",
+    "posed-512x288/results.json",
+    "posed-832x480/results.json",
+    "truck-test/256x256.mp4",
+    "truck-test/256x256-0.mp4",
+    "truck-test/metrics.json",
+    "truck-test144/metrics.json",
     "impact-final-256x256/sizes.mp4",
     "impact-final-256x256/sizes.json",
     "impact-final-512x288/sizes.json",

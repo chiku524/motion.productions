@@ -9,6 +9,18 @@ from observer import Observer, SphereObserver, publish
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_truck_occlusion(self):
+        t = np.linspace(0, 1, 32)
+        x = 186 - 116 * (3 * t * t - 2 * t**3)
+        masks = np.zeros((32, 256, 256), dtype=bool)
+        for i, centre in enumerate(x.round().astype(int)):
+            if not 12 <= i <= 19:
+                masks[i, 100:110, centre - 5 : centre + 5] = True
+        track = trajectory(masks, tracking=True, infer_easing=True)
+        self.assertEqual(track["easing"], "start and stop")
+        np.testing.assert_allclose(np.array(track["fit_xy"])[12:20, 0], x[12:20], atol=0.5)
+        self.assertFalse(masks[12:20].any())
+
     def test_wide_frames(self):
         model = SphereObserver().eval()
         for w, h in ((256, 256), (512, 288), (832, 480)):
