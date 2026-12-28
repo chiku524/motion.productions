@@ -9,8 +9,44 @@ import numpy as np
 import torch
 from observer import COLORS, SphereObserver, load_observer, rgb
 from direct import RESOLUTIONS, progress
+from looks import LOOKS, apply_grade
 
 SHAPES = {(h, w, 3) for w, h in RESOLUTIONS.values()}
+
+
+@torch.inference_mode()
+def compensate(video, preset, device):
+    """Estimate pre-grade RGB for analysis, keeping decoded display frames intact."""
+    if preset is None or preset == "neutral":
+        return video
+    if preset not in LOOKS["grades"]:
+        raise ValueError("Unknown native grade")
+    # Invert the actual blended grade including saturation and clipping. Work
+    # on unique RGB triplets to keep CPU replay affordable for studio footage.
+    frames = np.asarray(video)
+    if frames.dtype != np.uint8 or frames.ndim != 4 or frames.shape[-1] != 3:
+        raise ValueError("Expected 8-bit RGB frames")
+    block_frames = max(1, 4_194_304 // max(1, frames.shape[1] * frames.shape[2]))
+    if len(frames) > block_frames:
+        output = np.empty_like(frames)
+        for start in range(0, len(frames), block_frames):
+            block = slice(start, start + block_frames)
+            output[block] = compensate(frames[block], preset, device)
+        return output
+    packed = frames[..., 0].astype(np.int32)
+    packed = packed * 256 + frames[..., 1]
+    packed = packed * 256 + frames[..., 2]
+    values, index = np.unique(packed, return_inverse=True)
+    colours = ((values[:, None] >> [16, 8, 0]) & 255).astype(np.uint8)
+    table = np.empty_like(colours)
+    for start in range(0, len(values), 262144):
+        block = slice(start, start + 262144)
+        observed = torch.tensor(colours[block], device=device, dtype=torch.float32) / 255
+        x = observed
+        for _ in range(16):
+            x = (x + 0.7 * (observed - apply_grade(x, preset))).clamp(0, 1)
+        table[block] = x.mul(255).round().byte().cpu().numpy()
+    return table[index.reshape(packed.shape)]
 
 
 @torch.inference_mode()
@@ -132,6 +168,7 @@ def inspect(
     tracking_pass=False,
     infer_easing=False,
     verifier=None,
+    grade=None,
 ):
     if verifier and not tracking_pass:
         raise ValueError("The sphere colour verifier requires --tracking-pass")
@@ -153,19 +190,20 @@ def inspect(
                 sample.append(image)
         if len(sample) < 3:
             raise ValueError("A pass requires at least three frames")
+        analysis = compensate(np.asarray(sample), grade, device)
         pass_masks = (
-            moving_pixels(np.asarray(sample))
+            moving_pixels(analysis)
             if fixed_pass
             else np.ones((len(sample), *sample[0].shape[:2]), dtype=bool)
         )
         for i in range(0, len(sample), 8):
-            pass_masks[i : i + 8] &= estimate(model, sample[i : i + 8], color)
+            pass_masks[i : i + 8] &= estimate(model, analysis[i : i + 8], color)
         if verifier:
             judge = load_observer(verifier, device)
             if not isinstance(judge, SphereObserver):
                 raise ValueError("Expected a sphere observer for colour verification")
             judge.inference_height = model.inference_height
-            counts = colour_support(judge, np.asarray(sample))
+            counts = colour_support(judge, analysis)
             selected = select_colour(counts, len(sample))
             if selected != color:
                 pass_masks.fill(False)
@@ -181,7 +219,7 @@ def inspect(
 
             def flush():
                 masks = (
-                    estimate(model, list(frames), color)
+                    estimate(model, compensate(list(frames), grade, device), color)
                     if pass_masks is None
                     else pass_masks[len(rows) : len(rows) + len(frames)]
                 )
@@ -208,6 +246,8 @@ def inspect(
             if frames:
                 flush()
     report = dict(color=color, fps=fps, frames=rows, fixed_pass=fixed_pass)
+    if grade:
+        report["analysis_grade"] = grade
     if tracking_pass:
         report["tracking_pass"] = True
         if verifier:
@@ -229,6 +269,11 @@ if __name__ == "__main__":
     parser.add_argument("color", choices=COLORS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--grade",
+        choices=LOOKS["grades"],
+        help="Known native grade to compensate during analysis only",
+    )
     parser.add_argument(
         "--verifier",
         type=Path,

@@ -262,6 +262,76 @@ def audit_palette(args):
         (args.out / "palette.json").write_text(json.dumps(report, indent=2))
 
 
+def audit_grades(args):
+    """Compare decoded frames of the same action with and without a known grade."""
+    from looks import LOOKS
+    from observe import colour_support, select_colour, compensate
+
+    field = load_field(args.geometry, args.device)
+    response = load_response(args.response, args.device)
+    detector = load_observer(args.prior, args.device)
+    judge = load_observer(args.candidate, args.device)
+    args.out.mkdir(parents=True, exist_ok=False)
+    rows = []
+    for label in args.resolutions:
+        presets = ["neutral", "noir"]
+        if label == "256x256":
+            presets.extend(g for g in LOOKS["grades"] if g not in presets)
+        with io.get_writer(args.out / f"{label}.mp4", fps=16, codec="libx264", quality=9) as writer:
+            for i, (cue, prompt) in enumerate(palette_shots(args.seed)):
+                judge.inference_height = detector.inference_height = (
+                    192 if "truck" in prompt else 144
+                )
+                for preset in presets:
+                    text = prompt + " with " + preset.replace("_", " ") + " grading"
+                    clip = (args.existing or args.out) / f"{label}-{i}-{preset}.mp4"
+                    if not args.existing:
+                        export(
+                            field,
+                            text,
+                            clip,
+                            response=response,
+                            quality="studio",
+                            object_shadows=True,
+                            buffers=preset == "neutral",
+                            resolution=label,
+                        )
+                    meta = json.loads(clip.with_suffix(".json").read_text())
+                    assert meta["prompt"] == text and meta["look"]["preset"] == preset
+                    video = np.asarray(io.mimread(clip))
+                    assert video.shape == (32, *reversed(RESOLUTIONS[label]), 3)
+                    if preset == "neutral":
+                        with np.load(clip.with_suffix(".npz"), allow_pickle=False) as data:
+                            ids = data["instance_id"]
+                        truth = (ids == 1) & (cue is not None)
+                        base = video
+                        states = meta["frames"]
+                    assert states == meta["frames"]
+                    row = dict(resolution=label, case=i, prompt=text, grade=preset, expected=cue)
+                    corrected = compensate(video, preset, args.device)
+                    samples = dict(raw=video, corrected=corrected)
+                    if preset == "noir":
+                        samples["wrong"] = compensate(video, "neon", args.device)
+                    for key, frames in samples.items():
+                        counts = colour_support(judge, frames)
+                        pick = select_colour(counts, len(video))
+                        score = dict(
+                            selected=pick,
+                            mae=float(
+                                np.abs(frames[ids > 0].astype(np.int16) - base[ids > 0]).mean()
+                            ),
+                        )
+                        if cue:
+                            score.update(metrics(estimate(detector, frames, cue), truth))
+                        row[key] = score
+                    if preset == "noir":
+                        for panels in zip(base, video, corrected, strict=True):
+                            writer.append_data(np.hstack(panels))
+                    rows.append(row)
+                print(label, i, cue, flush=True)
+                (args.out / "grades.json").write_text(json.dumps(rows, indent=2))
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for name in ("geometry", "response", "prior", "candidate", "out"):
@@ -272,6 +342,11 @@ if __name__ == "__main__":
     p.add_argument("--existing", type=Path)
     group = p.add_mutually_exclusive_group()
     group.add_argument(
+        "--grades",
+        action="store_true",
+        help="Measure grade compensation with matched native renders",
+    )
+    group.add_argument(
         "--palette", action="store_true", help="Audit all sphere cues and two no-sphere controls"
     )
     group.add_argument(
@@ -281,7 +356,9 @@ if __name__ == "__main__":
     p.add_argument("--sphere-height", type=int, choices=(96, 144, 176, 192, 224, 256), default=144)
     torch.set_num_threads(4)
     args = p.parse_args()
-    if args.palette:
+    if args.grades:
+        audit_grades(args)
+    elif args.palette:
         audit_palette(args)
     else:
         run(args)

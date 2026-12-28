@@ -941,3 +941,50 @@ ambiguous colours. Reusing resized inputs preserved all 858 per-clip cue
 counts for both models. Median extra GPU time for the eleven verifier
 queries on a decoded clip was 119, 226 and 218 ms respectively. These local
 measurements include input transfer and exclude video decoding and writing.
+
+## Verifying colour in graded native footage
+
+    python observe.py ../output/native-v03/observer-sphere-plus/observer.pt ../output/native-v03/grade-hold/256x256-0-noir.mp4 cyan review --tracking-pass --infer-easing --verifier ../output/native-v03/observer-hard-pilot/observer.pt --grade noir
+    python check_tracking.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/relight-632-components/response.pt ../output/native-v03/observer-sphere-plus/observer.pt ../output/native-v03/observer-hard-pilot/observer.pt grade-hold --grades --seed 88105
+
+Use --grade only when the native preset is known. The names are neutral,
+documentary, golden_hour, moody, neon and noir. The observer never reads the
+shot plan. It estimates the pre-grade colour of each distinct RGB triplet by
+reapplying the known 55% blend and correcting the residual 16 times. Both
+the mask and the optional verifier use those estimated colours. The display
+retains the graded footage and visibility.json records the requested preset
+as analysis_grade. The estimate cannot recover information lost to compression.
+
+In development we also trained a separate 5,000-step sphere verifier from
+scratch, alternating ungraded batches with the five non-neutral presets.
+Both verifiers matched 76 of 78 expected selections. The new model turned
+a cyan abstention into a teal selection and still confused magenta and
+purple. We kept the earlier weights. A CPU check on 43,815 random 8-bit
+colours per grade recovered each channel within one level before video encoding.
+
+For the fresh comparison we rendered 11 sphere prompts and two negative
+controls, each for 32 frames. All six grades ran at 256×256 and the neutral
+and noir pair also ran at 512×288 and 832×480. Each graded clip matched the
+neutral frame metadata. The comparison video shows the decoded neutral,
+decoded noir and compensated analysis images from left to right.
+
+| Noir input, all three sizes | Expected selections / 39 | Foreground error / 255 | Visible mask IoU |
+|---|---:|---:|---:|
+| As decoded | 33 | 19.21 | 87.04% |
+| Compensate noir | 39 | 1.21 | 89.90% |
+| Incorrectly compensate neon | 32 | 31.39 | 82.48% |
+
+Selections include six no-sphere controls. The original six misses were
+five abstentions and one purple selection for magenta. Error measures the
+mean absolute difference from the decoded neutral clip over visible object
+pixels, weighting clips equally. IoU evaluates the requested colour mask
+before the verifier can suppress it. The compensated mask detected 790 of
+796 visible frames and stayed empty by the detection threshold for all
+236 hidden frames. At 832×480 the median extra cost for compensation was
+0.57 seconds per decoded clip on this machine.
+
+Across the other four non-neutral grades, all 52 selections already matched.
+Compensation reduced average foreground colour error for each preset, but
+mask overlap improved slightly for some and declined slightly for others.
+Use it for known noir shots. Keep it off by default. The controls are
+synthetic and the same subjects recur at different sizes and grades.

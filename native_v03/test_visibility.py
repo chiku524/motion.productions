@@ -6,11 +6,36 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 import numpy as np
 import torch
-from observe import moving_pixels, trajectory, mark_center, select_colour, colour_support, estimate
+from observe import (
+    moving_pixels,
+    trajectory,
+    mark_center,
+    select_colour,
+    colour_support,
+    estimate,
+    compensate,
+)
+from looks import LOOKS, apply_grade
 from observer import COLORS, Observer, SphereObserver, nearest_colours, rgb, publish, train
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_known_grade(self):
+        original = torch.randint(
+            256, (3, 127, 115, 3), generator=torch.Generator().manual_seed(987)
+        )
+        for preset in LOOKS["grades"]:
+            encoded = apply_grade(original.float() / 255, preset).mul(255).round().byte().numpy()
+            saved = encoded.copy()
+            recovered = compensate(encoded, preset, "cpu")
+            np.testing.assert_array_equal(encoded, saved)
+            np.testing.assert_allclose(recovered, original.numpy(), atol=1)
+        self.assertIs(compensate(saved, None, "cpu"), saved)
+        with self.assertRaisesRegex(ValueError, "grade"):
+            compensate(saved, "unfamiliar", "cpu")
+        with self.assertRaisesRegex(ValueError, "8-bit"):
+            compensate(saved.astype(float), "noir", "cpu")
+
     def test_training_guard(self):
         with TemporaryDirectory() as work:
             folder = Path(work)

@@ -29,6 +29,13 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- output/native-v03/grade-hold/256x256.mp4 shows neutral, noir and
+  reconstructed analysis frames. When you know the exact native grade,
+  supply it to the observer. The review keeps the original footage on the left.
+  Omit --grade when the preset is unknown. To try the noir example, run
+
+      python native_v03/observe.py output/native-v03/observer-sphere-plus/observer.pt output/native-v03/grade-hold/256x256-0-noir.mp4 cyan restored --tracking-pass --infer-easing --grade noir --verifier output/native-v03/observer-hard-pilot/observer.pt --device cpu
+
 - output/native-v03/palette-final/256x256.mp4 compares masks for similar
   colours. The four panels show input, an incorrect query with the original
   observer, the same query after training with similar colours, and the

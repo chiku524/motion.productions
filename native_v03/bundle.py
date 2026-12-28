@@ -15,6 +15,9 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "grade-hold/grades.json",
+    "grade-hold/256x256.mp4",
+    "grade-hold/256x256-0-noir.mp4",
     "observer-hard-pilot/observer.pt",
     "palette-final/256x256-1.mp4",
     "palette-final/256x256.mp4",
