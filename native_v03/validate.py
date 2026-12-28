@@ -7,10 +7,10 @@ import math
 import imageio.v2 as io
 import torch
 from geometry import SHAPES, rays, rotation, view
-from learn import Field
+from learn import load_field
 
 
-def learned_view(model, index, yaw, pitch, size, device):
+def learned_view(model, index, yaw, pitch, size, device, refine=True):
     o, d = rays(size, device)
     rot = rotation(yaw, pitch, device)
     origin, ray = o @ rot, d @ rot
@@ -23,6 +23,24 @@ def learned_view(model, index, yaw, pitch, size, device):
     inside = values <= 0
     mask = inside.any(-1)
     hi = times[inside.float().argmax(-1)]
+    if refine:
+        # Thin edges can fit entirely between two coarse samples. Subdivide near
+        # each ray's minimum before declaring it a miss.
+        minimum, slot = values.min(-1)
+        t = times[slot]
+        step = times[1] - times[0]
+        for _ in range(7):
+            step = step * 0.5
+            left = field(origin + ray * (t - step)[..., None])
+            right = field(origin + ray * (t + step)[..., None])
+            t = torch.where(
+                torch.minimum(left, right) < minimum,
+                torch.where(left < right, t - step, t + step),
+                t,
+            )
+            minimum = torch.minimum(minimum, torch.minimum(left, right))
+        hi = torch.where(mask, hi, t)
+        mask = mask | (minimum <= 0)
     lo = hi - (times[1] - times[0])
     for _ in range(8):
         mid = (lo + hi) * 0.5
@@ -45,19 +63,27 @@ def shade(m, z, n):
 
 
 @torch.inference_mode()
-def validate(out, device):
-    model = Field().to(device)
-    model.load_state_dict(torch.load(out / "geometry.pt", map_location="cpu", weights_only=True))
-    model.eval()
+def validate(out, device, holdout=False, coarse=False):
+    model = load_field(out / "geometry.pt", device)
+    if coarse:
+        out = out / "coarse"
+        out.mkdir(exist_ok=True)
+    if holdout:
+        out = out / "holdout"
+        out.mkdir(exist_ok=True)
+        angles = torch.rand(24, 2, generator=torch.Generator().manual_seed(67220)).tolist()
     stats = {name: [] for name in SHAPES}
     frames = []
     for i in range(24):
         yaw = 2 * math.pi * i / 24 + 0.11
         pitch = 0.54 * math.cos(yaw)
+        if holdout:
+            u, v = angles[i]
+            yaw, pitch = 2 * math.pi * u, (v - 0.5) * 2.2
         tiles = []
         for j, name in enumerate(SHAPES):
             a = view(name, yaw, pitch, 96, device)
-            b = learned_view(model, j, yaw, pitch, 96, device)
+            b = learned_view(model, j, yaw, pitch, 96, device, refine=not coarse)
             both = a[0] & b[0]
             iou = both.sum() / (a[0] | b[0]).sum()
             error = (a[1] - b[1]).abs()[both].mean()
@@ -80,6 +106,8 @@ def validate(out, device):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
+    p.add_argument("--holdout", action="store_true")
+    p.add_argument("--coarse", action="store_true")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     torch.set_num_threads(4)
     validate(**vars(p.parse_args()))
