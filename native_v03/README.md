@@ -361,3 +361,30 @@ On hidden frames the fitted position differed from the projected object
 centre by 0.62 px on average in the first group and 0.29 px in the second.
 These are estimates under a constant velocity assumption. They do not
 demonstrate learned identity or direct observation behind opaque objects.
+
+## Reusing fixed surfaces
+
+Direct exports now reuse hits, opaque colour and ground shadow factors only
+for unchanged opaque objects in a fixed camera take in fast or studio mode.
+The cache ends with the take. Visibility is resolved anew at every frame
+and refracted views are recomputed. Export reads back counts together to
+avoid waiting for the GPU once per object per frame.
+
+    python check_sequence.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt timing.json
+
+On the local RTX 5060 Ti this checks exact RGB, instance ID and depth equality
+against independent rendering on five 32-frame shots. Then it measures four
+synchronised passes per method in alternating order. Median studio render
+times in ms/frame exclude encoding and downsampling.
+
+| Shot | Independent | Sequence |
+|---|---:|---:|
+| Moving sphere | 5.46 | 5.15 |
+| One fixed opaque blocker | 10.94 | 5.16 |
+| Two fixed opaque blockers | 17.85 | 5.26 |
+| Glass blocker | 14.44 | 14.96 |
+| Tracking camera | 12.55 | 12.43 |
+
+Expect the largest gains with stationary opaque objects. The 12 development
+and 16 held-out composition clips, JSON sidecars and four review and metrics
+files reproduced byte for byte on the same machine.

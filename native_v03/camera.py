@@ -81,7 +81,7 @@ def intersect(model, entity, eye, direction):
     return mask, hi * entity.radius, p, normal
 
 
-def studio_floor(eye, direction, objects, model=None, key=None):
+def studio_floor(eye, direction, objects, model=None, key=None, static=None):
     # Intersect world-space floor; sky rays have an infinite range.
     depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
     p = eye + direction * depth[..., None]
@@ -92,7 +92,13 @@ def studio_floor(eye, direction, objects, model=None, key=None):
     for obj in objects:
         px, py, pz = obj.center
         if model is not None:
-            floor = floor * soft_visibility(model, obj, p, key)
+            if not static or obj.identity not in static:
+                floor = floor * soft_visibility(model, obj, p, key)
+            else:
+                layer = static[obj.identity]
+                if "shadow" not in layer:
+                    layer["shadow"] = soft_visibility(model, obj, p, key)
+                floor = floor * layer["shadow"]
             continue
         spread = max(0.05, py - obj.radius)
         r2 = ((x - px - 0.22 * spread) ** 2 + (z - pz + 0.12 * spread) ** 2) / (
@@ -150,7 +156,28 @@ def glass_layer(model, obj, objects, entry, n, d, key, response):
     return torch.lerp(through * tint, reflected, fresnel) + 0.85 * shine
 
 
-@torch.inference_mode()
+def render_sequence(model, frames, size, light, *, response=None, fast=False, shadows=False):
+    """Reuse only fixed opaque surfaces for the lifetime of one fixed-camera shot."""
+    frames = list(frames)
+    static = {}
+    if fast and frames and all(cam == frames[0][0] for cam, _ in frames):
+        for obj in frames[0][1]:
+            if obj.material != "glass" and all(obj in cast for _, cast in frames):
+                static[obj.identity] = {}
+    for cam, objects in frames:
+        yield _render(
+            model,
+            cam,
+            objects,
+            size,
+            light,
+            response=response,
+            fast=fast,
+            shadows=shadows,
+            static=static,
+        )
+
+
 def render(
     model,
     camera,
@@ -161,6 +188,24 @@ def render(
     response=None,
     fast=False,
     shadows=False,
+):
+    return _render(
+        model, camera, objects, size, light, response=response, fast=fast, shadows=shadows
+    )
+
+
+@torch.inference_mode()
+def _render(
+    model,
+    camera,
+    objects,
+    size=256,
+    light=(-0.58, 0.79, 0.64),
+    *,
+    response=None,
+    fast=False,
+    shadows=False,
+    static=None,
 ):
     if not isinstance(model, PiecewiseField):
         raise ValueError("Use the fitted piecewise checkpoint")
@@ -175,16 +220,22 @@ def render(
     key = normalize(eye.new_tensor(light), dim=0)
     if shadows and light[1] <= 0:
         raise ValueError("The key must be above the ground for shadows")
-    rgb, depth = studio_floor(eye, d, objects, model if shadows else None, key)
+    rgb, depth = studio_floor(eye, d, objects, model if shadows else None, key, static)
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:
-        mask, t, p, n = (fitted_hit if fast else intersect)(model, obj, eye, d)
-        visible = mask & (t < depth)
-        world = eye + d * t[..., None]
-        if fast and obj.material == "glass":
-            lit = glass_layer(model, obj, objects, world, n, d, key, response)
+        cached = static.get(obj.identity) if static else None
+        if cached is not None and "surface" in cached:
+            mask, t, lit = cached["surface"]
         else:
-            lit = shade_surface(obj, world, p, n, d, key, response)
+            mask, t, p, n = (fitted_hit if fast else intersect)(model, obj, eye, d)
+            world = eye + d * t[..., None]
+            if fast and obj.material == "glass":
+                lit = glass_layer(model, obj, objects, world, n, d, key, response)
+            else:
+                lit = shade_surface(obj, world, p, n, d, key, response)
+            if cached is not None:
+                cached["surface"] = (mask, t, lit)
+        visible = mask & (t < depth)
         rgb = torch.where(visible[..., None], lit, rgb)
         ids = torch.where(visible, obj.identity, ids)
         depth = torch.where(visible, t, depth)

@@ -9,7 +9,7 @@ import re
 import imageio.v2 as io
 import numpy as np
 import torch
-from camera import Camera, Object, render
+from camera import Camera, Object, render_sequence
 from learn import load_field
 from motion import Ball, simulate
 from surface import valid_fit
@@ -255,29 +255,32 @@ def export(model, prompt, out, *, response=None, quality="baseline"):
     factor = 2 if quality == "studio" else 1
     frames = []
     metadata = []
-    for cam, objects in timeline(plan):
-        rgb, ids, _ = render(
-            model,
-            cam,
-            objects,
-            size=256 * factor,
-            light=plan.light,
-            response=response,
-            fast=quality != "baseline",
-            shadows=quality == "studio",
-        )
+    shots = list(timeline(plan))
+    counts = []
+    outputs = render_sequence(
+        model,
+        shots,
+        size=256 * factor,
+        light=plan.light,
+        response=response,
+        fast=quality != "baseline",
+        shadows=quality == "studio",
+    )
+    for (cam, objects), (rgb, ids, _) in zip(shots, outputs, strict=True):
         if factor > 1:
             rgb = rgb.view(256, factor, 256, factor, 3).mean((1, 3))
         frames.append(rgb)
+        counts.append(torch.stack([(ids == o.identity).sum() for o in objects]))
         metadata.append(
             dict(
                 camera=asdict(cam),
                 objects=[asdict(o) for o in objects],
-                visible_pixels=[round(int((ids == o.identity).sum()) / factor**2) for o in objects],
             )
         )
     out.parent.mkdir(exist_ok=True, parents=True)
     video = torch.stack(frames).mul(255).round().byte().cpu().numpy()
+    for row, sizes in zip(metadata, torch.stack(counts).tolist(), strict=True):
+        row["visible_pixels"] = [round(n / factor**2) for n in sizes]
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
     out.with_suffix(".json").write_text(
         json.dumps(
