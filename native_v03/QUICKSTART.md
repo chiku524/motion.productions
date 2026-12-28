@@ -37,6 +37,8 @@ fully visible subject crossing horizontally with a fixed camera.
 The result reports direction, easing and the estimated pause. A null
 timing means insufficient evidence. A null pause inside a timing result
 means the fit favours uninterrupted travel.
+The estimator checks floor stability before fitting. A moving camera,
+a cut or a floor without enough visible detail can prevent a fit.
 
 ## Verify the kit
 

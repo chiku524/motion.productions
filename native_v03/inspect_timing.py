@@ -73,6 +73,24 @@ def fit(masks):
     )
 
 
+def floor_stability(video):
+    """Minimum per-frame median similarity of the visible native floor band."""
+    n, h, _, _ = video.shape
+    strip = video[:, int(0.85 * h) :].mean(3, dtype=np.float32)
+    strip -= strip.mean(2, keepdims=True)
+    detail = np.clip(strip, -10, 10).reshape(n, -1)
+    detail /= np.maximum(np.linalg.norm(detail, axis=1, keepdims=True), 1e-5)
+    # Checking every frame catches cuts even at the very end of the shot.
+    return float(np.min(np.median(detail @ detail.T, axis=0)))
+
+
+def inspect(model, video):
+    stability = floor_stability(video)
+    if stability < 0.8:
+        return dict(timing=None, floor_stability=stability, reason="Unstable or unclear floor")
+    return dict(timing=fit(classify(model, video) > 0), floor_stability=stability)
+
+
 def read(clip):
     frames = []
     with io.get_reader(clip) as reader:
@@ -94,4 +112,4 @@ if __name__ == "__main__":
     torch.set_num_threads(4)
     frames = read(args.clip)
     model = load_shapes(args.weights, args.device)
-    print(json.dumps(dict(timing=fit(classify(model, frames) > 0)), indent=2))
+    print(json.dumps(inspect(model, frames), indent=2))

@@ -2430,3 +2430,16 @@ check_pause.py. It still reported apparent leftward travel in three
 uninterrupted truck shots, so a fixed camera remains a prerequisite.
 In timing-validation compare.mp4, orange marks fitted horizontal
 position and a teal strip marks frames classified as paused.
+
+### Screen for camera movement
+
+    python check_floor_stability.py ../../output/native-v03 new-camera-test --resolution 256x256 512x288 832x480
+
+Before fitting, inspect_timing now compares floor detail across frames
+in the bottom 15% of the video. It removes mean brightness by row and
+requires every frame to reach median cosine similarity of at least 0.8
+against the clip. This also catches a cut on the last frame.
+Six new pairs at three sizes preserved all 18 fixed-camera fits and
+reduced accepted moving or edited shots from seven of 18 to zero.
+The check can reject a static view if a shadow or subject covers the
+floor or the floor lacks texture. It cannot prove the camera was fixed.

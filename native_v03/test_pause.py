@@ -6,10 +6,19 @@ import unittest
 import numpy as np
 from direct import parse, shutter_samples, timeline, unframed
 from take import check_plan
-from inspect_timing import fit
+from inspect_timing import fit, floor_stability, inspect
 
 
 class PauseTests(unittest.TestCase):
+    def test_floor_cut(self):
+        video = np.zeros((24, 96, 96, 3), dtype=np.uint8)
+        self.assertIsNone(inspect(None, video)["timing"])
+        video[:, -14:, ::2] = 60
+        video[-1] += 20
+        self.assertGreater(floor_stability(video), 0.99)
+        video[-1] = video[-1, :, ::-1].copy()
+        self.assertIsNone(inspect(None, video)["timing"])
+
     def test_timing_fit(self):
         for pace in ("quickly ", "", "slowly "):
             for hold in ("", " pausing from frame 10 to 16"):

@@ -9,8 +9,8 @@ import numpy as np
 import torch
 
 from direct import RESOLUTIONS, parse
-from inspect_timing import fit, read
-from shape_net import classify, load_shapes
+from inspect_timing import inspect, read
+from shape_net import load_shapes
 from take import take
 
 
@@ -55,8 +55,7 @@ def run(root, out, res, device, boundaries=False):
                 prompt = travel + hold + stage
                 take(prompt, folder, weights=root, device=device, resolution=res)
                 frames = read(folder / "take.mp4")
-                masks = classify(model, frames) > 0
-                prediction = fit(masks)
+                prediction = inspect(model, frames)["timing"]
                 plan = parse(prompt)
                 direction = (
                     "left"
