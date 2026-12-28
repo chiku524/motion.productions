@@ -664,3 +664,24 @@ the original MP4 byte for byte. No graded clip had pixels below the stated
 threshold. grades.mp4 shows original, full grade applied to decoded original,
 and the adapted native export. The measurements check implementation and
 shadow retention. They cannot establish subjective mood preference.
+
+## Cutting between camera views
+
+    python direct.py ../output/native-v03/edges2/geometry.pt edit.mp4 "A blue ball bounces right with a low rebound then cut to a tracking camera at frame 12 then cut to a fixed camera at frame 24 in a bright mood." --quality studio --response ../output/native-v03/appearance/response.pt --buffers
+    python check_direction.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt cuts-256 --cuts --seed 69200 --resolution 256x256
+
+The first view is fixed unless specified. Each "then cut to" names a camera
+and the first frame seen from that camera, counting from one. The second
+view in the example contributes frames 12 through 23. Use increasing frame
+numbers within the take. Camera eligibility is checked for every view.
+Each camera follows the entire action clock, so cutting back resumes that
+camera at the current instant. The motion, lighting and grade stay continuous.
+The JSON camera_schedule uses the same frame numbers as the prompt. This
+supports hard cuts within one action. It does not join unrelated scenes.
+
+Repeat with seed 69201 at 512x288 and 69202 at 832x480. Each run tests six
+edited clips with two cuts each against twelve independently rendered full
+views. Across the 18 edits, all 576 frames matched the designated camera,
+object state and visibility counts exactly. The largest frame-wise mean
+absolute RGB difference after independent MP4 encoding was 0.216 on a 0–255
+scale. The tests vary cut points and mood across a common set of actions.

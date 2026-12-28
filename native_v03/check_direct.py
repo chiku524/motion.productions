@@ -10,6 +10,31 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_synchronised_views(self):
+        for subject in (
+            "red sphere bounces right with a low rebound",
+            "blue ball collides with an orange ball",
+            "small green sphere slowly passes behind a large cyan cube with a smooth start",
+        ):
+            a = list(timeline(parse(subject)))
+            b = list(timeline(parse(subject + " with a tracking camera")))
+            cut = parse(
+                subject
+                + " then cut to a tracking camera at frame 9 then cut to a static camera at frame 21"
+            )
+            edited = list(timeline(cut))
+            self.assertEqual(edited, a[:8] + b[8:20] + a[20:])
+            self.assertEqual([row[1] for row in edited], [row[1] for row in a])
+        for bad in (
+            "a fixed camera at frame 4",
+            "a tracking camera at frame 1",
+            "an arc camera at frame 4",
+            "a tracking camera at frame 25",
+            "a tracking camera at frame 9 then cut to a fixed camera at frame 8",
+        ):
+            with self.assertRaises(ValueError):
+                parse("red cube quickly moves left then cut to " + bad)
+
     def test_mood_and_grade(self):
         if EXPORT.exists() and (EXPORT.parents[1] / "src/creation/builder.py").exists():
             self.assertEqual(LOOKS, derive_looks())

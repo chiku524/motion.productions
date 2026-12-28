@@ -42,6 +42,8 @@ ACTION = (
     + NOUN
     + r")?)"
 )
+CAMERA = r"(?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera"
+CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)")
 GRAMMAR = re.compile(
     NOUN
     + r" (?:(slowly|quickly) )?"
@@ -50,7 +52,9 @@ GRAMMAR = re.compile(
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: with a smooth (start and stop|start|stop))?"
     + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
-    + r"(?: with (?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
+    + r"(?: with "
+    + CAMERA
+    + r")?"
 )
 
 
@@ -79,6 +83,7 @@ class Plan:
     rebound: float | None = None
     easing: str = "linear"
     look: dict | None = None
+    cuts: tuple[tuple[int, str], ...] = ()
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -109,9 +114,14 @@ def subject(i, modifiers, noun, default_radius):
     )
 
 
+def camera_name(name):
+    return {"static": "fixed", "arc": "orbit"}.get(name, name or "fixed")
+
+
 def parse(prompt):
     text = " ".join(prompt.lower().strip().rstrip(".").split())
     text, look = resolve(text)
+    text, *edits = text.split(" then cut to ")
     match = GRAMMAR.fullmatch(text)
     if not match:
         raise ValueError("Unsupported instruction. See native_v03/README.md for the grammar.")
@@ -137,7 +147,7 @@ def parse(prompt):
     ) = match.groups()
     if source and source == dest:
         raise ValueError("A light sweep requires opposite sides")
-    cam = {"static": "fixed", "arc": "orbit"}.get(cam, cam)
+    cam = camera_name(cam)
     action = pair or single
     fraction = None
     if rebound:
@@ -191,25 +201,38 @@ def parse(prompt):
         o.shape != "sphere" for o in objects
     ):
         raise ValueError("Dynamics require spherical bodies")
-    if cam == "tracking" and action == "stands still":
-        raise ValueError("A tracking shot needs a moving subject")
-    if cam == "orbit" and action != "stands still":
-        raise ValueError("Orbits require a stationary subject")
-    if pair and cam not in (None, "fixed", "tracking"):
-        raise ValueError("Two-object shots support a fixed or tracking camera")
+    frames = CONTROLS["frames"][pace or "normal"]
+    views = [(1, cam)]
+    for edit in edits:
+        parsed = CUT.fullmatch(edit)
+        if not parsed:
+            raise ValueError("Expected a camera and a one-based frame number after each cut")
+        camera = camera_name(parsed[1])
+        frame = int(parsed[2])
+        if not views[-1][0] < frame <= frames or camera == views[-1][1]:
+            raise ValueError("Each cut needs a later frame in this clip and a different camera")
+        views.append((frame, camera))
+    for _, mode in views:
+        if mode == "tracking" and action == "stands still":
+            raise ValueError("A tracking shot needs a moving subject")
+        if mode == "orbit" and action != "stands still":
+            raise ValueError("Orbits require a stationary subject")
+        if pair and mode not in ("fixed", "tracking"):
+            raise ValueError("Multi-object shots support a fixed or tracking camera")
     light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or source or "left"], 0.75, 0.65)
     return Plan(
         action,
         tuple(objects),
-        cam or "fixed",
+        cam,
         light,
         (start, end) if start else None,
         relations,
-        CONTROLS["frames"][pace or "normal"],
+        frames,
         bool(source),
         fraction,
         easing or "linear",
         look,
+        tuple(views[1:]),
     )
 
 
@@ -294,6 +317,21 @@ def unframed(plan, controller=None):
 
 
 def timeline(plan, controller=None):
+    """Switch synchronised full-take views without resetting the action clock."""
+    if not plan.cuts:
+        yield from single_view(plan, controller)
+        return
+    scheduled = dict(plan.cuts)
+    views = {}
+    camera = plan.camera
+    for index in range(plan.frames):
+        camera = scheduled.get(index + 1, camera)
+        if camera not in views:
+            views[camera] = list(single_view(replace(plan, camera=camera, cuts=()), controller))
+        yield views[camera][index]
+
+
+def single_view(plan, controller=None):
     """Choose one lens for the whole take, retaining a 3% border on each side."""
     frames = list(unframed(plan, controller))
     eyes = np.array([cam.eye for cam, _ in frames])
@@ -419,6 +457,15 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **(
+                    {
+                        "camera_schedule": [
+                            dict(first_frame=f, camera=c) for f, c in ((1, plan.camera), *plan.cuts)
+                        ]
+                    }
+                    if plan.cuts
+                    else {}
+                ),
                 **({"look": plan.look} if plan.look else {}),
                 **({"easing": plan.easing} if plan.easing != "linear" else {}),
                 **(

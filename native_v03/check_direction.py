@@ -40,11 +40,75 @@ def darkness(video):
     return float((video.max(-1) < 5).mean())
 
 
+def compare_cuts(args, field, response):
+    """Compare every frame against separately rendered full-length camera views."""
+    rng = random.Random(args.seed)
+    cases = [
+        ("a small plum ball bounces right with a low rebound", "fixed", "tracking"),
+        ("a red ball collides with a cyan sphere", "tracking", "fixed"),
+        (
+            "a cyan metal cylinder stands still under light moving from left to right",
+            "orbit",
+            "dolly in",
+        ),
+        (
+            "a small red sphere passes behind a large blue cube and a yellow cylinder",
+            "fixed",
+            "tracking",
+        ),
+        ("a coral cone moves left with a smooth stop", "truck left", "pan right"),
+        ("a violet glass cube stands still", "dolly out", "arc"),
+    ]
+    results = []
+    with io.get_writer(args.out / "cuts.mp4", fps=16, codec="libx264", quality=9) as writer:
+        for i, (base, first, second) in enumerate(cases):
+            start, end = rng.randint(6, 13), rng.randint(20, 27)
+            mood = rng.choice(["dreamy", "calm", "dark", "bright"])
+            first = ("an " if first.startswith(("a", "o")) else "a ") + first
+            second = ("an " if second.startswith(("a", "o")) else "a ") + second
+            a = f"{base} with {first} camera"
+            b = f"{base} with {second} camera"
+            edit = f"{a} then cut to {second} camera at frame {start} then cut to {first} camera at frame {end}"
+            images = []
+            frames = []
+            for j, text in enumerate([a, b, edit]):
+                path = args.out / f"{i}-{j}.mp4"
+                export(
+                    field,
+                    text + f" in a {mood} mood",
+                    path,
+                    response=response,
+                    quality="studio",
+                    resolution=args.resolution,
+                )
+                clip, meta = load(path)
+                frames.append(meta["frames"])
+                images.append(clip)
+            assert [r["first_frame"] for r in meta["camera_schedule"]] == [1, start, end]
+            selection = np.zeros(32, dtype=int)
+            selection[start - 1 : end - 1] = 1
+            errors = []
+            for t, choice in enumerate(selection):
+                assert frames[choice][t] == frames[2][t]
+                assert frames[0][t]["objects"] == frames[1][t]["objects"]
+                errors.append(float(np.abs(images[choice][t].astype(float) - images[2][t]).mean()))
+                writer.append_data(images[2][t])
+            assert max(errors) < 2, errors
+            row = dict(
+                prompt=meta["prompt"], mean_error=float(np.mean(errors)), max_error=max(errors)
+            )
+            results.append(row)
+            print(row, flush=True)
+    (args.out / "cuts.json").write_text(json.dumps(results, indent=2))
+
+
 def run(args):
     field = load_field(args.geometry, args.device)
     response = load_response(args.response, args.device)
     rng = shots(args.seed)
     args.out.mkdir(parents=True, exist_ok=False)
+    if args.cuts:
+        return compare_cuts(args, field, response)
     rows = []
     with io.get_writer(args.out / "grades.mp4", fps=16, codec="libx264", quality=9) as writer:
         for i, (base, mood) in enumerate(rng):
@@ -100,6 +164,7 @@ if __name__ == "__main__":
     for name in ("geometry", "response", "out"):
         p.add_argument(name, type=Path)
     p.add_argument("--seed", type=int, default=69100)
+    p.add_argument("--cuts", action="store_true")
     p.add_argument("--resolution", default="256x256")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     torch.set_num_threads(4)

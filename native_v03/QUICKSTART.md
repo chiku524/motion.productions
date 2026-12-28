@@ -22,6 +22,9 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 - output/native-v03/composition/comparison.mp4 shows ordered crossings.
 - output/native-v03/looks-dev/grades.mp4 compares neutral, full-strength and
   adapted colour grades. End a prompt with "in a dreamy mood" to try one.
+- output/native-v03/cuts-256/cuts.mp4 shows six sequences with two camera
+  changes each. Try "A red ball bounces right then cut to a tracking camera
+  at frame 12 then cut to a fixed camera at frame 24".
 - output/native-v03/ease-256/paths.mp4 shows varying speeds through occlusion.
   Run this from the extracted root to recover the first eased path.
 
