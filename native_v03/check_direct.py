@@ -1,17 +1,99 @@
 """Scene parser, plan and visibility regression cases."""
 
 import json
+import math
+import numpy as np
+from dataclasses import replace
 from pathlib import Path
 import unittest
 import tempfile
 from take import modules, take
-from direct import DISCOVERIES, PALETTE, parse, timeline
+from direct import DISCOVERIES, PALETTE, parse, timeline, circular_roll, shutter_samples
 from registry_snapshot import EXPORT, derive, derive_looks
 from looks import LOOKS, apply_grade
 import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_shutter_times(self):
+        plan = parse("red ball moves right then cut to a tracking camera at frame 17")
+        frames = list(timeline(plan))
+        for index in (0, 15, 16, 31):
+            camera = frames[index][0]
+            samples = list(shutter_samples(plan, index, camera))
+            if index in (0, 31):
+                self.assertFalse(samples)
+                continue
+            np.testing.assert_allclose([t - index for t, _, _ in samples], [-0.2, -0.1, 0.1, 0.2])
+            for time, view, cast in samples:
+                self.assertEqual(view.fov, camera.fov)
+                self.assertAlmostEqual(cast[0].center[0], 3 * time / 31 - 1.5)
+                if index == 15:
+                    self.assertEqual(camera, view)
+                else:
+                    self.assertEqual(view.target, cast[0].center)
+        with self.assertRaises(ValueError):
+            list(shutter_samples(plan, 15, camera, 4))
+        for prompt in (
+            "red ball bounces left",
+            "red ball stands still",
+            "red ball collides with blue ball",
+        ):
+            with self.assertRaisesRegex(ValueError, "Motion blur"):
+                list(shutter_samples(parse(prompt), 15, camera))
+
+    def test_circle_contact(self):
+        for size in ("small", "medium", "large"):
+            ball, block = parse(
+                f"a {size} orange wooden ball rolls clockwise around a large white cube"
+            ).objects
+            for angle in np.linspace(-math.tau, math.tau, 35):
+                pose = circular_roll(ball, block, angle)
+                q = np.array(pose.orientation)
+                np.testing.assert_allclose(q.T @ q, np.eye(3), atol=1e-12)
+                self.assertAlmostEqual(np.linalg.det(q), 1.0)
+                x, y, z = pose.center
+                self.assertEqual(y, ball.radius)
+                self.assertGreater(
+                    math.hypot(x, z) - ball.radius - block.radius * math.sqrt(2), 0.11999
+                )
+                # Track the same material point through the contact instant.
+                local = q.T @ [0, -y, 0]
+
+                def world(a):
+                    b = circular_roll(ball, block, a)
+                    return np.asarray(b.center) + np.array(b.orientation) @ local
+
+                h = 1e-5
+                self.assertLess(np.linalg.norm(world(angle + h) - world(angle - h)) / (2 * h), 1e-7)
+
+    def test_circle_path(self):
+        for pace, count in (("quickly", 24), ("", 32), ("slowly", 64)):
+            for direction, sign in (("clockwise", -1), ("counterclockwise", 1)):
+                prompt = f"a small red ball {pace} rolls {direction} around a blue cone with a smooth start and stop"
+                frames = list(timeline(parse(prompt + " then cut to tracking camera at frame 10")))
+                self.assertEqual(len(frames), count)
+                self.assertEqual(frames[0][1][0].center, frames[-1][1][0].center)
+                self.assertNotEqual(frames[0][1][0].orientation, frames[-1][1][0].orientation)
+                self.assertGreater(sign * frames[1][1][0].center[0], 0)
+                fixed = list(timeline(parse(prompt)))
+                for i, (cam, cast) in enumerate(frames):
+                    self.assertEqual(cast, fixed[i][1])
+                    if i >= 9:
+                        self.assertEqual(cam.target, cast[0].center)
+        for text in (
+            "red cube rolls clockwise around blue cone",
+            "red ball rolls clockwise around blue cube and orange ball",
+            "red ball rolls clockwise around blue cube from left to right",
+        ):
+            with self.assertRaises(ValueError):
+                parse(text)
+        obj = frames[0][1][0]
+        with self.assertRaises(ValueError):
+            replace(obj, roll=0.0)
+        with self.assertRaises(ValueError):
+            replace(obj, orientation=((1, 0, 0), (0, 1, 0), (0, 0, -1)))
+
     def test_depth_lighting(self):
         stem = "a red wooden sphere rolls left under light "
         for side, sign in (("left", -1), ("right", 1)):

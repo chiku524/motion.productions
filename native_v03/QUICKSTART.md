@@ -170,3 +170,12 @@ relying on a colour decision, especially under backlighting.
 The second example uses a known green cue. Inspect the white mask as
 the ball reappears. Use the reflector guard when available. Even the
 combined observer can confidently track a ball visible only in a mirror.
+
+## Roll around an obstacle
+
+    python native_v03/take.py "A medium orange wooden ball rolls clockwise around a large white metal cylinder" circle --object-reflections --motion-blur --buffers --resolution 832x480
+
+Try counterclockwise or add "with a tracking camera". Rotation continues
+through the turn, so the wood grain can differ when the ball returns
+to its starting position. Compare the sharp and blurred versions side by
+side in output/native-v03/shutter-v1/256x256/pairs.mp4.

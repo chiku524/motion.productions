@@ -1458,3 +1458,64 @@ The combined network reported the reflected sphere on all 1,408 frames
 in RGB-only mode. With --reflector-guard all 44 colour votes abstained
 and no frame had a false detection. A good return score does not imply
 reliable separation of mirrors from real objects.
+
+## Circular rolls
+
+"A medium orange wooden ball rolls clockwise around a large white metal
+cylinder" describes one full turn. Counterclockwise is also supported.
+The ball starts nearest the camera at positive Z. Clockwise, as seen
+from overhead with positive X to the right and positive Z down, starts
+towards negative X. A fixed camera watches the path. A tracking camera
+follows the ball in depth and sideways. Travel anchors and additional
+obstacles are excluded. Pace, easing and cuts preserve the same path.
+
+The ball rolls without slipping. The path radius clears the obstacle's
+footprint, including a cube's corners, by at least 0.12 scene units
+after accounting for the ball radius. Each frame stores a 3×3 local to
+world orientation. A full circuit returns the centre to its initial
+position. Material orientation generally changes. Only the wood shader
+has directional surface detail that shows the rotation.
+
+check_circle.py compares the analytical pose with rotations integrated
+along 128 short chords per frame interval. Mean Frobenius distance was
+0.00000346, versus 2.295 for rolling only along X and 2.344 for a frozen
+texture. Independently, the material point at floor contact stayed below
+1e-7 scene units of slip per radian in the CPU tests.
+
+Eight studio prompts per size covered four sharp metal obstacles with
+object shadows and reflections, a fixed clockwise orange take and a
+tracking counterclockwise green take. At 256×256, 512×288 and 832×480,
+all 24 clips decoded with 32 frames each, clear borders and identical
+first and last depth and ID buffers. On 722 scorable frames, combined
+RGB sphere masks reached 81.51% IoU versus 35.03% for finishes. Both
+recovered all 18 returns. Combined made six false detections in 42
+fully hidden frames, even with the guard. These tests couple camera,
+colour and direction and cannot isolate their individual effects.
+
+All six false detections came from the orange take around a white metal
+sphere. The guard deliberately leaves spherical metal eligible. The
+twelve earlier studio clips reproduced byte for byte.
+
+## Optional motion blur
+
+Use --motion-blur with take.py or direct.py for moves, rolls and passes.
+The renderer samples a half-frame exposure at five equally spaced midpoint
+times. It recomputes body pose, camera, light, shadows and reflections
+at those times and averages the rendered RGB before grading. This is an
+approximation in renderer colour space. Cuts keep one camera per frame.
+The first and last frames stay sharp to retain the requested endpoints.
+Depth, object labels and visibility counts refer to the centre instant.
+A blurred edge can extend beyond the labelled silhouette.
+
+check_shutter.py tested a fixed and a tracking circular roll, an eased
+pass under moving light and a straight roll with a camera cut. On 28
+selected frames at 256×256, mean absolute full-image RGB error against
+48 time samples fell from 0.300 to 0.031 on a 0–255 scale. Every sampled
+frame improved. The reference uses the same renderer and one ray per
+pixel. This measures temporal sampling error.
+
+The eight paired studio takes at 256×256 and 832×480 had identical
+centre labels and ranges, with 128 decoded comparison frames per size.
+Four 832×480 takes took 13.5 seconds in total for loading and rendering
+on the local GPU with blur disabled and 40.5 seconds with it enabled.
+Keep blur optional. It softens fast grain rotation visibly.

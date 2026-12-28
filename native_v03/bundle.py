@@ -15,6 +15,11 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "circle-series/256x256/metrics.json",
+    "circle-series/512x288/metrics.json",
+    "circle-series/832x480/metrics.json",
+    "shutter-v1/256x256/pairs.mp4",
+    "shutter-v1/256x256/error.json",
     "mirror-hold2/256x256.mp4",
     "mirror-hold2/metrics.json",
     "guard-final/front/256x256/metrics.json",

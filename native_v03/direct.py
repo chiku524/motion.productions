@@ -37,7 +37,7 @@ CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
 NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,3}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
     r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves|rolls left|rolls right|rolls))"
-    r"|((?:passes|rolls) (?:behind|in front of)|collides with|stands (?:directly )?(?:behind|in front of)) "
+    r"|((?:passes|rolls) (?:behind|in front of)|rolls (?:counter)?clockwise around|collides with|stands (?:directly )?(?:behind|in front of)) "
     + NOUN
     + r"(?: and (?:(behind|in front of) )?"
     + NOUN
@@ -176,7 +176,10 @@ def parse(prompt):
         )
         if not 0.12 <= fraction <= 0.9:
             raise ValueError("Use a rebound of 12 to 90 percent")
-    passing = pair is not None and action.startswith(("passes", "rolls"))
+    circular = action.endswith(" around")
+    if circular and (m3 or start):
+        raise ValueError("A circular roll requires one obstacle and no travel anchors")
+    passing = pair is not None and action.startswith(("passes", "rolls")) and not circular
     moving = action.startswith(("moves", "rolls"))
     collision = action == "collides with"
     if impact and (not collision or int(impact) not in IMPACT_FRAMES):
@@ -262,7 +265,25 @@ def parse(prompt):
     )
 
 
-def unframed(plan, controller=None):
+def circular_roll(ball, obstacle, angle):
+    """Roll on the ground about the origin with no slip or vertical spin."""
+    footprint = obstacle.radius * (math.sqrt(2) if obstacle.shape == "cube" else 1)
+    distance = max(1.45, ball.radius + footprint + 0.12)
+    phase_angle = math.remainder(angle, math.tau)
+    c, s = math.cos(phase_angle), math.sin(phase_angle)
+    center = (distance * s, ball.radius, distance * c)
+    # The rolling axis follows the radius. In the co-rotating frame the
+    # angular velocity per radian is constant at (0, -1, -distance/r).
+    k = distance / ball.radius
+    speed = math.hypot(1, k)
+    skew = np.array([[0, k, -1], [-k, 0, 0], [1, 0, 0]]) / speed
+    phase = angle * speed
+    local = np.eye(3) + math.sin(phase) * skew + (1 - math.cos(phase)) * (skew @ skew)
+    rotation = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]]) @ local
+    return replace(ball, center=center, orientation=tuple(map(tuple, rotation.tolist())))
+
+
+def unframed(plan, controller=None, *, times=None):
     action = plan.action
     direction = -1 if action.endswith("left") else 1
     states = None
@@ -289,7 +310,7 @@ def unframed(plan, controller=None):
             restitution=0.79,
             friction=0.02,
         )
-    for i in range(plan.frames):
+    for i in range(plan.frames) if times is None else times:
         t = i / (plan.frames - 1)
         u = t * t * (3 - 2 * t)
         t = progress(t, plan.easing)
@@ -306,6 +327,9 @@ def unframed(plan, controller=None):
                 # Keep each subject on its own side unless alignment is explicit.
                 offset = 0 if "directly" in action else (2 * j - 1) * 1.12 * (6 - depth) / 6
                 objects[j] = replace(obj, center=(offset, obj.radius, depth))
+        elif action.endswith(" around"):
+            angle = math.tau * t * (-1 if action == "rolls clockwise around" else 1)
+            objects[0] = circular_roll(*objects, angle)
         elif action.startswith(("moves", "rolls")) and not plan.relations:
             anchors = plan.anchors or (("left", "right") if direction == 1 else ("right", "left"))
             a, b = (CONTROLS["anchor_x"][k] for k in anchors)
@@ -331,6 +355,8 @@ def unframed(plan, controller=None):
             objects[0] = replace(objects[0], center=(x, radius, dz), roll=roll)
         target_y = 1.5 if action.startswith("bounces") else 0.58
         eye_y = target_y + 0.58
+        if action.endswith(" around"):
+            eye_y = 2.1
         if action.startswith("stands ") and plan.relations:
             target_y = eye_y = 0.7
         x = aim = 0.0
@@ -355,7 +381,8 @@ def unframed(plan, controller=None):
         elif mode.startswith("truck"):
             span = 4.8 if "directly" in action else 1.25
             x = aim = sign * (span * u - span / 2)
-        yield Camera((x, eye_y, z), (aim, target_y, 0)), objects
+        focus_z = objects[0].center[2] if mode == "tracking" and action.endswith(" around") else 0
+        yield Camera((x, eye_y, z), (aim, target_y, focus_z)), objects
 
 
 def timeline(plan, controller=None, *, aspect=1.0):
@@ -444,6 +471,41 @@ def metal_finishes(objects, reflection, roughness, shading):
     }
 
 
+def validate_blur(plan):
+    if not plan.action.startswith(("moves", "rolls", "passes")):
+        raise ValueError("Motion blur supports moves, rolls and passes")
+
+
+def shutter_samples(plan, index, cam, count=5):
+    """Uniform midpoint samples over half a frame. Stay in the current cut."""
+    validate_blur(plan)
+    if count < 1 or count % 2 == 0:
+        raise ValueError("Use an odd positive shutter sample count")
+    if not 0 <= index < plan.frames:
+        raise IndexError(index)
+    if index in (0, plan.frames - 1):
+        return
+    mode = plan.camera
+    for start, view in plan.cuts:
+        if start <= index + 1:
+            mode = view
+    times = [index + j / (2 * count) for j in range(-(count // 2), count // 2 + 1) if j]
+    poses = unframed(replace(plan, camera=mode, cuts=()), times=times)
+    for t, (view, objects) in zip(times, poses, strict=True):
+        yield t, replace(view, fov=cam.fov), objects
+
+
+def expose(model, plan, index, cam, center, options, count=5):
+    # Keep the primary ID, depth and visibility measurements at shutter centre.
+    result = center
+    total = 1
+    for t, view, cast in shutter_samples(plan, index, cam, count):
+        sample = render(model, view, cast, light=plan.light_at(t), **options)[0]
+        result = result + sample
+        total += 1
+    return result / total
+
+
 def export(
     model,
     prompt,
@@ -457,6 +519,7 @@ def export(
     controller=None,
     object_shadows=False,
     object_reflections=False,
+    motion_blur=False,
     texture=None,
     reflection=None,
     roughness=None,
@@ -465,6 +528,8 @@ def export(
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
     plan = parse(prompt)
+    if motion_blur:
+        validate_blur(plan)
     if texture is not None:
         from grain import WoodResponse
 
@@ -509,6 +574,8 @@ def export(
     else:
         outputs = render_sequence(model, shots, light=plan.light, **options)
     for i, ((cam, objects), (rgb, ids, depth)) in enumerate(zip(shots, outputs, strict=True)):
+        if motion_blur:
+            rgb = expose(model, plan, i, cam, rgb, options)
         if buffers:
             if factor > 1:
                 # Pixel centres are between the four studio subrays. Trace them
@@ -562,6 +629,11 @@ def export(
                 **({"object_shadows": True} if object_shadows else {}),
                 **({"object_reflections": True} if object_reflections else {}),
                 **(
+                    {"motion_blur": dict(samples=5, shutter_degrees=180, sharp_endpoints=True)}
+                    if motion_blur
+                    else {}
+                ),
+                **(
                     {
                         "camera_schedule": [
                             dict(first_frame=f, camera=c) for f, c in ((1, plan.camera), *plan.cuts)
@@ -610,6 +682,7 @@ if __name__ == "__main__":
         help="Cast soft shadows between objects in studio mode",
     )
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
+    p.add_argument("--motion-blur", action="store_true", help="Sample movement over half a frame")
     p.add_argument(
         "--object-reflections",
         action="store_true",
@@ -657,6 +730,7 @@ if __name__ == "__main__":
         quality=args.quality,
         object_shadows=args.object_shadows,
         object_reflections=args.object_reflections,
+        motion_blur=args.motion_blur,
         buffers=args.buffers,
         resolution=args.resolution,
         framing=args.framing,

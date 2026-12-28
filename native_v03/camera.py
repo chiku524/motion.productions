@@ -53,8 +53,33 @@ class Object:
     pitch: float = 0.0
     roll: float | None = None
     roughness: float | None = None
+    orientation: tuple | None = None
 
     def __post_init__(self):
+        if self.orientation is not None:
+            q = self.orientation
+            if (
+                self.shape != "sphere"
+                or self.roll is not None
+                or self.yaw
+                or self.pitch
+                or len(q) != 3
+                or any(len(row) != 3 for row in q)
+                or not all(math.isfinite(x) for row in q for x in row)
+            ):
+                raise ValueError("Use a single finite 3x3 orientation for a sphere")
+            a, b, c = q
+            cross = (
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            )
+            if (
+                any(abs(math.hypot(*row) - 1) > 1e-6 for row in q)
+                or math.dist(c, cross) > 1e-6
+                or abs(sum(x * y for x, y in zip(a, b))) > 1e-6
+            ):
+                raise ValueError("Expected a right-handed rotation")
         if self.roughness is not None and (
             self.material != "metal" or not 0.035 <= self.roughness <= 0.45
         ):
@@ -141,7 +166,11 @@ def shade_surface(obj, world, p, n, d, key, response, hit=None, *, reflected=Non
         result = torch.zeros_like(world)
         result[hit] = shade_surface(obj, world[hit], p[hit], n[hit], d[hit], key, response)
         return result
-    if obj.roll is not None and obj.material == "wood":
+    if obj.orientation is not None and obj.material == "wood":
+        # Transform only the texture into body coordinates. Geometry stays
+        # exactly invariant under a sphere's rotation.
+        p = p @ p.new_tensor(obj.orientation)
+    elif obj.roll is not None and obj.material == "wood":
         # A sphere is rotationally symmetric. Rotate only its material coordinates.
         c, s = math.cos(obj.roll), math.sin(obj.roll)
         p = p @ p.new_tensor([[c, -s, 0], [s, c, 0], [0, 0, 1]])

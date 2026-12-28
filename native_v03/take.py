@@ -12,7 +12,7 @@ import torch
 
 from appearance import OPAQUE, load_response
 from camera import validate_reflections
-from direct import RESOLUTIONS, export, parse
+from direct import RESOLUTIONS, export, parse, validate_blur
 from grain import load_texture
 from learn import load_field
 from rebound import load_controller
@@ -88,8 +88,11 @@ def take(
     framing="fit",
     buffers=False,
     object_reflections=False,
+    motion_blur=False,
 ):
     plan = parse(prompt)
+    if motion_blur:
+        validate_blur(plan)
     if object_reflections:
         validate_reflections(plan.objects)
     if out.exists():
@@ -121,6 +124,7 @@ def take(
         framing=framing,
         object_shadows=len(plan.objects) > 1,
         object_reflections=object_reflections,
+        motion_blur=motion_blur,
         buffers=buffers,
         **models,
     )
@@ -136,6 +140,7 @@ def take(
         buffers=buffers,
         load_and_render_seconds=seconds,
         object_reflections=object_reflections,
+        **({"motion_blur": True} if motion_blur else {}),
     )
     (out / "verified.json").write_text(json.dumps(report, indent=2))
     return report
@@ -154,6 +159,7 @@ if __name__ == "__main__":
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument("--framing", choices=("square", "fit"), default="fit")
     p.add_argument("--buffers", action="store_true")
+    p.add_argument("--motion-blur", action="store_true", help="Sample movement over half a frame")
     p.add_argument(
         "--object-reflections",
         action="store_true",
