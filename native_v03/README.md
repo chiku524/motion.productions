@@ -129,7 +129,9 @@ Use fast or studio for transmission through one glass object in a pair.
 * Camera: with a fixed camera, with a tracking camera, with an orbit camera,
   with a pan left/right camera, with a truck left/right camera, or with a
   dolly in/out camera. Tracking requires movement. Orbit requires a static
-  single subject. Passes and collisions allow fixed or tracking cameras only.
+  single subject. Passes allow fixed or tracking cameras only.
+  A three-quarter left or right camera supports a single subject,
+  two stationary subjects or a collision.
   Use "stands behind" or "stands in front of" for two stationary objects.
   These can use a fixed camera, pan, truck or dolly. Add "directly" after
   "stands" to align them in depth.
@@ -271,8 +273,8 @@ Try "A small red sphere slowly moves from left to centre" or "A small glossy
 red ball slowly passes behind a large cyan cube and in front of a large yellow
 cylinder from right to left." In the latter shot the cube is encountered first.
 Omitting the second relation repeats the first. Passes span opposite sides.
-Use a fixed or tracking camera for a pass or collision. A collision accepts two
-spheres of the same or different sizes.
+Use a fixed or tracking camera for a pass. A collision accepts two
+spheres of the same or different sizes and also supports three-quarter views.
 
 The local controls.json defines world radii (small, medium, large), horizontal
 anchors and durations. For moves and passes, quickly gives 24 frames and slowly
@@ -2119,3 +2121,26 @@ Peak allocated GPU memory at 832×480 remained 1466 MiB. Single-run times
 include encoding and buffers. Use --compact-response for close synthetic
 shader matching. Keep the general neural response as the default while
 exploring less constrained lighting.
+
+## Three-quarter camera views
+
+    python check_quarter.py weights quarter --resolution 256x256 512x288 832x480
+
+A three-quarter left or right camera sits six units from its target,
+38 degrees off the front axis and 24 degrees above level. The side
+describes camera position. This changes perspective while preserving
+the original animation. The existing bounds check selects a single
+field of view per camera. Cuts preserve the action clock. Passes
+retain the original camera restrictions to preserve overlap.
+
+Four matched 32-frame scenes at three resolutions produced 24 clips.
+The violet cube from the lighting comparison showed at most two faces
+from the front. Angled views showed three in every frame. Reconstructing
+hits from the range buffer, the smallest face occupied at least 16.78%
+of the moving cube and 23.19% of the stationary wooden cube. In decoded
+frames the mean per-channel range across face colours was 91–93 levels
+and 44–46 levels respectively. The minimum frame margin across the
+angled takes was 3.125%. Both subjects remained directly visible in the
+angled glass and collision scenes. The frontal glass shot shows the ball
+by refraction, so its pixels there carry the glass ID. The paired shots
+retained identical object states throughout.

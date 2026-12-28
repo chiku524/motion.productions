@@ -46,7 +46,7 @@ ACTION = (
     + NOUN
     + r")?)"
 )
-CAMERA = r"(?:an? )?(fixed|static|tracking|smooth tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera"
+CAMERA = r"(?:an? )?(fixed|static|tracking|smooth tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right|three[- ]quarter (?:left|right)) camera"
 CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)")
 GRAMMAR = re.compile(
     NOUN
@@ -134,6 +134,8 @@ def subject(i, modifiers, noun, default_radius):
 
 
 def camera_name(name):
+    if name:
+        name = name.replace("three quarter", "three-quarter")
     return {"static": "fixed", "arc": "orbit"}.get(name, name or "fixed")
 
 
@@ -247,7 +249,12 @@ def parse(prompt, *, spin=False):
             raise ValueError("A tracking shot needs a moving subject")
         if mode == "orbit" and action != "stands still":
             raise ValueError("Orbits require a single stationary subject")
-        if pair and not posed and mode not in ("fixed", "tracking", "smooth tracking"):
+        if (
+            pair
+            and not posed
+            and mode not in ("fixed", "tracking", "smooth tracking")
+            and not (collision and mode.startswith("three-quarter"))
+        ):
             raise ValueError("Passes and collisions support a fixed or tracking camera")
     key = side or source or "left"
     lateral = {"left": -0.8, "right": 0.8}.get(key.split()[-1], 0.0)
@@ -409,6 +416,13 @@ def unframed(plan, controller=None, *, times=None):
         elif mode.startswith("truck"):
             span = 4.8 if "directly" in action else 1.25
             x = aim = sign * (span * u - span / 2)
+        elif mode.startswith("three-quarter"):
+            # Rotate the camera around its aim point, preserving world-space paths.
+            azimuth, elevation = math.radians(38), math.radians(24)
+            horizontal = 6 * math.cos(elevation)
+            x = sign * horizontal * math.sin(azimuth)
+            z = horizontal * math.cos(azimuth)
+            eye_y = target_y + 6 * math.sin(elevation)
         focus_z = objects[0].center[2] if mode == "tracking" and action.endswith(" around") else 0
         yield Camera((x, eye_y, z), (aim, target_y, focus_z)), objects
 

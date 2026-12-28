@@ -15,6 +15,35 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_three_quarter(self):
+        base = "A large violet cube moves right"
+        front = list(timeline(parse(base)))
+        a = parse(base + " with a three-quarter left camera")
+        b = parse(base + " with a three quarter right camera")
+        left, right = list(timeline(a)), list(timeline(b))
+        for (_, cast), (cam_left, one), (cam_right, two) in zip(front, left, right, strict=True):
+            self.assertEqual(cast, one)
+            self.assertEqual(cast, two)
+            self.assertLess(cam_left.eye[0], 0)
+            self.assertAlmostEqual(cam_left.eye[0], -cam_right.eye[0])
+            self.assertEqual(cam_left.eye[1:], cam_right.eye[1:])
+            self.assertAlmostEqual(math.dist(cam_left.eye, cam_left.target), 6)
+            self.assertAlmostEqual(cam_left.fov, cam_right.fov)
+        cut = parse(
+            base
+            + " with a three-quarter left camera then cut to a three-quarter right camera at frame 16"
+        )
+        self.assertEqual(list(timeline(cut)), left[:15] + right[15:])
+        for _, cam, _ in shutter_samples(cut, 15, right[15][0]):
+            self.assertEqual(cam, right[15][0])
+        with self.assertRaisesRegex(ValueError, "Passes"):
+            parse("A red ball passes behind a blue cube with a three-quarter left camera")
+        with self.assertRaisesRegex(ValueError, "different camera"):
+            parse(
+                base
+                + " with a three quarter right camera then cut to a three-quarter right camera at frame 8"
+            )
+
     def test_saved_controls(self):
         plan = parse("A red sphere passes behind a blue cube under light moving from left to right")
         frames = [

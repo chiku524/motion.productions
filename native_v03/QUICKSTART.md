@@ -279,3 +279,12 @@ This optional checkpoint closely reproduces the synthetic shader for
 rubber, plastic and sharp metal. It leaves wood, rough metal and glass
 on their existing paths. See output/native-v03/compact-light/review.mp4
 for the analytic target, default model, compact fit and two error views.
+
+## Make the sides of a cube visible
+
+    python native_v03/take.py "A large violet plastic cube moves right under light moving from right to left with a three-quarter left camera" product --buffers
+
+Swap left for right to position the camera on the other side.
+The subject follows the same path. Try a cut to the other view
+at frame 16. See output/native-v03/quarter/256x256/pairs.mp4
+for front and angled views of the same four shots.
