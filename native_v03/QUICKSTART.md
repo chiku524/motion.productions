@@ -9,6 +9,8 @@ imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 
 ## Watch the 16-second reel
 
+See native_v03/STATUS.md for supported scenes and measured performance.
+
 Open [the 832×480 reel](output/native-v03/showcase-final/832x480/reel.mp4)
 in a video player. Each scene lasts two seconds. The eight scenes show
 a camera reveal, a collision, refraction, a double crossing, a bounce,

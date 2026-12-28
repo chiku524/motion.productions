@@ -1,5 +1,9 @@
 # Native v0.3 • 3D geometry experiment
 
+Read the [current capabilities and measured limits](STATUS.md) for the
+latest results. The sections below preserve the development sequence,
+including earlier checkpoints and experiments that were set aside.
+
 Standalone synthetic reference and independent scratch-trained implicit field. Run from
 this folder with PyTorch 2.6+, imageio and imageio-ffmpeg. No external data or model weights.
 
@@ -2601,3 +2605,18 @@ or refraction. In Reflection, fixed pixels scored 2.57 versus 5.28
 for surface motion. Changing light, focus, highlights and occlusion
 also affect these scores. Use the rigid vectors for physical geometry.
 Photometric error alone should not decide whether motion is correct.
+
+## Profile and replay the eight briefs
+
+    python replay_showcase.py ../../output/native-v03 repeat --reference new-reel
+    python replay_showcase.py ../../output/native-v03 repeat --check
+    python compare_detail.py repeat detail.json
+
+The first command repeats all 24 takes. Omit --reference when the
+original per-shot folders are unavailable. The second command checks
+existing decoded frames and buffers against replay-profile/summary.json
+without rendering. The third compares decoded object interiors at the
+same viewing directions. The profile excludes reference decoding,
+hash calculation and the separate storyboard check. See STATUS.md
+for hardware, timings and interpretation. A difference on another
+machine warrants investigation, especially for codec or GPU changes.
