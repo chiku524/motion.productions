@@ -94,6 +94,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 - output/native-v03/visibility-repeated/review.mp4 shows the original shot, two learned
   masks and the fixed-camera motion filter from left to right.
+- output/native-v03/grain-studio/rolling.png compares rolling with sliding in a
+  tracking shot. Render the rolling take with learned wood from the kit root.
+
+      python native_v03/direct.py output/native-v03/edges2/geometry.pt roll.mp4 "a large orange wooden ball rolls right with a tracking camera" --quality studio --texture output/native-v03/wood-uniform/texture.pt --device cpu
+
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.

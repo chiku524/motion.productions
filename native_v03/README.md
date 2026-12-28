@@ -988,3 +988,57 @@ Compensation reduced average foreground colour error for each preset, but
 mask overlap improved slightly for some and declined slightly for others.
 Use it for known noir shots. Keep it off by default. The controls are
 synthetic and the same subjects recur at different sizes and grades.
+
+## Rolling and learned grain
+
+Use `rolls left`, `rolls right` or `rolls from right to centre` with a
+sphere. Pace, easing and camera cuts use the same timeline as `moves`.
+Travel determines rotation in radians about world Z by the no-slip rule
+−Δx/r. This is prescribed motion along the floor. Only the material
+coordinates turn. Texture makes rotation visible, while a uniformly shaded
+sphere looks the same. Bounces and collisions still lack spin.
+
+From native_v03, use fresh directories for training and comparison.
+
+```sh
+python grain.py wood
+python check_grain.py wood/texture.pt
+python grain_views.py ../output/native-v03/edges2/geometry.pt wood/texture.pt comparison
+python direct.py ../output/native-v03/edges2/geometry.pt ball.mp4 "a large orange wooden ball rolls right with a tracking camera" --texture wood/texture.pt --quality studio
+```
+
+The teacher is our procedural shader. The network predicts scalar grain,
+with stain, lighting, shadows and refraction computed separately. Analytic
+grain remains the default. The optional texture works alongside --response
+for other materials. Training saves model, optimizer and sampling state
+every 500 steps. Restart with --resume and the same options.
+
+Four fits from scratch used 6,000 updates of 8,192 points each. The first
+two map XYZ directly. The last two use a known warped radius and height,
+with sine and cosine features at seven frequencies. The uniform variant
+samples the entire radial range. All use the same 65,536 random validation
+points in the unit cube.
+
+| Training mode | Mean absolute grain error |
+|---|---:|
+| silu | 0.10546 |
+| sin | 0.06174 |
+| volume | 0.001135 |
+| uniform | 0.001119 |
+
+Use uniform for the optional learned path. On separate cube surface samples
+it reduced maximum error from 0.223 to 0.00614 or less. Sphere mean error
+rose slightly from 0.00104 to 0.00110. Only the two radial models support
+the direct CLI. The network approximates one synthetic pattern with an
+explicit geometry prior. Real timber and unseen grain families are untested.
+
+Four 32-frame studio pairs at each of 256×256, 512×288 and 832×480 cover
+tracking, reverse travel, changing light and a cube behind glass. Before
+encoding, the worst clip mean RGB error was 0.000313 on foreground pixels
+and the worst mean error in frame differences was 0.000480 on overlapping
+foreground. Instance IDs and ranges matched exactly on all 384 paired
+frames. The comparison reel shows analytic, learned and 64× absolute
+error. In the decoded 256×256 tracking shot the central 46×46 pixels
+changed by 6.73 levels per frame on average, versus less than 0.001 for
+sliding. This measures visible motion. All twelve
+prior studio clips reproduced byte for byte.

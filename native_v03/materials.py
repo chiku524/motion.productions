@@ -36,7 +36,21 @@ def studio(direction):
     )
 
 
-def shader(material, position, local, normal, eye, light, base, environment=studio):
+def wood_radius(x, y, z):
+    return ((x + 0.16 * torch.sin(y * 3) + 0.42).square() + (z + 0.32).square()).sqrt()
+
+
+def wood_grain(local):
+    x, y, z = local.split(1, -1)
+    radius = wood_radius(x, y, z)
+    return (
+        0.65 + 0.16 * torch.sin(radius * 42 + 2 * torch.sin(4 * y)) + 0.06 * torch.cos(radius * 86)
+    )
+
+
+def shader(
+    material, position, local, normal, eye, light, base, environment=studio, *, texture=wood_grain
+):
     """Return RGB and a studio backdrop. Light and eye point away from surface."""
 
     def dot(a, b):
@@ -63,13 +77,7 @@ def shader(material, position, local, normal, eye, light, base, environment=stud
         through = backdrop((position + transmitted * t)[..., :2]) * (0.78 + 0.22 * base)
         return torch.lerp(through, environment(reflected), fresnel) + 0.85 * spec**140
     if material == "wood":
-        x, y, z = local.split(1, -1)
-        radius = ((x + 0.16 * torch.sin(y * 3) + 0.42).square() + (z + 0.32).square()).sqrt()
-        grain = (
-            0.65
-            + 0.16 * torch.sin(radius * 42 + 2 * torch.sin(4 * y))
-            + 0.06 * torch.cos(radius * 86)
-        )
+        grain = texture(local)
         return (
             local.new_tensor([0.97, 0.52, 0.21]) * grain * (0.19 + 0.81 * diffuse) + 0.07 * spec**20
         )

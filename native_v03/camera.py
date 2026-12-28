@@ -51,8 +51,11 @@ class Object:
     material: str = "plastic"
     yaw: float = 0.0
     pitch: float = 0.0
+    roll: float | None = None
 
     def __post_init__(self):
+        if self.roll is not None and (self.shape != "sphere" or not math.isfinite(self.roll)):
+            raise ValueError("Only spheres support a finite rolling angle")
         if self.identity <= 0 or self.shape not in SHAPES or self.radius <= 0:
             raise ValueError("Invalid instance, shape or scale")
 
@@ -121,7 +124,20 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None, joi
     return floor, depth.masked_fill(direction[..., 1] >= 0, torch.inf)
 
 
-def shade_surface(obj, world, p, n, d, key, response):
+def shade_surface(obj, world, p, n, d, key, response, hit=None):
+    if (
+        hit is not None
+        and obj.material == "wood"
+        and getattr(response, "texture", None) is not None
+    ):
+        # Only evaluate the texture at surface hits. Secondary rays can miss entirely.
+        result = torch.zeros_like(world)
+        result[hit] = shade_surface(obj, world[hit], p[hit], n[hit], d[hit], key, response)
+        return result
+    if obj.roll is not None and obj.material == "wood":
+        # A sphere is rotationally symmetric. Rotate only its material coordinates.
+        c, s = math.cos(obj.roll), math.sin(obj.roll)
+        p = p @ p.new_tensor([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     color = world.new_tensor(obj.color)
     shade = shader if response is None else response.shade
     lit = shade(obj.material, world, p, n, -d, key, color)
@@ -175,7 +191,7 @@ def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=
         hit, t, p, normal = fitted_hit(model, other, exit_point, exit_ray)
         closer = hit & (t < depth)
         world = exit_point + exit_ray * t[..., None]
-        color = shade_surface(other, world, p, normal, exit_ray, key, response)
+        color = shade_surface(other, world, p, normal, exit_ray, key, response, closer)
         if object_shadows:
             color = shadow_surface(
                 model, other, objects, color, closer, world, p, normal, exit_ray, key, response
@@ -288,7 +304,7 @@ def _render(
             if fast and obj.material == "glass":
                 lit = glass_layer(model, obj, objects, world, n, d, key, response, object_shadows)
             else:
-                lit = shade_surface(obj, world, p, n, d, key, response)
+                lit = shade_surface(obj, world, p, n, d, key, response, mask)
             if cached is not None:
                 cached["surface"] = (mask, t, lit)
                 if object_shadows:

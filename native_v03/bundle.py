@@ -15,6 +15,14 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "wood-uniform/texture.pt",
+    "wood-uniform/face.json",
+    "wood-uniform/report.json",
+    "grain-studio/256x256.mp4",
+    "grain-studio/256x256.json",
+    "grain-studio/512x288.json",
+    "grain-studio/832x480.json",
+    "grain-studio/rolling.png",
     "grade-hold/grades.json",
     "grade-hold/256x256.mp4",
     "grade-hold/256x256-0-noir.mp4",

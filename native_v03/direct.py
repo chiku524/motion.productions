@@ -35,7 +35,7 @@ FINISH = {
 CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
 NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,2}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
-    r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves))"
+    r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves|rolls left|rolls right|rolls))"
     r"|(passes behind|passes in front of|collides with|stands (?:directly )?(?:behind|in front of)) "
     + NOUN
     + r"(?: and (?:(behind|in front of) )?"
@@ -161,15 +161,15 @@ def parse(prompt):
         if not 0.12 <= fraction <= 0.9:
             raise ValueError("Use a rebound of 12 to 90 percent")
     passing = action.startswith("passes")
-    moving = action.startswith("moves")
+    moving = action.startswith(("moves", "rolls"))
     collision = action == "collides with"
     posed = pair is not None and action.startswith("stands ")
     if (pace or easing) and not (passing or moving):
         raise ValueError("Pace applies to kinematic travel only")
-    if start and (start == end or not (passing or action == "moves")):
-        raise ValueError("Choose distinct anchors after moves or passes")
-    if action == "moves" and not start:
-        raise ValueError("Expected from ... to ... after moves")
+    if start and (start == end or not (passing or action in ("moves", "rolls"))):
+        raise ValueError("Choose distinct anchors after moves, rolls or passes")
+    if action in ("moves", "rolls") and not start:
+        raise ValueError("Expected from ... to ... after moves or rolls")
     if passing and start and "centre" in (start, end):
         raise ValueError("A complete pass requires opposite edges")
     if collision and m3:
@@ -200,7 +200,7 @@ def parse(prompt):
             relations += (second or relations[0],)
         if sum(o.material == "glass" for o in objects) > 1:
             raise ValueError("Only one glass object is supported")
-    if (action.startswith("bounces") or action == "collides with") and any(
+    if (action.startswith(("bounces", "rolls")) or action == "collides with") and any(
         o.shape != "sphere" for o in objects
     ):
         raise ValueError("Dynamics require spherical bodies")
@@ -283,10 +283,12 @@ def unframed(plan, controller=None):
                 # Keep each subject on its own side unless alignment is explicit.
                 offset = 0 if "directly" in action else (2 * j - 1) * 1.12 * (6 - depth) / 6
                 objects[j] = replace(obj, center=(offset, obj.radius, depth))
-        elif action.startswith("moves"):
+        elif action.startswith(("moves", "rolls")):
             anchors = plan.anchors or (("left", "right") if direction == 1 else ("right", "left"))
             a, b = (CONTROLS["anchor_x"][k] for k in anchors)
-            objects[0] = replace(objects[0], center=(a + (b - a) * t, radius, 0))
+            x = a + (b - a) * t
+            roll = -(x - a) / radius if action.startswith("rolls") else None
+            objects[0] = replace(objects[0], center=(x, radius, 0), roll=roll)
         elif action.startswith("passes"):
             sign = -1 if plan.anchors == ("right", "left") else 1
             if len(objects) == 2:
@@ -394,9 +396,18 @@ def export(
     resolution="256x256",
     controller=None,
     object_shadows=False,
+    texture=None,
 ):
     width, height = RESOLUTIONS[resolution]
     plan = parse(prompt)
+    if texture is not None:
+        from grain import WoodResponse
+
+        if not any(o.material == "wood" for o in plan.objects):
+            raise ValueError("Use --texture with a wooden object")
+        shading = WoodResponse(texture, response)
+    else:
+        shading = response
     if object_shadows and quality != "studio":
         raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
@@ -417,7 +428,7 @@ def export(
     ranges, instances = [], []
     options = dict(
         size=(width * factor, height * factor),
-        response=response,
+        response=shading,
         fast=quality != "baseline",
         shadows=quality == "studio",
         object_shadows=object_shadows,
@@ -451,7 +462,7 @@ def export(
         metadata.append(
             dict(
                 camera=asdict(cam),
-                objects=[asdict(o) for o in objects],
+                objects=[{k: v for k, v in asdict(o).items() if v is not None} for o in objects],
                 **({"light": plan.light_at(i)} if plan.sweep else {}),
             )
         )
@@ -475,6 +486,7 @@ def export(
                 frames=metadata,
                 light=plan.light,
                 neural_response=response is not None,
+                **({"neural_wood": True} if texture is not None else {}),
                 quality=quality,
                 **({"object_shadows": True} if object_shadows else {}),
                 **(
@@ -511,6 +523,7 @@ if __name__ == "__main__":
     p.add_argument("output", type=Path)
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
+    p.add_argument("--texture", type=Path, help="Optional learned wood grain weights")
     p.add_argument(
         "--controller", type=Path, help="Optional learned inverse controller for explicit rebounds"
     )
@@ -536,11 +549,17 @@ if __name__ == "__main__":
         from appearance import load_response
 
         response = load_response(args.response, args.device)
+    texture = None
+    if args.texture:
+        from grain import load_texture
+
+        texture = load_texture(args.texture, args.device)
     export(
         load_field(args.weights, args.device),
         args.prompt,
         args.output,
         response=response,
+        texture=texture,
         quality=args.quality,
         object_shadows=args.object_shadows,
         buffers=args.buffers,
