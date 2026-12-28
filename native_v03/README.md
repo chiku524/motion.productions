@@ -536,3 +536,61 @@ distance from the projected centre over 216 hidden frames was 0.17 px
 resolutions share the same 12 prompts. Forty-two tiny partials were excluded
 from presence scoring. This observer does not resolve identity among multiple
 matching spheres, infer arbitrary trajectories, or establish real-video accuracy.
+
+## Directing a lower rebound
+
+    python direct.py ../output/native-v03/edges2/geometry.pt lower.mp4 "A medium red sphere bounces right with a 35 percent rebound." --quality studio --response ../output/native-v03/appearance/response.pt
+
+Change only the percentage. The target is the maximum sampled clearance of
+the bottom of the sphere above the floor after contact, expressed as a fraction
+of its initial clearance. Use integers from 12 through 90, or low (25%),
+medium (50%) and high (80%). Colour, size, start and horizontal endpoint
+stay fixed. Horizontal launch speed adjusts slightly to compensate for
+friction over different contact sequences. The shot lasts 32 frames at 16 fps.
+The centre travels 2.9 scene units horizontally. It may still be airborne
+on the last frame. The camera follows its requested path with common framing
+across retakes, except that a tracking camera follows the changing subject.
+
+The default controller solves the sampled height directly. For each frame after
+contact it computes the upward speed needed to reach that clearance and takes
+the smallest of these speeds. A forward simulation supplies the friction
+correction. Original prompts without an explicit height keep their original
+launch speed and restitution. All 12 earlier studio videos reproduced byte for byte.
+
+### Learned controller experiment
+
+    python rebound.py ../output/native-v03/rebound --seed 68310
+    python rebound.py ../output/native-v03/rebound-timing --timing --seed 68310
+    python check_rebound.py --controller ../output/native-v03/rebound-timing/controller.pt
+    python check_rebound.py --compare --geometry ../output/native-v03/edges2/geometry.pt --response ../output/native-v03/appearance/response.pt --controller ../output/native-v03/rebound-timing/controller.pt --out rebound-256 --resolution 256x256
+
+Use distinct output folders for 512x288 and 832x480. To resume training, repeat
+the relevant training command with --resume. To use the learned controller in
+direct.py add --controller ../output/native-v03/rebound-timing/controller.pt.
+
+Two CPU networks trained from scratch on 8,192 simulated examples for 8,000
+updates each. They estimate corrections to a frictionless continuous solution
+given drop height, desired peak fraction, horizontal distance and friction.
+The timing variant also sees the predicted offset of the apex from a frame
+and the remaining time after three possible later impacts. Both feed the
+same forward physics simulator. No real footage was used.
+
+On 1,024 new parameter combinations (seed 68310), mean absolute errors in
+scene units were as follows. The peak is measured at the 16 fps sample times.
+
+| Launch calculation | Peak height | Horizontal endpoint |
+|---|---:|---:|
+| Continuous, ignoring friction | 0.001577 | 0.295533 |
+| Learned, 1,282 parameters | 0.001227 | 0.002400 |
+| Learned with timing, 1,410 parameters | 0.000094 | 0.000903 |
+| Direct sampled solution | < 1e-12 | < 1e-12 |
+
+Keep the direct solution for exact retakes. The timing network is the stronger
+learned variant. Across 632 size, direction and percentage combinations its
+trajectory stayed within 0.005 scene units of the reference and peak heights
+increased monotonically. Nine retakes with both methods at three resolutions
+produced 54 clips. Back-projecting decoded colour centroids gave a maximum
+peak error of 1.01 percentage points and endpoint error of 0.031 units.
+Silhouette centroids introduce perspective bias, especially for large spheres.
+In retakes.mp4 the upper panels use the direct solution and the lower panels
+use learned timing. Height increases from left to right.

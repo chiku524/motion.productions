@@ -15,6 +15,14 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "rebound/controller.pt",
+    "rebound/test-68310.json",
+    "rebound-timing/controller.pt",
+    "rebound-timing/test-68310.json",
+    "rebound-256/retakes.mp4",
+    "rebound-256/metrics.json",
+    "rebound-512/metrics.json",
+    "rebound-832/metrics.json",
     "appearance/response.pt",
     "observer-chroma/observer.pt",
     "observer-context/observer.pt",

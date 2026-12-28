@@ -12,6 +12,7 @@ import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from motion import Ball, simulate
+from rebound import load_controller, predict, solve
 from surface import valid_fit
 
 PALETTE = json.loads(
@@ -44,6 +45,7 @@ GRAMMAR = re.compile(
     NOUN
     + r" (?:(slowly|quickly) )?"
     + ACTION
+    + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
     + r"(?: with (?:an? )?(fixed|static|tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
@@ -60,6 +62,7 @@ class Plan:
     relations: tuple = ()
     frames: int = 32
     sweep: bool = False
+    rebound: float | None = None
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -95,13 +98,40 @@ def parse(prompt):
     match = GRAMMAR.fullmatch(text)
     if not match:
         raise ValueError("Unsupported instruction. See native_v03/README.md for the grammar.")
-    m1, n1, pace, single, pair, m2, n2, second, m3, n3, start, end, side, source, dest, cam = (
-        match.groups()
-    )
+    (
+        m1,
+        n1,
+        pace,
+        single,
+        pair,
+        m2,
+        n2,
+        second,
+        m3,
+        n3,
+        rebound,
+        start,
+        end,
+        side,
+        source,
+        dest,
+        cam,
+    ) = match.groups()
     if source and source == dest:
         raise ValueError("A light sweep requires opposite sides")
     cam = {"static": "fixed", "arc": "orbit"}.get(cam, cam)
     action = pair or single
+    fraction = None
+    if rebound:
+        if not action.startswith("bounces"):
+            raise ValueError("Rebound height applies only to bounces")
+        fraction = (
+            int(rebound.split()[0]) / 100
+            if rebound.endswith(" percent")
+            else CONTROLS["rebound"][rebound]
+        )
+        if not 0.12 <= fraction <= 0.9:
+            raise ValueError("Use a rebound of 12 to 90 percent")
     passing = action.startswith("passes")
     moving = action.startswith("moves")
     collision = action == "collides with"
@@ -159,17 +189,28 @@ def parse(prompt):
         relations,
         CONTROLS["frames"][pace or "normal"],
         bool(source),
+        fraction,
     )
 
 
-def unframed(plan):
+def unframed(plan, controller=None):
     action = plan.action
     direction = -1 if action.endswith("left") else 1
     states = None
     radius = plan.objects[0].radius
+    if controller is not None and plan.rebound is None:
+        raise ValueError("A learned controller requires an explicit rebound height")
     if action.startswith("bounces"):
+        speed, restitution = 1.6, 0.72
+        if plan.rebound is not None:
+            goal = (2.8 - radius, plan.rebound, 2.9, 0.012)
+            speed, restitution = (
+                solve(radius, *goal) if controller is None else predict(controller, *goal)
+            )
         states = simulate(
-            [Ball(-direction * 1.45, 2.8, direction * 1.6, 0, radius)], friction=0.012
+            [Ball(-direction * 1.45, 2.8, direction * speed, 0, radius)],
+            friction=0.012,
+            restitution=restitution,
         )
     elif action == "collides with":
         states = simulate(
@@ -231,9 +272,9 @@ def unframed(plan):
         yield Camera((x, eye_y, z), (aim, target_y, 0)), objects
 
 
-def timeline(plan):
+def timeline(plan, controller=None):
     """Choose one lens for the whole take, retaining a 3% border on each side."""
-    frames = list(unframed(plan))
+    frames = list(unframed(plan, controller))
     eyes = np.array([cam.eye for cam, _ in frames])
     forward = np.array([cam.target for cam, _ in frames]) - eyes
     forward /= np.linalg.norm(forward, axis=1, keepdims=True)
@@ -249,6 +290,13 @@ def timeline(plan):
         centers = np.array([o.center for o in cast]) - eyes
         scales = np.array([o.radius for o in cast])
         delta = centers[:, None, :] + scales[:, None, None] * corners
+        if plan.rebound is not None and plan.camera != "tracking":
+            # Frame the same full travel envelope for all controlled takes.
+            # Keep the lens independent of peak height and impact timing.
+            r = cast[0].radius
+            envelope = np.array([[x, y, 0] for x in (-1.47, 1.47) for y in (r, 2.8)])
+            bounds = (envelope[:, None, :] + r * corners).reshape(-1, 3)
+            delta = np.concatenate((delta, bounds[None, :, :] - eyes[:, None, :]), axis=1)
         projected = delta @ basis.transpose(0, 2, 1)
         if projected[:, :, 2].min() <= 0:
             raise ValueError("Object crosses camera near plane")
@@ -262,7 +310,15 @@ RESOLUTIONS = {"256x256": (256, 256), "512x288": (512, 288), "832x480": (832, 48
 
 
 def export(
-    model, prompt, out, *, response=None, quality="baseline", buffers=False, resolution="256x256"
+    model,
+    prompt,
+    out,
+    *,
+    response=None,
+    quality="baseline",
+    buffers=False,
+    resolution="256x256",
+    controller=None,
 ):
     width, height = RESOLUTIONS[resolution]
     plan = parse(prompt)
@@ -279,7 +335,7 @@ def export(
     factor = 2 if quality == "studio" else 1
     frames = []
     metadata = []
-    shots = list(timeline(plan))
+    shots = list(timeline(plan, controller))
     counts = []
     ranges, instances = [], []
     options = dict(
@@ -339,6 +395,15 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 quality=quality,
+                **(
+                    {
+                        "rebound": dict(
+                            peak_fraction=plan.rebound, travel=2.9, learned=controller is not None
+                        )
+                    }
+                    if plan.rebound is not None
+                    else {}
+                ),
                 **({"resolution": resolution} if width != height else {}),
                 **({"discoveries": discoveries} if discoveries else {}),
             ),
@@ -353,6 +418,9 @@ if __name__ == "__main__":
     p.add_argument("output", type=Path)
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
+    p.add_argument(
+        "--controller", type=Path, help="Optional learned inverse controller for explicit rebounds"
+    )
     p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument(
@@ -378,4 +446,5 @@ if __name__ == "__main__":
         quality=args.quality,
         buffers=args.buffers,
         resolution=args.resolution,
+        controller=load_controller(args.controller) if args.controller else None,
     )

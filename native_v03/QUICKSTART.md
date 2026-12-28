@@ -20,6 +20,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 ## What to review
 
 - output/native-v03/composition/comparison.mp4 shows ordered crossings.
+- output/native-v03/rebound-256/retakes.mp4 compares three rebound heights.
+  The top row uses the direct solver and the bottom row uses the learned controller.
+  Try "A medium red ball bounces right with a 35 percent rebound" as the shot
+  description. Add --controller output/native-v03/rebound-timing/controller.pt
+  to use the optional learned controller.
 - output/native-v03/light-test2/review.mp4 compares a fixed light, a sweeping
   light and camera range. Add --buffers to direct.py to export raw range and IDs.
 - output/native-v03/registry-edit/paired.mp4 shows eight single-colour edits.
