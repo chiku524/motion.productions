@@ -142,3 +142,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 The renderer uses fitted geometry and learned opaque shading. Scripted motion, camera
 planning and a restricted grammar determine what happens. This is a synthetic research
 prototype with no general language or photoreal generation capability.
+
+## Reflect a moving subject
+
+    python native_v03/take.py "A red wooden sphere rolls in front of a large white metal cylinder" mirror-take --object-reflections --buffers --resolution 832x480
+
+Use plain metal with an opaque companion. Named rough finishes and glass
+are unsupported here. The buffer labels identify the visible metal surface
+even where its reflection shows the ball.

@@ -44,10 +44,10 @@ class Response(nn.Module):
         a, b, c, d = coeff.split(1, -1)
         return a + b * base.unsqueeze(-2) + (c + d * base.unsqueeze(-2)) * reflected.unsqueeze(-2)
 
-    def shade(self, material, position, local, normal, eye, light, base):
+    def shade(self, material, position, local, normal, eye, light, base, environment=studio):
         if material not in OPAQUE:
-            return shader(material, position, local, normal, eye, light, base)
-        return self(normal, eye, light, base)[..., OPAQUE.index(material), :]
+            return shader(material, position, local, normal, eye, light, base, environment)
+        return self(normal, eye, light, base, environment)[..., OPAQUE.index(material), :]
 
 
 def sample(n, g):

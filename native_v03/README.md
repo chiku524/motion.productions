@@ -1314,3 +1314,36 @@ average but the mixed model missed one more return. Automatic colour
 selection still confuses cyan with teal and purple with magenta. These
 controlled results do not establish reliability on arbitrary objects,
 materials or footage.
+
+## Reflections of nearby objects
+
+Use --object-reflections in fast or studio quality for an opaque cast
+with sharp metal. The renderer traces one reflected ray per visible
+metal sample into the other fitted shapes, shades the nearest hit with
+its own material and substitutes this light for the studio environment.
+The highlight remains. Object shadows, if enabled, affect both surfaces.
+Miss rays still see the studio environment. The ground, recursion,
+glass and rough finishes are outside this mode. Existing geometry and
+material weights are reused. No additional training is required.
+
+Run mirror_views.py with the geometry checkpoint, component response
+checkpoint and a new folder. The panels show the default, reflection
+enabled and absolute RGB change amplified four times. A red ball passed
+a white sphere and cylinder in fixed views and a cube and cone with
+tracking. At each size all four 32-frame segments decoded with a moving
+difference signal. Maximum changed pixel counts per frame, threshold
+above 1/255 in any channel, using one camera sample with shadows:
+
+| Size | Sphere | Cylinder | Cube | Cone |
+| --- | ---: | ---: | ---: | ---: |
+| 256×256 | 95 | 302 | 126 | 35 |
+| 512×288 | 140 | 456 | 160 | 45 |
+| 832×480 | 396 | 1262 | 450 | 122 |
+
+All 384 pairs had identical primary ID and range tensors with no RGB
+change outside visible metal before encoding. The cylinder shows the
+effect most clearly. The cube reflection is often hidden behind the
+ball. Coverage alone does not measure perceived quality. A separate
+832×480 studio take with a rolling wooden sphere and cylinder used
+1193 MiB peak allocated CUDA memory with centre-ray buffers. All twelve
+previous studio videos reproduced byte for byte with the option off.

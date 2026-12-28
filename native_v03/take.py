@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from appearance import OPAQUE, load_response
+from camera import validate_reflections
 from direct import RESOLUTIONS, export, parse
 from grain import load_texture
 from learn import load_field
@@ -68,9 +69,19 @@ def check(clip, plan, resolution, buffers):
 
 
 def take(
-    prompt, out, *, weights=None, device="cpu", resolution="256x256", framing="fit", buffers=False
+    prompt,
+    out,
+    *,
+    weights=None,
+    device="cpu",
+    resolution="256x256",
+    framing="fit",
+    buffers=False,
+    object_reflections=False,
 ):
     plan = parse(prompt)
+    if object_reflections:
+        validate_reflections(plan.objects)
     if out.exists():
         raise FileExistsError(f"Use a fresh take directory: {out}")
     revision = None
@@ -99,6 +110,7 @@ def take(
         resolution=resolution,
         framing=framing,
         object_shadows=len(plan.objects) > 1,
+        object_reflections=object_reflections,
         buffers=buffers,
         **models,
     )
@@ -113,6 +125,7 @@ def take(
         frames=plan.frames,
         buffers=buffers,
         load_and_render_seconds=seconds,
+        object_reflections=object_reflections,
     )
     (out / "verified.json").write_text(json.dumps(report, indent=2))
     return report
@@ -131,5 +144,10 @@ if __name__ == "__main__":
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument("--framing", choices=("square", "fit"), default="fit")
     p.add_argument("--buffers", action="store_true")
+    p.add_argument(
+        "--object-reflections",
+        action="store_true",
+        help="Reflect surrounding opaque objects on sharp metal",
+    )
     torch.set_num_threads(4)
     print(json.dumps(take(**vars(p.parse_args())), indent=2))

@@ -129,7 +129,7 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None, joi
     return floor, depth.masked_fill(direction[..., 1] >= 0, torch.inf)
 
 
-def shade_surface(obj, world, p, n, d, key, response, hit=None):
+def shade_surface(obj, world, p, n, d, key, response, hit=None, *, reflected=None):
     if isinstance(response, dict):
         # Resolve the hit object's finish, also for shadows and secondary rays.
         response = response[obj.identity]
@@ -147,6 +147,9 @@ def shade_surface(obj, world, p, n, d, key, response, hit=None):
         p = p @ p.new_tensor([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     color = world.new_tensor(obj.color)
     shade = shader if response is None else response.shade
+    if reflected is not None:
+        # The one-bounce path supplies the incident radiance on these metal hits.
+        return shade("metal", world, p, n, -d, key, color, lambda direction: reflected)
     lit = shade(obj.material, world, p, n, -d, key, color)
     if obj.material in ("plastic", "rubber"):
         lit = lit + 0.18 * color
@@ -163,7 +166,9 @@ def refract(ray, n, eta):
     return normalize(direction, dim=-1), k >= 0
 
 
-def shadow_surface(model, obj, objects, lit, visible, world, p, n, d, key, response):
+def shadow_surface(
+    model, obj, objects, lit, visible, world, p, n, d, key, response, *, reflected=None
+):
     """Remove blocked key light without suppressing fill or reflections."""
     casters = [other for other in objects if other.identity != obj.identity]
     if not casters:
@@ -178,11 +183,112 @@ def shadow_surface(model, obj, objects, lit, visible, world, p, n, d, key, respo
         [key_visibility(model, casters, chunk, directions) for chunk in points.split(32768)]
     )
     # A light pointing into the surface contributes neither diffuse nor specular.
-    indirect = shade_surface(obj, points, p[indices], normals, d[indices], -normals, response)
+    indirect = shade_surface(
+        obj,
+        points,
+        p[indices],
+        normals,
+        d[indices],
+        -normals,
+        response,
+        reflected=reflected[indices] if reflected is not None else None,
+    )
     result = lit.clone()
     direct = (lit[indices] - indirect).clamp_min(0)
     result[indices] = lit[indices] - direct * (1 - visibility)
     return result
+
+
+def validate_reflections(objects, fast=True, response=None):
+    if (
+        not fast
+        or len(objects) < 2
+        or any(o.material == "glass" for o in objects)
+        or not any(o.material == "metal" for o in objects)
+        or any(o.roughness is not None for o in objects)
+        or any(
+            getattr(
+                response.get(o.identity) if isinstance(response, dict) else response,
+                "reflection",
+                None,
+            )
+            is not None
+            for o in objects
+            if o.material == "metal"
+        )
+    ):
+        raise ValueError(
+            "Object reflections require fast or studio, sharp metal and another opaque object, without glass or rough finishes"
+        )
+
+
+def reflected_objects(model, mirror, objects, origin, ray, key, response, shadows):
+    """Trace one secondary segment. Misses retain the original studio lighting."""
+    distance = torch.full_like(origin[..., 0], torch.inf)
+    light = torch.zeros_like(origin)
+    for obj in objects:
+        if obj.identity == mirror.identity:
+            continue
+        hit, t, p, n = fitted_hit(model, obj, origin, ray)
+        closer = hit & (t > 0) & (t < distance)
+        if not closer.any():
+            continue
+        d = ray[closer]
+        world = origin[closer] + d * t[closer, None]
+        local, normal = p[closer], n[closer]
+        color = shade_surface(obj, world, local, normal, d, key, response)
+        if shadows:
+            color = shadow_surface(
+                model,
+                obj,
+                objects,
+                color,
+                torch.ones_like(t[closer], dtype=torch.bool),
+                world,
+                local,
+                normal,
+                d,
+                key,
+                response,
+            )
+        light[closer] = color
+        distance[closer] = t[closer]
+    return distance.isfinite(), light
+
+
+def mirror_layer(model, objects, eye, d, key, response, shadows, ids, rgb):
+    # This runs after primary visibility and static shading reuse. A stationary
+    # reflector can show a different moving object on every frame.
+    for mirror in objects:
+        if mirror.material != "metal":
+            continue
+        visible = ids == mirror.identity
+        rays = d[visible]
+        if not len(rays):
+            continue
+        _, t, p, n = fitted_hit(model, mirror, eye, rays)
+        world = eye + rays * t[:, None]
+        bounce = rays - 2 * (n * rays).sum(-1, keepdim=True) * n
+        hit, light = reflected_objects(
+            model, mirror, objects, world, bounce, key, response, shadows
+        )
+        if not hit.any():
+            continue
+        args = (world[hit], p[hit], n[hit], rays[hit], key, response)
+        color = shade_surface(mirror, *args, reflected=light[hit])
+        if shadows:
+            color = shadow_surface(
+                model,
+                mirror,
+                objects,
+                color,
+                torch.ones_like(t[hit], dtype=torch.bool),
+                *args,
+                reflected=light[hit],
+            )
+        pixels = rgb[visible]
+        pixels[hit] = color
+        rgb[visible] = pixels
 
 
 def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=False):
@@ -217,7 +323,16 @@ def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=
 
 
 def render_sequence(
-    model, frames, size, light, *, response=None, fast=False, shadows=False, object_shadows=False
+    model,
+    frames,
+    size,
+    light,
+    *,
+    response=None,
+    fast=False,
+    shadows=False,
+    object_shadows=False,
+    object_reflections=False,
 ):
     """Reuse only fixed opaque surfaces for the lifetime of one fixed-camera shot."""
     frames = list(frames)
@@ -237,6 +352,7 @@ def render_sequence(
             fast=fast,
             shadows=shadows,
             object_shadows=object_shadows,
+            object_reflections=object_reflections,
             static=static,
         )
 
@@ -252,6 +368,7 @@ def render(
     fast=False,
     shadows=False,
     object_shadows=False,
+    object_reflections=False,
 ):
     return _render(
         model,
@@ -263,6 +380,7 @@ def render(
         fast=fast,
         shadows=shadows,
         object_shadows=object_shadows,
+        object_reflections=object_reflections,
     )
 
 
@@ -278,6 +396,7 @@ def _render(
     fast=False,
     shadows=False,
     object_shadows=False,
+    object_reflections=False,
     static=None,
 ):
     if not isinstance(model, PiecewiseField):
@@ -287,6 +406,8 @@ def _render(
     if len({obj.identity for obj in objects}) != len(objects):
         raise ValueError("Duplicate object id")
     glass_count = sum(obj.material == "glass" for obj in objects)
+    if object_reflections:
+        validate_reflections(objects, fast, response)
     if glass_count > 1 or (glass_count and len(objects) > 1 and not fast):
         raise ValueError("A glass pair requires the fitted solver and one opaque object")
     eye, d = camera.rays(size, next(model.parameters()).device)
@@ -322,4 +443,6 @@ def _render(
         rgb = torch.where(visible[..., None], lit, rgb)
         ids = torch.where(visible, obj.identity, ids)
         depth = torch.where(visible, t, depth)
+    if object_reflections:
+        mirror_layer(model, objects, eye, d, key, response, object_shadows, ids, rgb)
     return rgb.clamp(0, 1), ids, depth

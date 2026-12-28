@@ -15,6 +15,8 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "mirror-hold2/256x256.mp4",
+    "mirror-hold2/metrics.json",
     "wood-uniform/texture.pt",
     "frost-informed/reflection.pt",
     "frost-informed/held.mp4",

@@ -449,6 +449,7 @@ def export(
     framing="square",
     controller=None,
     object_shadows=False,
+    object_reflections=False,
     texture=None,
     reflection=None,
     roughness=None,
@@ -490,6 +491,7 @@ def export(
         fast=quality != "baseline",
         shadows=quality == "studio",
         object_shadows=object_shadows,
+        object_reflections=object_reflections,
     )
     if plan.sweep:
         # Fixed geometry still changes colour and shadow under a travelling key.
@@ -548,6 +550,7 @@ def export(
                 **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
                 **({"object_shadows": True} if object_shadows else {}),
+                **({"object_reflections": True} if object_reflections else {}),
                 **(
                     {
                         "camera_schedule": [
@@ -598,6 +601,11 @@ if __name__ == "__main__":
     )
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument(
+        "--object-reflections",
+        action="store_true",
+        help="Reflect nearby opaque objects in sharp metal, fast or studio only",
+    )
+    p.add_argument(
         "--framing",
         choices=("square", "fit"),
         default="square",
@@ -638,6 +646,7 @@ if __name__ == "__main__":
         roughness=args.roughness,
         quality=args.quality,
         object_shadows=args.object_shadows,
+        object_reflections=args.object_reflections,
         buffers=args.buffers,
         resolution=args.resolution,
         framing=args.framing,

@@ -4,13 +4,84 @@ from pathlib import Path
 import sys
 import unittest
 import torch
-from camera import Camera, Object, render
+from dataclasses import replace
+from camera import Camera, Object, render, reflected_objects, render_sequence
 from camera_demo import stage, RED
 from learn import load_field
 from direct import parse, timeline
 
 
 class CameraChecks(unittest.TestCase):
+    mirror = Object(1, "sphere", (0, 1, 0), 1, (1, 1, 1), "metal")
+    ball = Object(2, "sphere", (0.95, 1, 1.8), 0.45, RED)
+
+    def test_reflection_coverage(self):
+        camera = Camera((0, 1, 6), (0, 1, 0))
+        eye, d = camera.rays(128, "cpu")
+        cast = [self.mirror, self.ball]
+        a, i, z = render(model, camera, cast, 128, fast=True)
+        b, j, w = render(model, camera, cast, 128, fast=True, object_reflections=True)
+        self.assertTrue(torch.equal(i, j) and torch.equal(z, w))
+        # Independent spherical mirror. Project the secondary centre onto
+        # the outgoing half-ray and compare its perpendicular distance.
+        radius = (-model.bias[0] / model.scale[0]).item()
+        visible = i == 1
+        rays = d[visible]
+        origin = eye - eye.new_tensor(self.mirror.center)
+        t = -(origin * rays).sum(-1)
+        t = t - (t.square() - origin.square().sum() + radius**2).sqrt()
+        normal = (origin + t[:, None] * rays) / radius
+        outgoing = rays - 2 * (normal * rays).sum(-1, keepdim=True) * normal
+        delta = eye.new_tensor(self.ball.center) - eye - t[:, None] * rays
+        along = (delta * outgoing).sum(-1, keepdim=True).clamp_min(0)
+        expected = torch.zeros_like(visible)
+        expected[visible] = (delta - along * outgoing).norm(dim=-1) < radius * self.ball.radius
+        self.assertGreater(int(expected.sum()), 20)
+        self.assertTrue(torch.equal(expected, (a != b).any(-1)))
+
+    def test_secondary_order(self):
+        origin = torch.tensor([[0.0, 1.0, 1.0]]).expand(3, 3)
+        rays = torch.tensor([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]])
+        near = replace(self.ball, center=(0, 1, 3))
+        far = replace(near, identity=3, center=(0, 1, 5), color=(0.0, 1.0, 0.0))
+
+        def trace(cast):
+            return reflected_objects(
+                model,
+                self.mirror,
+                [self.mirror, *cast],
+                origin,
+                rays,
+                torch.tensor([0.0, 0.0, -1.0]),
+                None,
+                False,
+            )
+
+        hit, ref = trace([near])
+        self.assertEqual(hit.tolist(), [True, False, False])
+        self.assertFalse(torch.equal(ref, trace([far])[1]))
+        for cast in ([near, far], [far, near]):
+            torch.testing.assert_close(trace(cast), (hit, ref))
+
+    def test_moving_reflection(self):
+        plan = parse("a medium red ball passes in front of a large white metal cylinder")
+        frames = list(timeline(plan))[4::8]
+        options = dict(fast=True, shadows=True, object_shadows=True, object_reflections=True)
+        cached = render_sequence(model, frames, 96, plan.light, **options)
+        for result, (cam, cast) in zip(cached, frames, strict=True):
+            torch.testing.assert_close(result, render(model, cam, cast, 96, plan.light, **options))
+
+    def test_invalid_reflections(self):
+        for cast, fast in (
+            ([self.mirror], True),
+            ([self.mirror, self.ball], False),
+            ([self.mirror, replace(self.ball, material="glass")], True),
+            ([replace(self.mirror, roughness=0.2), self.ball], True),
+            ([replace(self.mirror, material="plastic"), self.ball], True),
+        ):
+            with self.assertRaisesRegex(ValueError, "Object reflections"):
+                render(model, Camera(), cast, 32, fast=fast, object_reflections=True)
+
     def test_framing(self):
         for prompt in (
             "a red ball collides with a blue ball with a tracking camera",
