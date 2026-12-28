@@ -9,6 +9,72 @@ from torch import nn
 from torch.nn.functional import normalize
 from materials import studio, shader
 from appearance import dot
+from environments import MAPS
+
+PROBES = ("softbox", "sunset", "overcast")
+
+
+def probes(ray):
+    return torch.cat([MAPS[name](ray) for name in PROBES], -1)
+
+
+class MultiMap(nn.Module):
+    """Joint filtered RGB for three reflection maps in PROBES order."""
+
+    def __init__(self, mode):
+        super().__init__()
+        self.mode = mode
+        inputs = {"maps-basic": 4, "projected": 10, "sky": 13}[mode]
+        self.layers = nn.Sequential(
+            nn.Linear(inputs, 64),
+            nn.SiLU(),
+            nn.Linear(64, 64),
+            nn.SiLU(),
+            nn.Linear(64, 64),
+            nn.SiLU(),
+            nn.Linear(64, 9),
+        )
+
+    def forward(self, ray, w):
+        p = torch.cat([ray, w], -1)
+        if self.mode != "maps-basic":
+            x, y, z = ray.split(1, -1)
+            # Approximate the projected footprint of the strip and horizon.
+            axis = x + 0.21 * z
+            v = w.square()
+            gain = (1 + 128 * v * (1.0441 - axis.square()).clamp_min(0)).rsqrt()
+            strip = torch.exp(-64 * (axis * gain).square()) * gain
+            fade = (1 + 64 * v * (1 - y.square()).clamp_min(0)).rsqrt()
+            sun = torch.exp(-16 * ((y - 0.08) * fade).square()) * fade
+            horizon = torch.sigmoid(14 * y * (1 + 77 * v).rsqrt())
+            p = torch.cat(
+                [
+                    p,
+                    gain,
+                    strip,
+                    fade,
+                    sun,
+                    horizon,
+                    strip * torch.sigmoid(12 * (y + 0.3) * (1 + 56 * v).rsqrt()),
+                ],
+                -1,
+            )
+            if self.mode == "sky":
+                p = torch.cat(
+                    [p, sun * (1 + x), torch.sigmoid(6 * y * (1 + 14 * v).rsqrt()), y * horizon], -1
+                )
+        return self.layers(p)
+
+
+class SelectedMap(nn.Module):
+    def __init__(self, model, name):
+        super().__init__()
+        self.model = model
+        self.environment_name = name
+        self.offset = 3 * PROBES.index(name)
+
+    def forward(self, ray, w):
+        return self.model(ray, w)[..., self.offset : self.offset + 3]
 
 
 class MetalResponse:
@@ -18,6 +84,7 @@ class MetalResponse:
         if roughness is None or not 0.035 <= roughness <= 0.45:
             raise ValueError("Use --roughness from 0.035 to 0.45 with --reflection")
         self.reflection = reflection
+        self.environment = getattr(response, "environment", studio)
         self.roughness = roughness
         self.texture = getattr(response, "texture", None)
         self.other = response.shade if response is not None else shader
@@ -46,7 +113,7 @@ def disk(n, device):
     return torch.stack([r * a.cos(), r * a.sin()], 1)
 
 
-def target(ray, width, samples, angle=0.0):
+def target(ray, width, samples, angle=0.0, environment=studio):
     # Orthonormal axes in tangent plane.
     a = torch.as_tensor(angle, device=ray.device)
     xx, yy = samples.T
@@ -62,7 +129,7 @@ def target(ray, width, samples, angle=0.0):
         + (u * width)[:, None, :] * x[..., None]
         + (v * width)[:, None, :] * y[..., None]
     )
-    return studio(normalize(d, dim=-1)).mean(1)
+    return environment(normalize(d, dim=-1)).mean(1)
 
 
 class Baseline(nn.Module):
@@ -133,10 +200,13 @@ class Reflection(nn.Module):
 
 
 INTERVAL = 500
-MODES = ("informed", "basic", "bands")
+MULTI_MODES = ("maps-basic", "projected", "sky")
+MODES = ("informed", "basic", "bands") + MULTI_MODES
 
 
 def build(mode):
+    if mode in MULTI_MODES:
+        return MultiMap(mode)
     if mode not in MODES:
         raise ValueError(mode)
     return Reflection() if mode == "informed" else Baseline(mode == "bands")
@@ -148,12 +218,26 @@ def load_reflection(path, device, mode="informed"):
     return model.to(device).eval()
 
 
+def load_environment(path, device, environment):
+    if environment == "studio":
+        return load_reflection(path, device)
+    return SelectedMap(load_reflection(path, device, "sky"), environment).eval()
+
+
 @torch.inference_mode()
 def evaluate(model, device, seed=45212, count=8192, samples=4096):
+    environment = (
+        probes
+        if isinstance(model, MultiMap)
+        else MAPS[getattr(model, "environment_name", "studio")]
+    )
     ray, w = batch(count, torch.Generator(device=device).manual_seed(seed))
     points = disk(samples, device)
     y = torch.cat(
-        [target(a, b, points, 0.531) for a, b in zip(ray.split(512), w.split(512), strict=True)]
+        [
+            target(a, b, points, 0.531, environment)
+            for a, b in zip(ray.split(512), w.split(512), strict=True)
+        ]
     )
     d = (model(ray, w) - y).abs()
     return dict(mae=d.mean().item(), p99=d.quantile(0.99).item(), worst=d.max().item())
@@ -185,7 +269,11 @@ def fit(path, mode="informed", steps=5000, seed=455, device="cuda", resume=False
         )
         ray, w = batch(2048, g)
         truth = target(
-            ray, w, samples, torch.rand((2048, 1), device=g.device, generator=g) * math.tau
+            ray,
+            w,
+            samples,
+            torch.rand((2048, 1), device=g.device, generator=g) * math.tau,
+            probes if mode in MULTI_MODES else studio,
         )
         d = model(ray, w) - truth
         loss = (d.square() + 0.01 * d.abs()).mean()

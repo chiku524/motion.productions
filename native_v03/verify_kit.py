@@ -62,7 +62,11 @@ def cpu_checks():
         ("native_v03/check_review.py",),
         ("native_v03/check_composition.py",),
         ("native_v03/check_grain.py", WEIGHTS / "wood-uniform/texture.pt"),
-        ("native_v03/check_reflection.py", WEIGHTS / "frost-informed/reflection.pt"),
+        (
+            "native_v03/check_reflection.py",
+            WEIGHTS / "frost-informed/reflection.pt",
+            WEIGHTS / "maps-sky-long/reflection.pt",
+        ),
         ("native_v03/check_rebound.py", "--controller", WEIGHTS / "rebound-timing/controller.pt"),
         ("native_v03/test_visibility.py",),
         ("native_v03/test_shapes.py",),

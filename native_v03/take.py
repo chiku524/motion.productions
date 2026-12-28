@@ -17,7 +17,7 @@ from direct import RESOLUTIONS, export, parse, timeline, validate_blur
 from grain import load_texture
 from learn import load_field
 from rebound import load_controller
-from reflection import load_reflection
+from reflection import load_environment, load_reflection
 from reflector_guard import load_guard
 import lens
 from ground import FLOORS
@@ -215,11 +215,17 @@ def take(
         relative, loader = MODELS[name]
         if compact_response and name == "response":
             relative = "compact-634/response.pt"
+        if name == "reflection" and environment != "studio":
+            relative = "maps-sky-long/reflection.pt"
         path = weights / relative
         if entries is not None and path.relative_to(ROOT).as_posix() not in entries:
             raise ValueError(f"Missing model from kit manifest: {relative}")
         sources[name] = dict(file=relative, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
-        models[name] = loader(path, device)
+        models[name] = (
+            load_environment(path, device, environment)
+            if name == "reflection"
+            else loader(path, device)
+        )
     out.mkdir(parents=True)
     clip = out / "take.mp4"
     export(

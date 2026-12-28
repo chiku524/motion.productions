@@ -38,8 +38,6 @@ def validate_environment(objects, name):
     if name not in MAPS:
         raise ValueError("Unknown reflection environment")
     if name != "studio":
-        if any(o.roughness is not None for o in objects):
-            raise ValueError("Rough metal was trained on the studio environment only")
         if not any(o.material in ("plastic", "metal", "glass") for o in objects):
             raise ValueError("Reflection environments require plastic, metal or glass")
 

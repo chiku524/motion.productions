@@ -10,12 +10,33 @@ import torch
 
 from direct import export, parse, metal_finishes
 from materials import shader
-from reflection import MetalResponse, evaluate, fit, load_reflection
+from reflection import MetalResponse, evaluate, fit, load_reflection, load_environment, PROBES
 
 weights = None
+map_weights = None
 
 
 class ReflectionChecks(unittest.TestCase):
+    def test_environment(self):
+        if map_weights is None:
+            self.skipTest("Supply multi-map weights")
+        for name in PROBES:
+            model = load_environment(map_weights, "cpu", name)
+            self.assertEqual(model.environment_name, name)
+            metrics = evaluate(model, "cpu", seed=80917, count=2048, samples=1024)
+            self.assertLess(metrics["mae"], 0.005)
+            self.assertLess(metrics["p99"], 0.032)
+            with self.assertRaisesRegex(ValueError, "environment"):
+                export(None, "a satin red metal ball moves left", None, reflection=model)
+        with self.assertRaisesRegex(ValueError, "environment"):
+            export(
+                None,
+                "a rough blue metal cube stands still",
+                None,
+                reflection=object(),
+                environment="sunset",
+            )
+
     def test_named(self):
         plan = parse(
             "a large polished blue metal sphere passes behind a satin red metallic cube and a rough green metal cone"
@@ -65,24 +86,33 @@ class ReflectionChecks(unittest.TestCase):
     @patch("reflection.INTERVAL", 1)
     @patch("reflection.evaluate", return_value={})
     def test_resume(self, _):
+        for mode in ("informed", "sky"):
+            with self.subTest(mode=mode):
+                self.resume_fit(mode)
+
+    def resume_fit(self, mode):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "full", Path(tmp) / "resume"
             with (
                 patch("reflection.print", side_effect=InterruptedError),
                 self.assertRaises(InterruptedError),
             ):
-                fit(b, steps=3, device="cpu")
+                fit(b, mode=mode, steps=3, device="cpu")
             with self.assertRaises(ValueError):
                 fit(b, steps=3, device="cpu", mode="basic", resume=True)
             with patch("reflection.print"):
-                fit(a, steps=3, device="cpu")
-                fit(b, steps=3, device="cpu", resume=True)
-            saved = load_reflection(b / "reflection.pt", "cpu").state_dict()
-            for key, value in load_reflection(a / "reflection.pt", "cpu").state_dict().items():
+                fit(a, mode=mode, steps=3, device="cpu")
+                fit(b, mode=mode, steps=3, device="cpu", resume=True)
+            saved = load_reflection(b / "reflection.pt", "cpu", mode).state_dict()
+            for key, value in (
+                load_reflection(a / "reflection.pt", "cpu", mode).state_dict().items()
+            ):
                 self.assertTrue(torch.equal(value, saved[key]))
 
 
 if __name__ == "__main__":
     torch.set_num_threads(4)
     weights = Path(sys.argv.pop(1))
+    if len(sys.argv) > 1 and sys.argv[1].endswith(".pt"):
+        map_weights = Path(sys.argv.pop(1))
     unittest.main()

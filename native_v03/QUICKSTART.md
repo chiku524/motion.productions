@@ -295,6 +295,16 @@ for front and angled views of the same four shots.
     python native_v03/take.py "A small red wooden sphere passes behind a large white glass cylinder" evening --environment sunset --floor slate --buffers
 
 Try overcast for broad, cool reflections. Studio is the default. These
-options affect reflections on plastic, glass and sharp metal. The key
-light, background and floor stay fixed. Use studio for rough metal.
+options affect reflections on plastic, glass and metal. The key
+light, background and floor stay fixed.
 See output/native-v03/env-balanced/256x256/pairs.mp4 for four comparisons.
+
+## Adjust the spread of reflections
+
+    python native_v03/take.py "A large satin blue metal cylinder stands still with an orbit camera" satin --environment softbox --resolution 512x288
+
+Try polished or rough in place of satin. The kit automatically selects
+the rough reflection weights for the requested environment. Nearby
+object reflections still require sharp metal. See the three-way
+comparison in output/native-v03/maps-held/256x256/comparison.mp4.
+The order is dense reference, basic network and selected network.

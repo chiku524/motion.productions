@@ -2154,11 +2154,12 @@ Use --environment softbox, sunset or overcast with take.py or direct.py.
 The shared synthetic probes also serve relight.py. The benchmark still
 uses their original intensities. For generation, softbox adds fill and
 overcast reduces exposure below the horizon. Sunset uses the raw probe.
-These maps supply reflected light on plastic, glass and sharp metal.
+These maps supply reflected light on plastic, glass and metal.
 Nearby object hits override the distant map. Refracted views and the
 indirect part of key shadows use the same setting. This is a surface
 control. It leaves the stage, floor texture and key unchanged. The
-rough metal network remains specific to studio reflections.
+original rough metal network remains specific to studio reflections.
+Alternate lighting uses a separate network described below.
 
 A raw overcast pilot turned the white metal cylinder almost completely
 white. At 256 square, 88.21% of visible subject pixels had all decoded
@@ -2173,3 +2174,41 @@ in 8-bit RGB were 38.23 for softbox on orange metal, 8.63 for sunset on
 the glass crossing, 51.30 for overcast on the reflective pair and 2.22
 for sunset on violet plastic. These differences measure the strength
 of the effect. No human preference test was performed.
+
+## Learned rough reflections under alternate lighting
+
+    python reflection.py weights/maps-basic --mode maps-basic --seed 561 --steps 3500
+    python reflection.py weights/maps-sky-long --mode sky --seed 561 --steps 7000
+    python check_maps.py weights held --resolution 256x256 512x288 832x480
+
+Use fresh training directories. For inference, take.py selects the kit
+checkpoint. With direct.py pass --reflection weights/maps-sky-long/reflection.pt
+for softbox, sunset or overcast and weights/frost-informed/reflection.pt
+for studio. Nearby object reflections still require sharp metal.
+
+The new network predicts three RGB triples from reflected direction and
+spread. Each target averages 128 perturbed directions per ray. The basic
+model uses four inputs. The selected model adds projected strip width,
+horizon and sky features. At 3,500 steps the projected and sky models
+reduced angular MAE from 0.00631 to 0.00360 and 0.00315 respectively
+against 4,096 samples per ray. At 7,000 steps the sky fit reached 0.00207.
+A fresh GPU replay reproduced all parameters exactly. The comparison
+below combines the feature and training-duration changes.
+
+We evaluated three new scene briefs at three resolutions, 32 frames each.
+All 27 exports preserved their respective camera, object, range and ID
+data. The reference integrated 1,024 directions per ray. RGB errors use
+directly visible rough-metal pixels in decoded frames, averaged over each
+clip. Temporal error is the change in residual on pixels that remain on
+the metal. The metric excludes the view through glass.
+
+| 832×480 shot | Basic RGB | Selected RGB | Basic temporal | Selected temporal |
+|---|---:|---:|---:|---:|
+| Satin cylinder under softbox | 1.502 | 0.364 | 2.374 | 0.606 |
+| Polished cube at sunset | 1.598 | 0.944 | 0.353 | 0.314 |
+| Rough sphere behind glass under overcast | 1.104 | 0.798 | 1.494 | 1.129 |
+
+Across all nine combinations RGB MAE fell from 1.435 to 0.767 and
+temporal MAE from 1.486 to 0.788. The sunset cube still showed very
+dark side faces in the reference and both fits. Studio collision video,
+scene metadata and buffers reproduced the preceding kit byte for byte.

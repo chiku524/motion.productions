@@ -30,8 +30,7 @@ class CameraChecks(unittest.TestCase):
                 self.assertEqual(
                     torch.equal(rgb, before), name == "studio" or material in ("rubber", "wood")
                 )
-        with self.assertRaisesRegex(ValueError, "Rough"):
-            validate_environment([replace(body, roughness=0.2)], "sunset")
+        validate_environment([replace(body, roughness=0.2)], "sunset")
         with self.assertRaisesRegex(ValueError, "require"):
             validate_environment([replace(body, material="rubber")], "softbox")
         with self.assertRaisesRegex(ValueError, "Unknown"):

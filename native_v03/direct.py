@@ -622,12 +622,12 @@ def export(
         shading = WoodResponse(texture, response)
     else:
         shading = response
-    shading = metal_finishes(plan.objects, reflection, roughness, shading)
     validate_environment(plan.objects, environment)
+    if reflection is not None and getattr(reflection, "environment_name", "studio") != environment:
+        raise ValueError("Rough reflection checkpoint does not match the environment")
     if environment != "studio":
-        if reflection is not None:
-            raise ValueError("Rough metal was trained on the studio environment only")
         shading = EnvironmentResponse(shading, environment)
+    shading = metal_finishes(plan.objects, reflection, roughness, shading)
     if object_shadows and quality != "studio":
         raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
@@ -800,7 +800,9 @@ if __name__ == "__main__":
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
     p.add_argument("--texture", type=Path, help="Optional learned wood grain weights")
-    p.add_argument("--reflection", type=Path, help="Learned rough studio reflection weights")
+    p.add_argument(
+        "--reflection", type=Path, help="Rough reflection weights for the selected environment"
+    )
     p.add_argument("--roughness", type=float, help="Metal reflection spread, 0.035 to 0.45")
     p.add_argument(
         "--controller", type=Path, help="Optional learned inverse controller for explicit rebounds"
@@ -846,9 +848,9 @@ if __name__ == "__main__":
         texture = load_texture(args.texture, args.device)
     reflection = None
     if args.reflection:
-        from reflection import load_reflection
+        from reflection import load_environment
 
-        reflection = load_reflection(args.reflection, args.device)
+        reflection = load_environment(args.reflection, args.device, args.environment)
     export(
         load_field(args.weights, args.device),
         args.prompt,

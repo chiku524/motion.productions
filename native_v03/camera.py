@@ -394,7 +394,8 @@ def glass_layer(
     path = (exit_point - entry).norm(dim=-1, keepdim=True)
     tint = torch.exp(-0.48 * path * (1 - d.new_tensor(obj.color)))
     facing = -(n * d).sum(-1, keepdim=True).clamp(-1, 0)
-    environment = getattr(response, "environment", studio)
+    finish = response[obj.identity] if isinstance(response, dict) else response
+    environment = getattr(finish, "environment", studio)
     reflected = environment(d + 2 * facing * n)
     fresnel = 0.04 + 0.96 * (1 - facing).pow(5)
     # Total internal reflection uses the studio approximation, not recursive bounces.
