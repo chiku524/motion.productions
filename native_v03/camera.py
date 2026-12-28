@@ -134,6 +134,8 @@ def studio_floor(
     joint=False,
     ambient=None,
     ground=None,
+    tiled=False,
+    valid=None,
 ):
     # Intersect world-space floor; sky rays have an infinite range.
     depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
@@ -146,7 +148,9 @@ def studio_floor(
     elif static and "floor" in static and "rgb" in static["floor"]:
         floor = static["floor"]["rgb"]
     else:
-        floor = ground(eye + direction * depth.clamp_max(22)[..., None], tiled=eye.ndim == 3)
+        if valid is not None:
+            valid = valid & (depth < 22) & (direction[..., 1] < 0)
+        floor = ground(eye + direction * depth.clamp_max(22)[..., None], tiled=tiled, valid=valid)
         if static and "floor" in static:
             static["floor"]["rgb"] = floor
     if ambient is not None:
@@ -355,7 +359,9 @@ def mirror_layer(model, objects, eye, d, key, response, shadows, ids, rgb):
         rgb[visible] = pixels
 
 
-def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=False):
+def glass_layer(
+    model, obj, objects, entry, n, d, key, response, object_shadows, ground, mask, tiled
+):
     inside, _ = refract(d, n, 1 / 1.5)
     # The back face is the first hit when tracing back from beyond this convex body.
     beyond = entry + 4 * obj.radius * inside
@@ -363,7 +369,17 @@ def glass_layer(model, obj, objects, entry, n, d, key, response, object_shadows=
     exit_point = beyond - inside * back_t[..., None]
     exit_ray, transmits = refract(inside, -back_n, 1.5)
     others = [o for o in objects if o.identity != obj.identity]
-    through, depth = studio_floor(exit_point, exit_ray, others, model, key, joint=object_shadows)
+    through, depth = studio_floor(
+        exit_point,
+        exit_ray,
+        others,
+        model,
+        key,
+        joint=object_shadows,
+        ground=ground,
+        tiled=tiled,
+        valid=mask & found & transmits[..., 0] if ground is not None else None,
+    )
     for other in others:
         hit, t, p, normal = fitted_hit(model, other, exit_point, exit_ray)
         closer = hit & (t < depth)
@@ -488,8 +504,8 @@ def _render(
     glass_count = sum(obj.material == "glass" for obj in objects)
     if object_reflections:
         validate_reflections(objects, fast, response)
-    if glass_count and ground is not None:
-        raise ValueError("Textured floors require opaque objects")
+    if glass_count and ground is not None and not fast:
+        raise ValueError("Glass over textured floors requires the fitted solver")
     if glass_count > 1 or (glass_count and len(objects) > 1 and not fast):
         raise ValueError("A glass pair requires the fitted solver and one opaque object")
     eye, d = camera.rays(size, next(model.parameters()).device)
@@ -508,6 +524,7 @@ def _render(
         joint=object_shadows,
         ambient=ambient,
         ground=ground,
+        tiled=eye.ndim == 3,
     )
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:
@@ -520,7 +537,20 @@ def _render(
             mask, t, p, n = (fitted_hit if fast else intersect)(model, obj, eye, d)
             world = eye + d * t[..., None]
             if fast and obj.material == "glass":
-                lit = glass_layer(model, obj, objects, world, n, d, key, response, object_shadows)
+                lit = glass_layer(
+                    model,
+                    obj,
+                    objects,
+                    world,
+                    n,
+                    d,
+                    key,
+                    response,
+                    object_shadows,
+                    ground,
+                    mask,
+                    eye.ndim == 3,
+                )
             else:
                 lit = shade_surface(obj, world, p, n, d, key, response, mask)
             if cached is not None:

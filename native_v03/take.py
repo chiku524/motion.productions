@@ -128,10 +128,8 @@ def take(
         validate_cast(plan.objects)
     if object_reflections:
         validate_reflections(plan.objects)
-    if floor is not None and (
-        floor not in FLOORS or any(o.material == "glass" for o in plan.objects)
-    ):
-        raise ValueError("Use a supported floor with opaque objects")
+    if floor is not None and floor not in FLOORS:
+        raise ValueError("Use a supported floor")
     if out.exists():
         raise FileExistsError(f"Use a fresh take directory: {out}")
     revision = None

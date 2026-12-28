@@ -1656,9 +1656,9 @@ patterns repeat every six world units. The renderer prefilters them once
 per shot and samples two adjacent detail levels along an eight-point
 line per ray. A fixed camera reuses the unlit floor. Soft shadows and
 optional ambient occlusion still update with moving objects. The default
-grid and the trained weights remain unchanged. Glass is unsupported
-because the refracted rays need their own footprint estimates. Specular
-environment lighting does not include these patterns.
+grid and the trained weights remain unchanged. The fitted solver supports
+one glass object over these surfaces. Specular environment lighting
+does not include these patterns.
 
 Run from native_v03 with a fresh destination and a trusted weight folder.
 
@@ -1976,3 +1976,44 @@ All 1,152 frames preserved the original predicted foreground mask.
 The comparison video shows the source and reference above the
 single-frame and temporal labels. Use the numerical label arrays
 for analysis as the preview compresses boundaries.
+
+## Floors viewed through glass
+
+Fast and studio quality trace the refracted exit ray to the floor.
+Only rays that reach a visible part of the floor contribute to its
+texture footprint. The sampler estimates slopes from the same aperture
+origin and uses a one-sided difference at silhouettes and large jumps.
+The existing opaque subject can still occlude this floor through glass.
+Total internal reflection uses studio lighting. There are no caustics,
+recursive bounces or learned ambient occlusion on glass.
+
+    python check_transmission.py weights glass-floor --resolution 256x256 512x288 832x480
+
+For each of three materials, four shapes and two camera positions,
+compare 128-square images to 64 point samples per pixel using the same
+fitted geometry. Measure RGB absolute error in 8-bit units only where
+all reference rays hit glass. This tests sampling, not physical accuracy.
+
+| Shape | Point | Standard gradients | Masked gradients |
+|---|---:|---:|---:|
+| Sphere | 2.431 | 0.532 | 0.522 |
+| Cube | 2.686 | 1.124 | 1.073 |
+| Cylinder | 3.068 | 1.035 | 1.001 |
+| Cone | 1.724 | 1.653 | 1.653 |
+| Mean | 2.477 | 1.086 | 1.062 |
+
+Filtering accounts for most of the gain. The masked estimate helps
+the cube and cylinder most. Cone error increased by 0.0004 against
+standard gradients. Reflected areas and face boundaries still limit
+accuracy.
+
+Nine matched grid and material pairs covered a moving glass sphere
+with shutter blur, an orbit around a cube with tiled lens preview,
+and a wooden sphere passing behind a glass cylinder. All 18 clips
+decoded to 32 frames. Centre-ray range and identity matched exactly
+across 288 paired frames. At 832×480, load and export took 6.57 s
+for oak, 10.30 s for stone and 4.20 s for slate on the test GPU.
+The moving sphere on the default grid and the opaque wooden cylinder
+on stone each reproduced their prior 256×256 MP4 and NPZ byte for byte.
+The research archive includes a 256-square comparison reel under
+glass-floor and the per-resolution measurements.

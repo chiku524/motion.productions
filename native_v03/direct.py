@@ -613,10 +613,12 @@ def export(
         raise ValueError("Expected baseline, fast or studio")
     if (
         quality == "baseline"
-        and len(plan.objects) > 1
+        and (len(plan.objects) > 1 or floor is not None)
         and any(o.material == "glass" for o in plan.objects)
     ):
-        raise ValueError("Use --quality fast or studio for a glass pair")
+        raise ValueError(
+            "Use --quality fast or studio for a glass pair or glass over a textured floor"
+        )
     if quality != "baseline":
         valid_fit(model)
     factor = 2 if quality == "studio" else 1

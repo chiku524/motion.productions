@@ -76,7 +76,7 @@ class Ground:
 
         self.offsets = (torch.arange(8, device=device)[:, None, None, None] + 0.5) / 8 - 0.5
 
-    def __call__(self, world, tiled=False):
+    def __call__(self, world, tiled=False, valid=None):
         uv = world[..., [0, 2]] / 6
         # Lens previews interleave four cameras. Differentiate only like rays.
         step = 2 if tiled else 1
@@ -86,7 +86,19 @@ class Ground:
         for i in range(step):
             for j in range(step):
                 idx = (slice(i, None, step), slice(j, None, step))
-                dz[idx], dx[idx] = torch.gradient(uv[idx], spacing=step, dim=(0, 1))
+                if valid is None:
+                    dz[idx], dx[idx] = torch.gradient(uv[idx], spacing=step, dim=(0, 1))
+                else:
+                    dz[idx], dx[idx] = (
+                        differential(uv[idx], valid[idx], axis) / step for axis in (0, 1)
+                    )
+        if valid is not None:
+            result = torch.zeros_like(world)
+            index = valid.nonzero(as_tuple=True)
+            for chunk in zip(*(v.split(65536) for v in index), strict=True):
+                if chunk[0].numel():
+                    result[chunk] = self.sample(*(v[chunk][:, None] for v in (uv, dx, dz)))[:, 0]
+            return result
         batch = max(1, 65536 // uv.shape[1])
         return torch.cat(
             [self.sample(*part) for part in zip(*(a.split(batch) for a in (uv, dx, dz)))]
@@ -115,3 +127,23 @@ class Ground:
             )
 
         return torch.lerp(tap(lower), tap(lower + 1), (lod - lower)[..., None])
+
+
+def differential(uv, valid, axis):
+    """Avoid differentiating across glass silhouettes and exit-face jumps."""
+    points = uv.movedim(axis, 0)
+    mask = valid.movedim(axis, 0)
+    delta = points.diff(dim=0)
+    ok = mask[1:] & mask[:-1]
+    left = torch.zeros_like(points)
+    right = torch.zeros_like(points)
+    left[1:] = right[:-1] = torch.where(ok[..., None], delta, 0)
+    a, b = left.norm(dim=-1, keepdim=True), right.norm(dim=-1, keepdim=True)
+    # Prefer the local side when one step jumps more than 3x as far.
+    centered = (left + right) * 0.5
+    both = torch.zeros_like(mask)
+    both[1:-1] = ok[:-1] & ok[1:]
+    best = torch.where(both[..., None], torch.where(a < b, left, right), left + right)
+    return torch.where(torch.maximum(a, b) > 3 * torch.minimum(a, b), best, centered).movedim(
+        0, axis
+    )

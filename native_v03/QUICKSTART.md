@@ -208,8 +208,14 @@ on the right. Glass shots do not support this option.
 Try stone or slate in place of oak. Omit --floor for the original grid.
 The grain stays anchored as the camera moves. The metal can reflect
 the ball. Its environment lighting still uses the original studio.
-Use opaque subjects for these floors. The archive includes side-by-side
-examples in floors-atlas/256x256/pairs.mp4.
+Use opaque subjects for --ambient and --object-reflections. To see
+the floor through one glass object, omit both switches.
+
+    python native_v03/take.py "A large white glass sphere moves right" crystal --motion-blur --floor oak --resolution 512x288 --buffers
+
+Compare the original grid (left) with textured floors (right) in
+floors-atlas/256x256/pairs.mp4 and glass-floor/256x256/pairs.mp4.
+The depth and identity buffers record the front of the glass.
 
 ## Watch the grain rotate on contact
 

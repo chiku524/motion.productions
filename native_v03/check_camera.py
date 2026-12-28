@@ -11,10 +11,30 @@ from learn import load_field
 from direct import parse, timeline
 from lens import Lens, disk, distance, validate_focus
 from ambient import Ambient, dense, obstruction, sphere
-from ground import Ground
+from ground import Ground, differential
 
 
 class CameraChecks(unittest.TestCase):
+    def test_transmission_footprints(self):
+        x = torch.tensor([0.0, 1.0, 2.0, 40.0, 40.0, 41.0, 90.0, 92.0, 96.0])
+        uv = torch.stack([x, x], -1)[None]
+        mask = torch.ones_like(uv[..., 0], dtype=torch.bool)
+        mask[:, 6] = False
+        torch.testing.assert_close(
+            differential(uv, mask, 1)[0, :, 0],
+            torch.tensor([1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 4.0, 4.0]),
+        )
+        ground = Ground("oak", "cpu")
+        world = torch.rand(12, 12, 3)
+        valid = torch.zeros(12, 12, dtype=torch.bool)
+        self.assertFalse(ground(world, tiled=True, valid=valid).any())
+        valid[::2, ::2] = True
+        sparse = ground(world, tiled=True, valid=valid)
+        torch.testing.assert_close(
+            sparse[valid], ground(world, tiled=True, valid=~torch.zeros_like(valid))[valid]
+        )
+        self.assertFalse(sparse[~valid].any())
+
     def test_floor_cache(self):
         ground = Ground("oak", "cpu")
         frames = [stage("occlusion", t) for t in (0, 0.5, 1)]
@@ -24,8 +44,13 @@ class CameraChecks(unittest.TestCase):
             expected = render(model, camera, objects, **options)
             for actual, reference in zip(cached, expected, strict=True):
                 torch.testing.assert_close(actual, reference)
-        with self.assertRaisesRegex(ValueError, "opaque"):
-            render(model, Camera(), [Object(1, "sphere", (0, 1, 0), 1, RED, "glass")], **options)
+        glass = [Object(1, "sphere", (0, 1, 0), 1, RED, "glass")]
+        rgb, ids, z = render(model, Camera(), glass, **options)
+        grid, before, depth = render(model, Camera(), glass, **{**options, "ground": None})
+        self.assertTrue(torch.equal(ids, before) and torch.equal(z, depth))
+        self.assertTrue(torch.isfinite(rgb).all() and (rgb - grid)[ids == 1].abs().mean() > 0.001)
+        with self.assertRaisesRegex(ValueError, "fitted solver"):
+            render(model, Camera(), glass, **{**options, "fast": False})
         with self.assertRaisesRegex(ValueError, "Unknown floor"):
             Ground("missing", "cpu")
 
