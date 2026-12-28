@@ -19,9 +19,11 @@ from rebound import load_controller
 from reflection import load_reflection
 from reflector_guard import load_guard
 import lens
+from ambient import load_ambient, validate_cast
 from verify_kit import ROOT, WEIGHTS, verify
 
 MODELS = {
+    "ambient": ("ambient-edges/ambient.pt", load_ambient),
     "geometry": ("edges2/geometry.pt", load_field),
     "response": ("relight-632-components/response.pt", load_response),
     "texture": ("wood-uniform/texture.pt", load_texture),
@@ -101,6 +103,7 @@ def take(
     framing="fit",
     buffers=False,
     object_reflections=False,
+    ambient=False,
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -110,6 +113,8 @@ def take(
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if motion_blur:
         validate_blur(plan)
+    if ambient:
+        validate_cast(plan.objects)
     if object_reflections:
         validate_reflections(plan.objects)
     if out.exists():
@@ -123,7 +128,10 @@ def take(
     models = {}
     sources = {}
     start = time.perf_counter()
-    for name in modules(plan):
+    names = modules(plan)
+    if ambient:
+        names.append("ambient")
+    for name in names:
         relative, loader = MODELS[name]
         path = weights / relative
         if entries is not None and path.relative_to(ROOT).as_posix() not in entries:
@@ -171,6 +179,7 @@ def take(
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     lens.arguments(p)
+    p.add_argument("--ambient", action="store_true", help="Enable ambient floor occlusion")
     p.add_argument("prompt")
     p.add_argument("out", type=Path, help="New take directory")
     p.add_argument(

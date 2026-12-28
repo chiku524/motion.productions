@@ -6,6 +6,7 @@ import torch
 from torch.nn.functional import normalize
 from geometry import SHAPES, rotation
 from learn import PiecewiseField
+from ambient import obstruction, validate_cast
 from materials import shader, studio
 from surface import fitted_hit, soft_visibility, disk_directions, key_visibility, floor_visibility
 
@@ -123,7 +124,9 @@ def intersect(model, entity, eye, direction):
     return mask, hi * entity.radius, p, normal
 
 
-def studio_floor(eye, direction, objects, model=None, key=None, static=None, joint=False):
+def studio_floor(
+    eye, direction, objects, model=None, key=None, static=None, joint=False, ambient=None
+):
     # Intersect world-space floor; sky rays have an infinite range.
     depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
     p = eye + direction * depth[..., None]
@@ -131,7 +134,23 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None, joi
     grid = torch.minimum((x - x.round()).abs(), (z - z.round()).abs())
     sky = p.new_tensor([0.06, 0.10, 0.18]) + 0.07 * (direction[..., 1:2] + 0.25)
     floor = p.new_tensor([0.20, 0.24, 0.31]) + 0.07 * (1 - grid[..., None] / 0.022).clamp_min(0)
-    if joint and model is not None:
+    if ambient is not None:
+        # The existing floor has 68% direct key and 32% ambient fill.
+        # Estimate the blocked portion of the fill separately.
+        loss = 0.0
+        for obj in objects:
+            cache = static.get(obj.identity) if static else None
+            if cache is not None and "ambient" in cache:
+                value = cache["ambient"]
+            else:
+                value = obstruction(ambient, obj, p)
+                if cache is not None:
+                    cache["ambient"] = value
+            loss = loss + value
+        light = floor_visibility(model, objects, p, key, static)
+        floor = floor * (light - 0.32 * loss.clamp_max(1)).clamp_min(0)
+        objects = ()
+    elif joint and model is not None:
         floor = floor * floor_visibility(model, objects, p, key, static)
         objects = ()
     for obj in objects:
@@ -363,6 +382,7 @@ def render_sequence(
     shadows=False,
     object_shadows=False,
     object_reflections=False,
+    ambient=None,
 ):
     """Reuse only fixed opaque surfaces for the lifetime of one fixed-camera shot."""
     frames = list(frames)
@@ -383,6 +403,7 @@ def render_sequence(
             shadows=shadows,
             object_shadows=object_shadows,
             object_reflections=object_reflections,
+            ambient=ambient,
             static=static,
         )
 
@@ -399,6 +420,7 @@ def render(
     shadows=False,
     object_shadows=False,
     object_reflections=False,
+    ambient=None,
 ):
     return _render(
         model,
@@ -411,6 +433,7 @@ def render(
         shadows=shadows,
         object_shadows=object_shadows,
         object_reflections=object_reflections,
+        ambient=ambient,
     )
 
 
@@ -427,10 +450,15 @@ def _render(
     shadows=False,
     object_shadows=False,
     object_reflections=False,
+    ambient=None,
     static=None,
 ):
     if not isinstance(model, PiecewiseField):
         raise ValueError("Use the fitted piecewise checkpoint")
+    if ambient is not None:
+        if not (fast and shadows and objects):
+            raise ValueError("Ambient floor occlusion requires studio quality and an object")
+        validate_cast(objects)
     if object_shadows and not (fast and shadows):
         raise ValueError("Object shadows require the studio solver and floor shadows")
     if len({obj.identity for obj in objects}) != len(objects):
@@ -447,7 +475,14 @@ def _render(
     if shadows and light[1] <= 0:
         raise ValueError("The key must be above the ground for shadows")
     rgb, depth = studio_floor(
-        eye, d, objects, model if shadows else None, key, static, joint=object_shadows
+        eye,
+        d,
+        objects,
+        model if shadows else None,
+        key,
+        static,
+        joint=object_shadows,
+        ambient=ambient,
     )
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:

@@ -192,3 +192,11 @@ especially on CPU.
 
 Add --lens-preview to a focused take for faster framing checks.
 Omit that flag for full aperture sampling.
+
+## Ground an opaque object
+
+    python native_v03/take.py "A large orange wooden cube moves left under light moving from left to right" contact --ambient --buffers
+
+Compare the soft shading near the floor with the moving direct shadow.
+The included ambient-audit/256x256/pairs.mp4 amplifies the difference
+on the right. Glass shots do not support this option.

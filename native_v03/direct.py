@@ -17,6 +17,7 @@ from rebound import load_controller, predict, solve
 from surface import valid_fit
 from reflector_guard import non_spherical_metal, save_guard
 import lens
+from ambient import load_ambient
 
 PALETTE = json.loads(
     (Path(__file__).resolve().parents[1] / "native_v02" / "primaries.json").read_text()
@@ -553,6 +554,7 @@ def export(
     controller=None,
     object_shadows=False,
     object_reflections=False,
+    ambient=None,
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -606,6 +608,7 @@ def export(
         shadows=quality == "studio",
         object_shadows=object_shadows,
         object_reflections=object_reflections,
+        ambient=ambient,
     )
     if plan.sweep:
         # Fixed geometry still changes colour and shadow under a travelling key.
@@ -690,6 +693,7 @@ def export(
                 **({"neural_wood": True} if texture is not None else {}),
                 **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
+                **(dict(ambient=True) if ambient is not None else {}),
                 **(dict(focus=focus, aperture=aperture) if focus else {}),
                 **(dict(lens_preview=True) if lens_preview else {}),
                 **({"object_shadows": True} if object_shadows else {}),
@@ -732,6 +736,7 @@ def export(
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     lens.arguments(p)
+    p.add_argument("--ambient", type=Path, help="Use learned floor occlusion in studio quality")
     p.add_argument("weights", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("prompt")
@@ -797,6 +802,7 @@ if __name__ == "__main__":
         quality=args.quality,
         object_shadows=args.object_shadows,
         object_reflections=args.object_reflections,
+        ambient=load_ambient(args.ambient, args.device) if args.ambient else None,
         motion_blur=args.motion_blur,
         focus=args.focus,
         aperture=args.aperture,

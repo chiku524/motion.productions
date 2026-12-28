@@ -1587,3 +1587,46 @@ the 832×480 focus pull took 7.65 seconds including loading, down from
 24.02 seconds. Use full sampling for final shots when fine silhouettes,
 thin reflections or defocused grain matter. Preview has the largest
 frame-to-frame discrepancies in the tracking shot.
+
+## Ambient light at floor contact
+
+Add --ambient in take.py for opaque upright objects. The feature
+darkens the ambient component of the floor near an object. It uses
+the union of direct shadow rays for the 68% key component and estimates
+how much of the remaining 32% fill is blocked. It does not model indirect
+colour transfer, transparent materials or occlusion on other objects.
+
+The two networks learn from scratch using 65,536 local points and 1,024
+cosine-weighted directions per point. The 3,000-step candidate adds
+angular edge features, radial symmetry for round objects and wider hidden
+layers. Checkpoints save weights, optimizer, sampling state and training
+configuration every 500 steps. A reduced CPU run interrupted at step 500
+and resumed to 503 matched all six tensors of the uninterrupted run.
+
+    python ambient.py "$W/edges2/geometry.pt" ambient-run --previous "$W/ambient-pilot/ambient.pt"
+    python check_ambient.py "$W" ambient-test.json --seed 91496
+    python check_ambient.py "$W" paired --resolution 256x256
+
+The held-out test used 4,096 points per shape and 4,096 reference rays
+per point. Absolute error is measured as a fraction of blocked fill.
+
+| Shape | Pilot mean | Candidate mean | Candidate 99th percentile |
+|---|---:|---:|---:|
+| Sphere | 0.00130 | 0.00097 | 0.01056 |
+| Cube | 0.00335 | 0.00138 | 0.01171 |
+| Cylinder | 0.00155 | 0.00089 | 0.00872 |
+| Cone | 0.00150 | 0.00095 | 0.01168 |
+
+Use the analytical expression for spheres, which scored 0.00037 mean
+error against finite ray sampling. Other shapes blend to that approximation
+between four and five radii along the largest local coordinate. Errors
+can concentrate near contact edges. Peak cylinder error rose from 0.079
+to 0.087 despite its lower mean.
+
+On 24 held-out two- and three-object layouts, adding and capping the
+blocked fractions gave mean error 0.00335, compared with 0.00393 for
+independent transmission and 0.01422 for taking the maximum. Addition
+can double-count overlaps. For the 12 paired shots covering three sizes,
+all 384 decoded frame pairs had identical centre ranges and instance
+IDs. The effect is subtle. The comparison reel shows the original,
+ambient enabled and positive darkening amplified twelve times.

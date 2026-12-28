@@ -10,9 +10,54 @@ from camera_demo import stage, RED
 from learn import load_field
 from direct import parse, timeline
 from lens import Lens, disk, distance, validate_focus
+from ambient import Ambient, dense, obstruction, sphere
 
 
 class CameraChecks(unittest.TestCase):
+    def test_floor_occlusion(self):
+        net = Ambient().eval()
+        points = torch.tensor(
+            [[0.0, 0.0, 0.0], [0.5, 0.0, 0.4], [2.0, 0.0, -0.25], [5.0, 0.0, 0.0]]
+        )
+        obj = Object(1, "sphere", (0.0, 1.01, 0.0), 1.0, RED)
+        local = points - torch.tensor(obj.center)
+        torch.testing.assert_close(
+            obstruction(net, obj, points).flatten(),
+            dense(model, "sphere", local, 8192),
+            atol=0.003,
+            rtol=0,
+        )
+        for shape in ("cube", "cone", "cylinder"):
+            body = replace(obj, shape=shape)
+            values = obstruction(net, body, points)
+            self.assertTrue(((values >= 0) & (values <= 1)).all())
+            self.assertAlmostEqual(float(values[-1].detach()), float(sphere(local)[-1]))
+            torch.testing.assert_close(values, obstruction(net, body, points.flip(-1)))
+            tall = replace(body, center=(0.0, 5.1, 0.0))
+            torch.testing.assert_close(
+                obstruction(net, tall, points).flatten(), sphere(points - torch.tensor(tall.center))
+            )
+
+    def test_fill_only(self):
+        net = Ambient().eval()
+        plan = parse("a red ball passes behind a blue cube")
+        frames = list(timeline(plan))[::10]
+        options = dict(fast=True, shadows=True, object_shadows=True)
+        cached = render_sequence(model, frames, 64, plan.light, ambient=net, **options)
+        for result, (cam, cast) in zip(cached, frames, strict=True):
+            base, ids, z = render(model, cam, cast, 64, plan.light, **options)
+            rgb, i, d = result
+            self.assertTrue(torch.equal(ids, i) and torch.equal(z, d))
+            self.assertTrue(torch.equal(base[ids != 0], rgb[ids != 0]))
+            self.assertTrue((rgb <= base).all() and (rgb < base).any())
+            torch.testing.assert_close(
+                result, render(model, cam, cast, 64, plan.light, ambient=net, **options)
+            )
+        with self.assertRaisesRegex(ValueError, "opaque"):
+            render(model, cam, [replace(cast[0], material="glass")], 64, ambient=net, **options)
+        with self.assertRaisesRegex(ValueError, "studio"):
+            render(model, cam, cast, 64, ambient=net)
+
     def test_tiled_lens(self):
         offsets = tuple(disk(0.16))[:4]
         cam = Lens(aperture_offset=offsets)

@@ -15,6 +15,14 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "ambient-edges/ambient.pt",
+    "ambient-pilot/ambient.pt",
+    "ambient-edges/metrics.json",
+    "ambient-edges/hold.json",
+    "ambient-audit/256x256/pairs.mp4",
+    "ambient-audit/256x256/metrics.json",
+    "ambient-audit/512x288/metrics.json",
+    "ambient-audit/832x480/metrics.json",
     "focus-rings/256x256/metrics.json",
     "focus-rings/512x288/metrics.json",
     "focus-rings/832x480/metrics.json",
