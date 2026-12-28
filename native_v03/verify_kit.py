@@ -94,6 +94,7 @@ def replay(out):
     import numpy as np
     import torch
     from take import take
+    from storyboard import draft, recorded, save
     from observe import inspect
 
     torch.set_num_threads(4)
@@ -106,6 +107,15 @@ def replay(out):
     if set(report["models"]) != {"geometry", "response", "controller"}:
         raise ValueError("Unexpected model selection for rebound")
     metadata = json.loads(clip.with_suffix(".json").read_text())
+    preview = draft(prompt, "256x256")
+    replayed = recorded(clip)
+    for a, b in zip(preview["frames"], replayed["frames"], strict=True):
+        if (
+            json.loads(json.dumps(a["camera"])) != b["camera"]
+            or list(a["objects"][0]["center"]) != b["objects"][0]["center"]
+        ):
+            raise ValueError("Draft does not match the recorded camera or subject")
+    save(replayed, out / "timeline.html")
     if metadata["look"]["preset"] != "golden_hour" or metadata["camera_schedule"] != [
         {"first_frame": 1, "camera": "fixed"},
         {"first_frame": 12, "camera": "tracking"},

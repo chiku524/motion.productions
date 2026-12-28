@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motion Productions · Shot timeline</title>
+<style>
+:root{color-scheme:dark;--paper:#0e131b;--panel:#171f2b;--border:#334051;--mint:#7be5cb;--ink:#eef2f9;--muted:#b2bfd1}
+*{box-sizing:border-box}
+body{margin:auto;padding:26px;max-width:1130px;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.line,.controls,.row,.key{display:flex;align-items:center;gap:10px}
+header,.line{justify-content:space-between}
+header,summary,footer,.key,#facts{font-size:13px;color:var(--muted)}
+strong{color:var(--mint);font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+h1{font-size:clamp(18px,2vw,23px);font-weight:520;margin:10px 0 18px;line-height:1.35}
+h2{margin:0;font-weight:550;font-size:17px}
+main{display:grid;grid-template-columns:1.73fr 1fr;gap:16px;align-items:stretch}
+figure,aside{min-width:0;margin:0;background:var(--panel);border-radius:10px;overflow:hidden}
+figure{display:grid;place-items:center;background:#080c11}
+#frame{width:100%;height:100%;max-height:390px;object-fit:contain}
+aside{padding:14px 17px;display:flex;flex-direction:column}
+canvas{width:100%;height:236px;flex:1;min-height:185px}
+.key{flex-wrap:wrap;gap:5px 14px;justify-content:center}
+.dot{display:inline-block;border-radius:50%;width:10px;height:10px;margin-right:5px;border:1px solid #ffffff88}
+.controls{margin:15px 0}
+button{border:1px solid var(--border);background:var(--panel);border-radius:6px;font:inherit;font-size:13px;color:var(--ink);padding:7px 11px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--mint);outline-offset:3px}
+button:disabled{opacity:.45;cursor:auto}
+#play{min-width:64px;background:var(--mint);color:var(--paper);font-weight:650}
+input{accent-color:var(--mint);flex:1;min-width:45px}
+output{white-space:nowrap;font-size:14px}
+section{padding:12px 0;border-block:1px solid var(--border)}
+.row{min-height:32px;font-size:13px;gap:12px}
+.row label{width:106px;flex-shrink:0}
+.row span{width:145px;text-align:right;color:#c4cfe0;overflow-wrap:anywhere}
+.track{display:flex;align-items:end;gap:2px;flex:1;min-width:0;height:26px}
+.track button{position:relative;flex:1;min-width:0;height:100%;border:0;padding:0;border-radius:2px;background:#212b3a}
+.track button::after{content:"";position:absolute;inset:auto 0 0;background:var(--bar);height:var(--level);border-radius:2px}
+.track button[aria-current=true]{outline:2px solid white;outline-offset:1px;z-index:2}
+.track button.cut{box-shadow:-2px 0 #ffdc82}
+nav{flex-wrap:wrap;margin:14px 0;gap:7px}
+nav button{font-size:12px}
+details{padding-bottom:12px;color:var(--muted);font-size:13px}
+summary{cursor:pointer}
+@media(max-width:740px){body{padding:14px}main{grid-template-columns:1fr;gap:10px}header{flex-wrap:wrap;gap:3px}aside{padding:10px}canvas{height:165px;min-height:165px;flex:none}#frame{max-height:300px}.controls{gap:6px}.controls button{padding:7px}#play{min-width:52px}.row{flex-wrap:wrap;gap:2px;justify-content:space-between;margin:10px 0}.row span{width:auto}.track{order:3;flex:1 0 100%;gap:1px}.track button[aria-current=true]{outline-offset:0}}
+</style>
+<header><strong>Motion Productions &nbsp; / &nbsp; Shot timeline</strong><span id="format"></span></header>
+<h1 id="prompt"></h1>
+<main>
+<figure><img id="frame" alt="Native camera view at the selected frame"></figure>
+<aside><div class="line"><h2>Overhead view</h2><span id="facts"></span></div>
+<canvas id="map" aria-label="Top view of camera, subjects and the focus plane"></canvas>
+<div class="key" id="cast"></div></aside>
+</main>
+<div class="controls">
+<button id="play">Play</button><button id="prev" aria-label="Previous frame">◀</button><button id="next" aria-label="Next frame">▶</button>
+<input type="range" min="1" id="seek" value="1" aria-label="Frame number">
+<output id="count" for="seek"></output>
+</div>
+<section><div class="line"><h2>Frame by frame</h2><small id="clock"></small></div>
+<div id="tracks"></div></section>
+<nav id="jumps" aria-label="Jump to a cue"></nav>
+<details><summary>How to read the shot</summary>
+<p>Click a bar to seek. Use the arrow keys to step through the shot. Each row uses its own scale. Gold marks the start of a new camera view.</p>
+<p>The overhead diagram shows the camera in mint, its viewing angle and the subjects on the ground plane. The dotted path follows the first subject. A gold line marks the focus plane. Height is omitted. A light sweep shows its progress from the starting direction to the ending direction.</p>
+<p>Visibility is the fraction of each subject’s largest visible pixel count in this shot. Zero means no directly visible surface at this sampling resolution. Glass can still show another subject behind it.</p></details>
+<footer id="note"></footer>
+<script>
+"use strict";
+const shot=__SHOT__, frames=shot.frames, n=frames.length, $=id=>document.getElementById(id);
+const views=frames.map((f,i)=>shot.schedule.filter(s=>s.first_frame<=i+1).at(-1));
+const cuts=new Set(shot.schedule.slice(1).map(s=>s.first_frame));
+const images=frames.map(f=>{const img=new Image();img.src="data:image/webp;base64,"+f.image;return img});
+const cast=frames[0].objects, colors=cast.map(o=>"rgb("+o.color.map(x=>Math.round(x*255)).join(",")+")");
+$("prompt").textContent=shot.prompt;
+$("format").textContent=shot.mode+" · "+shot.resolution.replace("x"," × ")+" · 16 fps";
+$("seek").max=n;
+$("note").textContent=shot.mode==="Draft"?"Draft uses fitted geometry at 180 rows with simplified shading. Floor finishes, lens blur, reflections from other objects and shutter blur are omitted. The focus line shows the planned distance.":"Recorded take with timing and visibility from the accompanying shot file.";
+cast.forEach((o,k)=>{const el=document.createElement("span"),d=document.createElement("i");d.className="dot";d.style.background=colors[k];el.append(d,(k+1)+" · "+o.shape);$("cast").append(el)});
+const rows=[];
+function track(label,values,legend,color){
+ const row=document.createElement("div"),name=document.createElement("label"),strip=document.createElement("div"),value=document.createElement("span");
+ row.className="row";strip.className="track";name.textContent=label;
+ const bars=values.map((v,i)=>{
+  const b=document.createElement("button");b.style.setProperty("--bar",color);b.style.setProperty("--level",Math.max(4,Math.min(100,100*v))+"%");
+  if(cuts.has(i+1))b.className="cut";
+  b.title=label+" · "+(i+1)+" · "+legend(i);b.setAttribute("aria-label",b.title);b.tabIndex=-1;b.onclick=()=>seek(i);strip.append(b);return b;
+ });
+ row.append(name,strip,value);$("tracks").append(row);rows.push({bars,value,legend});
+}
+const dist=(a,b)=>Math.hypot(...a.map((x,k)=>x-b[k]));
+const unit=a=>{const max=Math.max(...a);return a.map(x=>max?x/max:0)};
+const speed=frames.map((f,i)=>i&&!cuts.has(i+1)?dist(f.camera.eye,frames[i-1].camera.eye)+dist(f.camera.target,frames[i-1].camera.target):0);
+track("Camera",unit(speed),i=>views[i].camera,"#78dac4");
+const movement=frames.map((f,i)=>i?dist(f.objects[0].center,frames[i-1].objects[0].center):0);
+track("Subject 1",unit(movement),i=>shot.pause&&i+1>=shot.pause[0]&&i+1<=shot.pause[1]?"Paused":movement[i].toFixed(3)+" units/frame","#a3abf9");
+const sweep=unit(frames.map(f=>dist(f.light,frames[0].light)));
+track("Light",sweep,i=>sweep[n-1]?Math.round(100*sweep[i])+"%":"Fixed","#efb673");
+if(shot.focus_name)track("Focus depth",unit(frames.map(f=>f.focus_distance)),i=>frames[i].focus_distance.toFixed(2)+" units","#f9da83");
+cast.forEach((o,k)=>{const area=unit(frames.map(f=>f.visible_pixels[k]));track("Visible · "+(k+1),area,i=>area[i]?Math.max(1,Math.round(100*area[i]))+"%":"Hidden",["#80b5ed","#d291dd","#ef9784"][k])});
+const map=$("map"),ctx=map.getContext("2d");
+const all=frames.flatMap(f=>[f.camera.eye,...f.objects.map(o=>o.center)]);
+const xs=all.map(p=>p[0]),zs=all.map(p=>p[2]);
+let index=0,timer=null;
+function draw(){
+ const w=map.clientWidth,h=map.clientHeight,dpr=window.devicePixelRatio||1;
+ map.width=w*dpr;map.height=h*dpr;ctx.scale(dpr,dpr);
+ const left=Math.min(...xs)-.9,right=Math.max(...xs)+.9,top=Math.min(...zs)-.9,bottom=Math.max(...zs)+.9;
+ const scale=Math.min(w/(right-left),h/(bottom-top)),X=x=>w/2+(x-(left+right)/2)*scale,Y=z=>h/2+(z-(top+bottom)/2)*scale;
+ function line(x,y,a,b,c,l=1){ctx.strokeStyle=c;ctx.lineWidth=l;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(a,b);ctx.stroke()}
+ for(let x=-15;x<=15;x++){line(X(x),0,X(x),h,"#273241");line(0,Y(x),w,Y(x),"#273241")}
+ const f=frames[index],cam=f.camera,eye=cam.eye,ex=X(eye[0]),ey=Y(eye[2]),angle=Math.atan2(cam.target[2]-eye[2],cam.target[0]-eye[0]);
+ const [rw,rh]=shot.resolution.split("x").map(Number);
+ const half=Math.atan(Math.tan(cam.fov*Math.PI/360)*rw/rh);
+ ctx.fillStyle="#7be5cb11";ctx.beginPath();ctx.moveTo(ex,ey);
+ for(const a of [angle-half,angle+half])ctx.lineTo(ex+Math.cos(a)*900,ey+Math.sin(a)*900);
+ ctx.fill();
+ for(const a of [angle-half,angle+half])line(ex,ey,ex+Math.cos(a)*900,ey+Math.sin(a)*900,"#548f87");
+ ctx.setLineDash([3,4]);
+ for(let k=1;k<n;k++){const a=frames[k-1].objects[0].center,b=frames[k].objects[0].center;line(X(a[0]),Y(a[2]),X(b[0]),Y(b[2]),"#aeb4ff",1.5)}
+ ctx.setLineDash([]);
+ if(f.focus_distance){
+ const len=f.focus_distance*scale*Math.hypot(cam.target[0]-eye[0],cam.target[2]-eye[2])/dist(eye,cam.target);
+ const x=ex+Math.cos(angle)*len,y=ey+Math.sin(angle)*len,dx=Math.sin(angle)*len*Math.tan(half),dy=Math.cos(angle)*len*Math.tan(half);
+ line(x-dx,y+dy,x+dx,y-dy,"#ffdc82",2)}
+ f.objects.forEach((o,k)=>{
+ const x=X(o.center[0]),y=Y(o.center[2]),r=Math.max(5,scale*o.radius);
+ ctx.beginPath();if(o.shape==="cube")ctx.rect(x-r,y-r,2*r,2*r);else ctx.arc(x,y,r,0,Math.PI*2);
+ ctx.fillStyle=colors[k];ctx.fill();ctx.strokeStyle="#d3dce8";ctx.lineWidth=1;ctx.stroke();
+ ctx.font="bold 12px system-ui";ctx.textAlign="center";ctx.fillStyle="white";ctx.strokeStyle="#141b24";ctx.lineWidth=3;ctx.strokeText(k+1,x,y+4);ctx.fillText(k+1,x,y+4);
+ });
+ ctx.save();ctx.translate(ex,ey);ctx.rotate(angle);ctx.fillStyle="#7be5cb";ctx.beginPath();ctx.moveTo(12,0);ctx.lineTo(-6,7);ctx.lineTo(-6,-7);ctx.fill();ctx.restore();
+}
+function show(i){
+ index=i;$("frame").src=images[i].src;$("seek").value=i+1;$("count").textContent="Frame "+(i+1)+" / "+n;
+ $("prev").disabled=i===0;$("next").disabled=i===n-1;
+ $("clock").textContent=(i/16).toFixed(3)+" s";$("facts").textContent=frames[i].camera.fov.toFixed(1)+"° vertical";
+ for(const r of rows){r.bars.forEach((b,k)=>b.setAttribute("aria-current",k===i));r.value.textContent=r.legend(i)}
+ draw()
+}
+function stop(){clearInterval(timer);timer=null;$("play").textContent="Play"}
+function seek(i){stop();show(Math.max(0,Math.min(n-1,i)))}
+function jump(label,f){const b=document.createElement("button");b.textContent=label+" · "+f;b.onclick=()=>seek(f-1);$("jumps").append(b)}
+for(const s of shot.schedule){if(s.first_frame>1)jump("Cut",s.first_frame);if(s.move_frames)jump("Move",s.move_frames[0])}
+for(const [name,cue] of [["Pause",shot.pause],["Light",shot.light],["Focus",shot.focus]])if(cue)jump(name,cue[0]);
+if(shot.impact)jump("Impact",shot.impact);
+$("seek").oninput=e=>seek(+e.target.value-1);$("prev").onclick=()=>seek(index-1);$("next").onclick=()=>seek(index+1);
+$("play").onclick=()=>{if(timer)return stop();if(index===n-1)show(0);$("play").textContent="Pause";const t=performance.now(),start=index;timer=setInterval(()=>{show(Math.min(n-1,start+Math.floor((performance.now()-t)*.016)));if(index===n-1)stop()},32)};
+document.addEventListener("keydown",e=>{if(e.target.id==="seek")return;if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();seek(index+(e.key==="ArrowRight"?1:-1))}});
+new ResizeObserver(draw).observe(map);show(0);
+</script></html>

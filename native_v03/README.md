@@ -2506,3 +2506,23 @@ sphere shot fell from 0.066 to 0.00025 at 832x480. The sphere's mean
 visible RGB level fell from 126 to 60 as the light moved behind it.
 The comparison also covers an oak floor, a subject pause during a pan
 with motion blur, and a cut during a focus pull with lens preview.
+
+## Offline shot timeline
+
+    python storyboard.py plan.html --weights ../../output/native-v03 --prompt "A red ball bounces right with a low rebound with a dolly in camera moving from frame 6 to 22"
+    python storyboard.py review.html --clip ../../output/native-v03/light-clock/832x480/3-1/take.mp4
+    python check_storyboard.py ../../output/native-v03 new-coverage.json --device cuda
+
+Draft mode runs the fitted geometry and the rebound controller when
+needed, with the same fitted framing as take.py. It uses basic studio
+shading and a grid floor. Use recorded mode to inspect actual texture,
+light response, graded colour and lens effects. The overhead diagram
+represents subject centres and footprints, with no height dimension.
+A recorded timeline trusts the paired MP4 and JSON. Keep matching files
+together. All previews include the prompt in the generated HTML.
+
+Five 32-frame comparisons at each of three output sizes matched
+camera, subject pose, light and focus metadata in all 480 frames.
+Visible versus hidden agreed for 864/864 subject-frames on those shots.
+The draft samples a coarser pixel grid and can miss tiny visible areas.
+This is renderer visibility, independent of the RGB shape observer.

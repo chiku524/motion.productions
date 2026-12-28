@@ -7,6 +7,24 @@ source code. It requires a Python environment with PyTorch, NumPy, imageio, imag
 and Pillow. Tested with Python 3.12, PyTorch 2.11, NumPy 2.5, imageio 2.38,
 imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 
+## Preview a shot before rendering
+
+Open output/native-v03/storyboard/draft.html in a browser. Try the
+Pause, Cut and Focus buttons to see what changes. The camera view
+and overhead diagram share one clock. In the diagram the dotted
+path follows the first subject and the gold line shows focus.
+
+    python native_v03/storyboard.py plan.html --prompt "A red wooden ball rolls right pausing from frame 10 to 15 under light moving from front to back from frame 6 to 25 with a pan right camera moving from frame 4 to 20"
+
+The draft uses 180 rows with the requested aspect ratio and simpler
+materials. It omits lens and motion blur. For the finished take, keep
+the MP4 and JSON files together and run the following after rendering.
+
+    python native_v03/storyboard.py finished.html --clip first-take/take.mp4
+
+For an example with decoded video, see output/native-v03/storyboard/recorded.html.
+Both HTML files work offline. They contain the prompt and images.
+
 ## Render a first take
 
     python native_v03/take.py "A medium orange wooden ball rolls behind a large satin blue metal cylinder with a tracking camera" first-take --resolution 832x480

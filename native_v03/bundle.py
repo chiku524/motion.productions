@@ -40,6 +40,9 @@ for name in (
     "light-clock/256x256/metrics.json",
     "light-clock/512x288/metrics.json",
     "light-clock/832x480/metrics.json",
+    "storyboard/recorded.html",
+    "storyboard/draft.html",
+    "storyboard/metrics.json",
     "pause-validation/512x288/compare.mp4",
     "pause-validation/832x480/compare.mp4",
     "pause-validation/256x256/metrics.json",
@@ -364,7 +367,12 @@ def build(output, destination):
             name: source.read(name)
             for name in source.namelist()
             if Path(name).suffix in {".py", ".json", ".md"}
-            or name in {"native_v03/review.html", "native_v03/take_review.html"}
+            or name
+            in {
+                "native_v03/review.html",
+                "native_v03/take_review.html",
+                "native_v03/storyboard.html",
+            }
         }
     for name, path in ARTIFACTS.items():
         files[name] = (output / path).read_bytes()
