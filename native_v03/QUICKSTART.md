@@ -1,0 +1,33 @@
+# Motion Productions native research kit
+
+Extract the whole archive into a new folder. Run these examples from the extracted root.
+Keep the three native folders together. The v0.3 parser reads the v0.2 registry palette.
+There is no network or Wan dependency at inference time. The kit includes weights and
+source code. It requires a Python environment with PyTorch, NumPy, imageio, imageio-ffmpeg
+and Pillow. Tested with Python 3.12, PyTorch 2.11, NumPy 2.5, imageio 2.38,
+imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
+
+## Try a shot
+
+    python native_v03/direct.py output/native-v03/edges2/geometry.pt take.mp4 "A small red sphere passes behind a large cyan cube and a large yellow cylinder." --response output/native-v03/appearance/response.pt --quality studio --device cpu
+    python native_v03/observe.py output/native-v03/observer-chroma/observer.pt take.mp4 red review --fixed-pass --device cpu
+
+The first command writes a 32-frame silent video and a JSON scene plan. The second reads
+the video alone and writes review/masks.mp4 and review/visibility.json. White highlights
+the measured mask. The amber marker estimates the straight path even behind a blocker.
+Use fresh output names. Omit both CPU options for automatic device selection.
+
+## What to review
+
+- output/native-v03/composition/comparison.mp4 shows ordered crossings.
+- output/native-v03/visibility-repeated/review.mp4 shows the original shot, two learned
+  masks and the fixed-camera motion filter from left to right.
+- native_v03/README.md covers training, measurements and limitations. Commands there
+  use native_v03 as the working directory. Earlier research stages may require
+  regenerating their intermediate checkpoints.
+- REVISION.txt identifies the source revision. SHA256SUMS lists file digests to check
+  for accidental changes. The list does not establish who published the archive.
+
+The renderer uses fitted geometry and learned opaque shading. Scripted motion, camera
+planning and a restricted grammar determine what happens. This is a synthetic research
+prototype with no general language or photoreal generation capability.

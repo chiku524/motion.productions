@@ -1,0 +1,71 @@
+"""Build a reproducible, local-only native research archive from a committed revision."""
+
+import argparse
+import hashlib
+import io
+from pathlib import Path
+import subprocess
+import zipfile
+
+
+# Include inference weights and a small set of recorded comparisons. Never glob run folders.
+ARTIFACTS = {
+    "native_v01/native-v01.pt": "native-v01/native-v01.pt",
+    "native_v02/native-v02.pt": "native-v02/native-v02.pt",
+}
+for name in (
+    "edges2/geometry.pt",
+    "appearance/response.pt",
+    "observer-chroma/observer.pt",
+    "observer-context/observer.pt",
+    "observer/observer.pt",
+    "composition/comparison.mp4",
+    "composition/held/results.json",
+    "appearance/matched/paired.mp4",
+    "appearance/matched/paired.json",
+    "visibility-repeated/review.mp4",
+    "visibility-repeated/results.json",
+    "visibility-final/results.json",
+):
+    ARTIFACTS["output/native-v03/" + name] = "native-v03/" + name
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def build(output, destination):
+    repo = Path(__file__).resolve().parents[1]
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=repo)
+
+    revision = git("rev-parse", "HEAD").decode().strip()
+    sources = git("archive", "--format=zip", revision, "native_v01", "native_v02", "native_v03")
+    with zipfile.ZipFile(io.BytesIO(sources)) as source:
+        files = {
+            name: source.read(name)
+            for name in source.namelist()
+            if Path(name).suffix in {".py", ".json", ".md"}
+        }
+    for name, path in ARTIFACTS.items():
+        files[name] = (output / path).read_bytes()
+    files["REVISION.txt"] = (revision + "\n").encode()
+    files["START.md"] = files["native_v03/QUICKSTART.md"]
+    files["SHA256SUMS"] = "".join(f"{digest(files[k])}  {k}\n" for k in sorted(files)).encode()
+    with zipfile.ZipFile(destination, "x") as archive:
+        for name in sorted(files):
+            archive.writestr(zipfile.ZipInfo(name), files[name], compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(destination) as archive:
+        assert archive.testzip() is None
+        for key, data in files.items():
+            if archive.read(key) != data:
+                raise IOError(key)
+    print(revision, len(files), digest(destination.read_bytes()))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("output", type=Path, help="Parent of native-v01, native-v02 and native-v03")
+    p.add_argument("destination", type=Path, help="New zip path")
+    build(**vars(p.parse_args()))
