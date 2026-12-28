@@ -10,11 +10,19 @@ from storyboard import draft, recorded
 
 def compare(weights, clip, device):
     captured = recorded(clip)
-    planned = draft(captured["prompt"], captured["resolution"], weights, device)
+    planned = draft(
+        captured["prompt"],
+        captured["resolution"],
+        weights,
+        device,
+        spin=captured.get("spin", False),
+    )
     planned = json.loads(json.dumps(planned, allow_nan=False))
     assert planned["schedule"] == captured["schedule"]
     masks = agree = 0
     for x, y in zip(planned["frames"], captured["frames"], strict=True):
+        if "studio_samples" in x:
+            assert [round(n / 4) for n in x["studio_samples"]] == y["visible_pixels"]
         for key in ("camera", "light", "focus_distance"):
             assert x.get(key) == y.get(key)
         for a, b in zip(x["objects"], y["objects"], strict=True):
@@ -26,6 +34,7 @@ def compare(weights, clip, device):
         prompt=captured["prompt"],
         resolution=captured["resolution"],
         frames=len(planned["frames"]),
+        refined_frames=[i for i, row in enumerate(planned["frames"], 1) if "studio_samples" in row],
         subject_frames=masks,
         visibility_matches=agree,
     )

@@ -11,8 +11,10 @@ import torch
 from blind_review import encode
 from camera import render
 from direct import RESOLUTIONS, parse, timeline
+from geometry import rotation
 import lens
 from looks import apply_grade
+from surface import first_hit
 from take import MODELS
 from verify_kit import ROOT, WEIGHTS, verify
 
@@ -28,8 +30,34 @@ def header(plan, prompt, resolution, mode):
         focus=plan.focus_window,
         focus_name=plan.focus,
         impact=plan.impact,
+        **({"spin": True} if plan.spin else {}),
         frames=[],
     )
+
+
+def visibility(field, cam, cast, ids, resolution):
+    """Check small silhouettes on the studio ray grid without shading the whole shot."""
+    counts = torch.bincount(ids.flatten(), minlength=len(cast) + 1)[1:].tolist()
+    if min(counts) > 12:
+        return counts, None
+    w, h = RESOLUTIONS[resolution]
+    eye, rays = cam.rays((2 * w, 2 * h), ids.device)
+    dy = rays[..., 1]
+    depth = (-eye[1] / dy.clamp_max(-1e-5)).masked_fill(dy >= 0, torch.inf)
+    labels = torch.zeros_like(depth, dtype=torch.long)
+    for obj in cast:
+        turn = rotation(obj.yaw, obj.pitch, ids.device)
+        origin = (eye - eye.new_tensor(obj.center)) @ turn / obj.radius
+        t = first_hit(field, obj.shape, origin, rays @ turn) * obj.radius
+        labels = torch.where(t < depth, obj.identity, labels)
+        depth = torch.minimum(depth, t)
+    refined = torch.bincount(labels.flatten(), minlength=len(cast) + 1)[1:].tolist()
+    # Match the take sidecar's four samples per pixel and keep the chart
+    # on one area scale even when adjacent frames use different grids.
+    for k, count in enumerate(counts):
+        if count <= 12:
+            counts[k] = round(refined[k] / 4) * ids.numel() / (w * h)
+    return counts, refined
 
 
 @torch.inference_mode()
@@ -54,13 +82,16 @@ def draft(prompt, resolution, weights=None, device="cpu", spin=False):
         rgb, ids, _ = render(field, cam, cast, size, key, fast=True, shadows=True)
         if plan.look:
             rgb = apply_grade(rgb, plan.look["preset"])
+        counts, checked = visibility(field, cam, cast, ids, resolution)
         row = dict(
             camera=asdict(cam),
             objects=[asdict(o) for o in cast],
             light=key,
-            visible_pixels=torch.bincount(ids.flatten(), minlength=len(cast) + 1)[1:].tolist(),
+            visible_pixels=counts,
             image=encode(rgb.mul(255).round().byte().cpu().numpy()),
         )
+        if checked is not None:
+            row["studio_samples"] = checked
         if plan.focus:
             row["focus_distance"] = lens.distance(cam, cast, plan.focus, plan.focus_time(i))
         data["frames"].append(row)

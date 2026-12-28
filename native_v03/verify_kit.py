@@ -116,6 +116,11 @@ def replay(out):
         ):
             raise ValueError("Draft does not match the recorded camera or subject")
     save(replayed, out / "timeline.html")
+    cases = json.loads((WEIGHTS / "showcase-final/256x256/metrics.json").read_text())
+    crossing = next(row for row in cases if row["name"] == "Crossing")
+    frames = draft(crossing["prompt"], "256x256")["frames"]
+    if frames[24]["visible_pixels"][0] or not frames[25]["visible_pixels"][0]:
+        raise ValueError("Lost the subject returning from behind the cube on frame 26")
     if metadata["look"]["preset"] != "golden_hour" or metadata["camera_schedule"] != [
         {"first_frame": 1, "camera": "fixed"},
         {"first_frame": 12, "camera": "tracking"},

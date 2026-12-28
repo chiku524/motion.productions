@@ -2526,3 +2526,37 @@ camera, subject pose, light and focus metadata in all 480 frames.
 Visible versus hidden agreed for 864/864 subject-frames on those shots.
 The draft samples a coarser pixel grid and can miss tiny visible areas.
 This is renderer visibility, independent of the RGB shape observer.
+
+## Eight-shot validation reel
+
+    python showcase.py ../../output/native-v03 new-reel --resolution 256x256 512x288 832x480
+    python showcase.py ../../output/native-v03 new-reel --recheck --resolution 256x256 512x288 832x480
+    python check_preview_visibility.py ../../output/native-v03 ../../output/native-v03/return-validation new-holdout.json
+
+Recheck uses existing takes. The last command uses the scene folders
+from check_returns.py. In the distributed kit, metrics.json records
+the original preview comparison and recheck.json the refined preview.
+Times include model loading, generation, encoding and take verification,
+excluding storyboard comparison and reel assembly. They describe one
+local GPU run. Reveal and Handoff used lens preview. Impact and Rebound
+used spin. Exit used shutter blur.
+
+| Size | Time for 8 takes | Initial visibility matches | After refinement |
+|---|---:|---:|---:|
+| 256x256 | 16.01 s | 415/416 | 416/416 |
+| 512x288 | 25.83 s | 416/416 | 416/416 |
+| 832x480 | 59.47 s | 416/416 | 416/416 |
+
+All 768 decoded frames had matching planned and recorded pose, camera,
+light and focus states. The comparison now carries the recorded spin
+setting into the draft. In Crossing, frame 26, the square draft missed
+the returning sphere. The sidecar reported six equivalent studio pixels
+and the separate centre-ray buffer contained four pixels. When a subject
+covers at most 12 draft pixels, the timeline now rechecks its visibility
+using the target studio ray grid without shading. Only the chart changes.
+Small glimpses may still be invisible in the 180-row image.
+
+The independent set of 48 earlier occlusion clips had five such misses
+of one to five studio pixels. The refined check matched all 3,264 binary
+subject-frame visibility labels. This tests consistency with the renderer.
+It says nothing about whether an RGB observer can identify the subject.

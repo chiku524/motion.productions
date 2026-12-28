@@ -7,6 +7,15 @@ source code. It requires a Python environment with PyTorch, NumPy, imageio, imag
 and Pillow. Tested with Python 3.12, PyTorch 2.11, NumPy 2.5, imageio 2.38,
 imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 
+## Watch the 16-second reel
+
+Open [the 832×480 reel](output/native-v03/showcase-final/832x480/reel.mp4)
+in a video player. Each scene lasts two seconds. The eight scenes show
+a camera reveal, a collision, refraction, a double crossing, a bounce,
+metal reflections, a focus pull and a moving light. For smaller versions
+choose 256x256 or 512x288 in the same folder. The adjacent metrics.json
+contains prompts, render options and checkpoint hashes.
+
 ## Preview a shot before rendering
 
 Open output/native-v03/storyboard/draft.html in a browser. Try the
