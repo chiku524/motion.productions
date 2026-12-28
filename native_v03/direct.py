@@ -18,6 +18,7 @@ from surface import valid_fit
 from reflector_guard import non_spherical_metal, save_guard
 import lens
 from ground import FLOORS, Ground
+from environments import MAPS, EnvironmentResponse, validate_environment
 from ambient import load_ambient
 
 PALETTE = json.loads(
@@ -593,6 +594,7 @@ def export(
     ambient=None,
     spin=False,
     floor=None,
+    environment="studio",
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -621,6 +623,11 @@ def export(
     else:
         shading = response
     shading = metal_finishes(plan.objects, reflection, roughness, shading)
+    validate_environment(plan.objects, environment)
+    if environment != "studio":
+        if reflection is not None:
+            raise ValueError("Rough metal was trained on the studio environment only")
+        shading = EnvironmentResponse(shading, environment)
     if object_shadows and quality != "studio":
         raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
@@ -736,6 +743,7 @@ def export(
                 quality=quality,
                 **(dict(spin=True) if spin else {}),
                 **(dict(floor=floor) if floor else {}),
+                **(dict(environment=environment) if environment != "studio" else {}),
                 **(dict(ambient=True) if ambient is not None else {}),
                 **(dict(focus=focus, aperture=aperture) if focus else {}),
                 **(dict(lens_preview=True) if lens_preview else {}),
@@ -785,6 +793,7 @@ if __name__ == "__main__":
         help="Rotate wooden spheres during bounces and collisions",
     )
     p.add_argument("--floor", choices=FLOORS)
+    p.add_argument("--environment", choices=MAPS, default="studio", help="Reflection lighting only")
     p.add_argument("--ambient", type=Path, help="Use learned floor occlusion in studio quality")
     p.add_argument("weights", type=Path)
     p.add_argument("output", type=Path)
@@ -853,6 +862,7 @@ if __name__ == "__main__":
         object_reflections=args.object_reflections,
         spin=args.spin,
         floor=args.floor,
+        environment=args.environment,
         ambient=load_ambient(args.ambient, args.device) if args.ambient else None,
         motion_blur=args.motion_blur,
         focus=args.focus,

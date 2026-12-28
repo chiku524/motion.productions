@@ -13,22 +13,7 @@ from camera import Camera, Object
 from learn import load_field
 from materials import shader, studio
 from surface import fitted_hit
-
-
-def softbox(ray):
-    x, y, z = ray.split(1, -1)
-    strip = torch.exp(-64 * (x + 0.21 * z).square()) * torch.sigmoid(12 * (y + 0.3))
-    return 0.11 + strip * ray.new_tensor([3.8, 2.4, 1.2])
-
-
-def sunset(ray):
-    x, y, z = ray.split(1, -1)
-    sky = torch.sigmoid(6 * y) * ray.new_tensor([0.23, 0.36, 0.85])
-    return sky + torch.exp(-16 * (y - 0.08).square()) * (1 + x) * ray.new_tensor([1.3, 0.46, 0.21])
-
-
-def overcast(ray):
-    return (1.72 + 0.62 * ray[..., 1:2]) * ray.new_tensor([0.93, 1.0, 1.12])
+from environments import softbox, sunset, overcast
 
 
 def residual(models, environment, n, e, light, base):

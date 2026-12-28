@@ -288,3 +288,13 @@ Swap left for right to position the camera on the other side.
 The subject follows the same path. Try a cut to the other view
 at frame 16. See output/native-v03/quarter/256x256/pairs.mp4
 for front and angled views of the same four shots.
+
+## Light reflective surfaces
+
+    python native_v03/take.py "A large orange metal cylinder stands still with an orbit camera" strip --environment softbox --compact-response --resolution 512x288
+    python native_v03/take.py "A small red wooden sphere passes behind a large white glass cylinder" evening --environment sunset --floor slate --buffers
+
+Try overcast for broad, cool reflections. Studio is the default. These
+options affect reflections on plastic, glass and sharp metal. The key
+light, background and floor stay fixed. Use studio for rough metal.
+See output/native-v03/env-balanced/256x256/pairs.mp4 for four comparisons.

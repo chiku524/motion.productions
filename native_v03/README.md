@@ -792,7 +792,8 @@ It had the lower mean validation MAE of the two new component checkpoints on
 the fixed studio sample before testing. Its ten decoded bounce, pass and
 collision checks passed, as did v0.2 on those controls. The original response
 reproduced all twelve studio clips byte for byte. The alternate environments
-are evaluation fixtures. The normal shot renderer still uses studio reflections.
+are evaluation fixtures. The shot renderer defaults to studio reflections
+and offers display-adjusted alternatives described below.
 These results measure agreement with the synthetic shader and say little
 about the look of real materials.
 
@@ -2144,3 +2145,31 @@ angled takes was 3.125%. Both subjects remained directly visible in the
 angled glass and collision scenes. The frontal glass shot shows the ball
 by refraction, so its pixels there carry the glass ID. The paired shots
 retained identical object states throughout.
+
+## Optional reflection environments
+
+    python check_environment.py weights env-balanced --resolution 256x256 512x288 832x480
+
+Use --environment softbox, sunset or overcast with take.py or direct.py.
+The shared synthetic probes also serve relight.py. The benchmark still
+uses their original intensities. For generation, softbox adds fill and
+overcast reduces exposure below the horizon. Sunset uses the raw probe.
+These maps supply reflected light on plastic, glass and sharp metal.
+Nearby object hits override the distant map. Refracted views and the
+indirect part of key shadows use the same setting. This is a surface
+control. It leaves the stage, floor texture and key unchanged. The
+rough metal network remains specific to studio reflections.
+
+A raw overcast pilot turned the white metal cylinder almost completely
+white. At 256 square, 88.21% of visible subject pixels had all decoded
+channels at or above 250. Adjusting exposure reduced that fraction to
+zero while retaining the shape of the horizon. This check measures
+near-white pixels, so individual channels can still saturate.
+
+Across three resolutions, all 12 pairs retained identical scene metadata
+apart from environment, and identical instance, reflection and range
+buffers for all 384 matched frames. At 832×480, mean foreground changes
+in 8-bit RGB were 38.23 for softbox on orange metal, 8.63 for sunset on
+the glass crossing, 51.30 for overcast on the reflective pair and 2.22
+for sunset on violet plastic. These differences measure the strength
+of the effect. No human preference test was performed.

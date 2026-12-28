@@ -12,9 +12,41 @@ from direct import parse, timeline
 from lens import Lens, disk, distance, validate_focus
 from ambient import Ambient, dense, obstruction, sphere
 from ground import Ground, differential
+from environments import EnvironmentResponse, MAPS, validate_environment
 
 
 class CameraChecks(unittest.TestCase):
+    def test_reflection_environments(self):
+        body = Object(1, "sphere", (0, 1, 0), 1, RED, "metal")
+        cam = Camera()
+        for material in ("metal", "glass", "plastic", "rubber", "wood"):
+            objects = [replace(body, material=material)]
+            before, labels, depth = render(model, cam, objects, 64, fast=True)
+            for name in MAPS:
+                response = EnvironmentResponse(None, name)
+                rgb, ids, z = render(model, cam, objects, 64, fast=True, response=response)
+                self.assertTrue(torch.equal(ids, labels) and torch.equal(depth, z))
+                self.assertTrue(torch.equal(rgb[ids == 0], before[ids == 0]))
+                self.assertEqual(
+                    torch.equal(rgb, before), name == "studio" or material in ("rubber", "wood")
+                )
+        with self.assertRaisesRegex(ValueError, "Rough"):
+            validate_environment([replace(body, roughness=0.2)], "sunset")
+        with self.assertRaisesRegex(ValueError, "require"):
+            validate_environment([replace(body, material="rubber")], "softbox")
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            validate_environment([body], "missing")
+
+    def test_nearby_reflection_replaces_environment(self):
+        n = torch.tensor([0.0, 0.0, 1.0])
+        light = torch.tensor([0.0, 1.0, 0.0])
+        base = torch.ones(3)
+        reflected = torch.tensor([0.2, 0.4, 0.6])
+        shade = EnvironmentResponse(None, "sunset").shade
+        args = ("metal", None, None, n, n, light, base)
+        self.assertFalse(torch.equal(shade(*args), reflected))
+        torch.testing.assert_close(shade(*args, lambda direction: reflected), reflected)
+
     def test_transmission_footprints(self):
         x = torch.tensor([0.0, 1.0, 2.0, 40.0, 40.0, 41.0, 90.0, 92.0, 96.0])
         uv = torch.stack([x, x], -1)[None]

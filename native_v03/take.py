@@ -21,6 +21,7 @@ from reflection import load_reflection
 from reflector_guard import load_guard
 import lens
 from ground import FLOORS
+from environments import MAPS, validate_environment
 from ambient import load_ambient, validate_cast
 from verify_kit import ROOT, WEIGHTS, verify
 
@@ -86,6 +87,7 @@ def check(
     focus=None,
     aperture=None,
     floor=None,
+    environment="studio",
     ambient=False,
     object_reflections=False,
     motion_blur=False,
@@ -115,6 +117,8 @@ def check(
         raise ValueError("Missing rotation in spinning take")
     if meta.get("floor") != floor:
         raise ValueError("Floor differs from the requested take")
+    if meta.get("environment", "studio") != environment:
+        raise ValueError("Unexpected reflection environment")
     if focus is not None:
         if meta.get("aperture") != (aperture or lens.DEFAULT_RADIUS):
             raise ValueError("Lens settings differ from the requested take")
@@ -174,6 +178,7 @@ def take(
     spin=False,
     compact_response=False,
     floor=None,
+    environment="studio",
     motion_blur=False,
     focus=None,
     aperture=None,
@@ -181,6 +186,7 @@ def take(
 ):
     plan = parse(prompt, spin=spin)
     names = modules(plan)
+    validate_environment(plan.objects, environment)
     if compact_response and "response" not in names:
         raise ValueError("Compact response requires a rubber, plastic or sharp metal subject")
     lens.validate_focus(plan, focus, aperture, lens_preview)
@@ -227,6 +233,7 @@ def take(
         object_reflections=object_reflections,
         spin=spin,
         floor=floor,
+        environment=environment,
         motion_blur=motion_blur,
         focus=focus,
         aperture=aperture,
@@ -246,6 +253,7 @@ def take(
         focus=focus,
         aperture=aperture,
         floor=floor,
+        environment=environment,
         ambient=ambient,
         object_reflections=object_reflections,
         motion_blur=motion_blur,
@@ -255,6 +263,7 @@ def take(
         prompt=prompt,
         ambient=ambient,
         compact_response=compact_response,
+        environment=environment,
         kit_revision=revision,
         device=device,
         models=sources,
@@ -288,6 +297,7 @@ if __name__ == "__main__":
         help="Rotate wooden spheres during bounces and collisions",
     )
     p.add_argument("--floor", choices=FLOORS)
+    p.add_argument("--environment", choices=MAPS, default="studio", help="Reflection lighting only")
     p.add_argument("--ambient", action="store_true", help="Enable ambient floor occlusion")
     p.add_argument("prompt")
     p.add_argument("out", type=Path, help="New take directory")
