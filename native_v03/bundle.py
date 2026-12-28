@@ -15,6 +15,12 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "focus-rings/256x256/metrics.json",
+    "focus-rings/512x288/metrics.json",
+    "focus-rings/832x480/metrics.json",
+    "focus-rings/512x288/pull-lens/take.mp4",
+    "focus-rings/256x256/joint-lens/take.mp4",
+    "focus-reference.json",
     "circle-series/256x256/metrics.json",
     "circle-series/512x288/metrics.json",
     "circle-series/832x480/metrics.json",

@@ -179,3 +179,13 @@ Try counterclockwise or add "with a tracking camera". Rotation continues
 through the turn, so the wood grain can differ when the ball returns
 to its starting position. Compare the sharp and blurred versions side by
 side in output/native-v03/shutter-v1/256x256/pairs.mp4.
+
+## Focus a shot
+
+    python native_v03/take.py "A medium orange wooden ball stands in front of a large green wooden cube" rack --focus first-to-second --aperture 0.16 --buffers --resolution 512x288
+
+The orange ball starts sharp. Focus shifts to the cube over the shot.
+For moving subjects, --focus first keeps the first named object in focus
+even as another object passes in front of it. Omit --focus and --aperture
+for the original pinhole view. Lens sampling adds substantial render time,
+especially on CPU.

@@ -16,6 +16,7 @@ from motion import Ball, IMPACT_FRAMES, simulate, staged_collision, sample_state
 from rebound import load_controller, predict, solve
 from surface import valid_fit
 from reflector_guard import non_spherical_metal, save_guard
+import lens
 
 PALETTE = json.loads(
     (Path(__file__).resolve().parents[1] / "native_v02" / "primaries.json").read_text()
@@ -510,6 +511,25 @@ def expose(model, plan, index, cam, center, options, count=5, controller=None):
     return result / total
 
 
+def focused_exposure(
+    model, plan, index, cam, objects, options, controller, focus, aperture, motion_blur
+):
+    times = [(index, cam, objects)]
+    if motion_blur:
+        times.extend(shutter_samples(plan, index, cam, controller=controller))
+    # Interleave opposed point pairs across shutter times to keep each
+    # sub-exposure centred without multiplying the two sample budgets.
+    count = lens.SAMPLES if len(times) == 1 else 4 * len(times)
+    offsets = list(lens.disk(aperture, count))
+    total = None
+    for j, (t, view, cast) in enumerate(times):
+        points = [xy for k, xy in enumerate(offsets) if (k // 2) % len(times) == j]
+        depth = lens.distance(view, cast, focus, t / (plan.frames - 1))
+        rgb = lens.integrate(model, view, cast, plan.light_at(t), options, depth, points)
+        total = rgb if total is None else total + rgb
+    return total / len(times), count
+
+
 def export(
     model,
     prompt,
@@ -524,6 +544,8 @@ def export(
     object_shadows=False,
     object_reflections=False,
     motion_blur=False,
+    focus=None,
+    aperture=None,
     texture=None,
     reflection=None,
     roughness=None,
@@ -532,6 +554,9 @@ def export(
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
     plan = parse(prompt)
+    lens.validate_focus(plan, focus, aperture)
+    if focus and aperture is None:
+        aperture = lens.DEFAULT_RADIUS
     if motion_blur:
         validate_blur(plan)
     if texture is not None:
@@ -578,7 +603,11 @@ def export(
     else:
         outputs = render_sequence(model, shots, light=plan.light, **options)
     for i, ((cam, objects), (rgb, ids, depth)) in enumerate(zip(shots, outputs, strict=True)):
-        if motion_blur:
+        if focus:
+            rgb, lens_count = focused_exposure(
+                model, plan, i, cam, objects, options, controller, focus, aperture, motion_blur
+            )
+        elif motion_blur:
             rgb = expose(model, plan, i, cam, rgb, options, controller=controller)
         if buffers:
             if factor > 1:
@@ -600,6 +629,14 @@ def export(
         metadata.append(
             dict(
                 camera=asdict(cam),
+                **(
+                    dict(
+                        focus_distance=lens.distance(cam, objects, focus, i / (plan.frames - 1)),
+                        lens_samples=lens_count,
+                    )
+                    if focus
+                    else {}
+                ),
                 objects=[{k: v for k, v in asdict(o).items() if v is not None} for o in objects],
                 **({"light": plan.light_at(i)} if plan.sweep else {}),
             )
@@ -630,6 +667,7 @@ def export(
                 **({"neural_wood": True} if texture is not None else {}),
                 **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
+                **(dict(focus=focus, aperture=aperture) if focus else {}),
                 **({"object_shadows": True} if object_shadows else {}),
                 **({"object_reflections": True} if object_reflections else {}),
                 **(
@@ -669,6 +707,7 @@ def export(
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
+    lens.arguments(p)
     p.add_argument("weights", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("prompt")
@@ -735,6 +774,8 @@ if __name__ == "__main__":
         object_shadows=args.object_shadows,
         object_reflections=args.object_reflections,
         motion_blur=args.motion_blur,
+        focus=args.focus,
+        aperture=args.aperture,
         buffers=args.buffers,
         resolution=args.resolution,
         framing=args.framing,

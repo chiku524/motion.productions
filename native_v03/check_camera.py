@@ -9,9 +9,60 @@ from camera import Camera, Object, render, reflected_objects, render_sequence
 from camera_demo import stage, RED
 from learn import load_field
 from direct import parse, timeline
+from lens import Lens, disk, distance, validate_focus
 
 
 class CameraChecks(unittest.TestCase):
+    def test_joint_disk(self):
+        points = torch.tensor(list(disk(0.2, 20)))
+        for j in range(5):
+            sample = points.view(2, 5, 2, 2)[:, j]
+            self.assertEqual(float(sample.sum(1).abs().max()), 0)
+            self.assertAlmostEqual(float(sample[0, 0] @ sample[1, 0]), 0, places=7)
+            self.assertAlmostEqual(float(sample.square().sum(-1).mean()), 0.02, places=6)
+
+    def test_convergence(self):
+        for camera in [Camera(), Camera((2.0, 2.3, 5.0), (0.0, 0.3, -1.0))]:
+            eye, d = camera.rays((93, 51), "cpu")
+            forward = torch.nn.functional.normalize(eye.new_tensor(camera.target) - eye, dim=0)
+            start = Lens(camera.eye, camera.target, camera.fov, 4.0)
+            torch.testing.assert_close(start.rays((93, 51), "cpu"), (eye, d), rtol=0, atol=0)
+            disk_points = list(disk(0.18))
+            self.assertEqual(len(disk_points), 16)
+            self.assertTrue(all(x * x + y * y < 0.18**2 for x, y in disk_points))
+            self.assertEqual(sum(x for x, _ in disk_points), 0.0)
+            self.assertEqual(sum(y for _, y in disk_points), 0.0)
+            for xy in disk_points:
+                origin, ray = replace(start, aperture_offset=xy).rays((93, 51), "cpu")
+                delta = origin - eye
+                self.assertAlmostEqual(float(delta @ forward), 0, places=5)
+                for depth in [2.0, 4.0, 7.0]:
+                    central = eye + d * (depth / (d @ forward))[..., None]
+                    hit = origin + ray * ((depth - delta @ forward) / (ray @ forward))[..., None]
+                    # On the focal plane the disparity is zero. On either
+                    # side it grows linearly in object space and flips sign.
+                    torch.testing.assert_close(
+                        hit, central + delta * (1 - depth / 4), atol=4e-6, rtol=1e-6
+                    )
+
+    def test_focus_order(self):
+        plan = parse("a red ball stands behind a green cube")
+        cam, objects = next(timeline(plan))
+        a, b = [distance(cam, objects, k, 0.0) for k in ("first", "second")]
+        self.assertGreater(a, b)
+        self.assertAlmostEqual(distance(cam, objects, "first-to-second", 0.5), 2 / (1 / a + 1 / b))
+        self.assertAlmostEqual(distance(cam, objects, "second-to-first", 1), a)
+        for focus, r in [
+            (None, 0.1),
+            ("third", 0.1),
+            ("first-to-third", 0.1),
+            ("first", 0.0),
+            ("first", float("nan")),
+            ("first", 0.3),
+        ]:
+            with self.assertRaises(ValueError):
+                validate_focus(plan, focus, r)
+
     def test_reflective_examples(self):
         from observer import reflective_examples
 

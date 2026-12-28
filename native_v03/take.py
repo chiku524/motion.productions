@@ -18,6 +18,7 @@ from learn import load_field
 from rebound import load_controller
 from reflection import load_reflection
 from reflector_guard import load_guard
+import lens
 from verify_kit import ROOT, WEIGHTS, verify
 
 MODELS = {
@@ -42,11 +43,23 @@ def modules(plan):
     return names
 
 
-def check(clip, plan, resolution, buffers):
+def check(clip, plan, resolution, buffers, *, focus=None, aperture=None):
     w, h = RESOLUTIONS[resolution]
     meta = json.loads(clip.with_suffix(".json").read_text())
     if len(meta["frames"]) != plan.frames:
         raise ValueError("Unexpected scene plan duration")
+    if focus is not None:
+        if meta.get("focus") != focus or meta.get("aperture") != (aperture or lens.DEFAULT_RADIUS):
+            raise ValueError("Lens settings differ from the requested take")
+        for i, row in enumerate(meta["frames"]):
+            joint = meta.get("motion_blur") and 0 < i < plan.frames - 1
+            depth = row.get("focus_distance", 0)
+            if (
+                not np.isfinite(depth)
+                or depth <= 0
+                or row.get("lens_samples") != (20 if joint else lens.SAMPLES)
+            ):
+                raise ValueError("Invalid focus or aperture sampling metadata")
     with io.get_reader(clip) as reader:
         if reader.get_meta_data()["fps"] != 16:
             raise ValueError("Unexpected playback rate")
@@ -89,8 +102,11 @@ def take(
     buffers=False,
     object_reflections=False,
     motion_blur=False,
+    focus=None,
+    aperture=None,
 ):
     plan = parse(prompt)
+    lens.validate_focus(plan, focus, aperture)
     if motion_blur:
         validate_blur(plan)
     if object_reflections:
@@ -125,11 +141,13 @@ def take(
         object_shadows=len(plan.objects) > 1,
         object_reflections=object_reflections,
         motion_blur=motion_blur,
+        focus=focus,
+        aperture=aperture,
         buffers=buffers,
         **models,
     )
     seconds = time.perf_counter() - start
-    check(clip, plan, resolution, buffers)
+    check(clip, plan, resolution, buffers, focus=focus, aperture=aperture)
     report = dict(
         kit_revision=revision,
         device=device,
@@ -141,6 +159,7 @@ def take(
         load_and_render_seconds=seconds,
         object_reflections=object_reflections,
         **({"motion_blur": True} if motion_blur else {}),
+        **(dict(focus=focus, aperture=aperture or lens.DEFAULT_RADIUS) if focus else {}),
     )
     (out / "verified.json").write_text(json.dumps(report, indent=2))
     return report
@@ -148,6 +167,7 @@ def take(
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    lens.arguments(p)
     p.add_argument("prompt")
     p.add_argument("out", type=Path, help="New take directory")
     p.add_argument(

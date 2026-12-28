@@ -1537,3 +1537,42 @@ RGB error against 48 samples fell from 0.137 to 0.038 on the 0–255
 scale across 28 selected 256×256 frames. All 28 improved. The highest
 residuals occurred during tracking. Sharp and blurred exports use
 the same underlying motion and centre buffers.
+
+## Thin-lens focus
+
+Choose --focus first, second or third to follow a named subject in
+prompt order. To pull focus between subjects use --focus first-to-second
+or another ordered pair. The lens follows the subject even if it is
+temporarily hidden. The focus plane is perpendicular to the optical
+axis. We estimate a visible face at the centre depth minus one radius
+(0.7 radii for a sphere). This is approximate for angled and curved
+faces. Pulls interpolate reciprocal distance with smooth endpoints.
+--aperture controls the radius in scene units, default 0.16, maximum
+0.25. Omit both options for the original pinhole render.
+
+The renderer traces new primary and secondary rays from points on the
+aperture. Each ray for a pixel converges on its pinhole intersection
+with the focal plane. Six inner and ten outer samples are held stable
+across frames. With motion blur, four lens points form two perpendicular
+pairs at each of five exposure times. Endpoints keep the ordinary 16
+samples. The centre ray still supplies the ID and depth buffers. At
+defocused edges, RGB may include other surfaces. Take metadata records
+the focus distance and aperture sample count for each frame.
+
+check_aperture.py measures RGB error against 96 lens points per exposure
+time on four held-out views with two target choices each. Mean absolute
+error on foreground pixels at 384×224 fell from 1.728 levels with pinhole
+rays to 0.379 with opposed spiral samples and 0.269 with two rings at the
+same sampling budget. Rings improved all eight cases. These values use
+the same scene renderer and measure sampling accuracy only.
+
+check_focus.py generated paired 32-frame studio shots. The fixed shot
+pulls focus from a wooden sphere to a wooden cube. At 832×480, the mean
+absolute difference from the decoded pinhole view grew from 0.63 to 8.96
+levels on the sphere and fell from 6.50 to 0.78 on the cube. The same
+direction held at 256×256 and 512×288. Loading and rendering at 832×480
+took 24.0 seconds with the lens versus 3.1 seconds without it on this
+GPU. At 256×256 we also tested a tracking shot through occlusion and
+a circular roll with simultaneous motion blur and reflections. All
+five pairs had identical centre ID and range buffers. Inspect the
+included 512×288 pull and 256×256 combined take under focus-rings.
