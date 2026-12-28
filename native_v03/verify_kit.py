@@ -74,6 +74,7 @@ def cpu_checks():
         ("native_v03/test_pause.py",),
         ("native_v03/test_camera_timing.py",),
         ("native_v03/check_examples.py",),
+        ("native_v03/test_motion_vectors.py",),
     ]
     for case in cases:
         print(case[0], flush=True)

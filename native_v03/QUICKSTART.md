@@ -438,3 +438,18 @@ Use opposing directions on the front/back or left/right axis. The
 light holds at its opening direction until frame 10 and reaches its
 final direction on frame 23. Place the timing before any camera cue.
 Omit the frame range for a full-shot sweep.
+
+## Inspect surface motion
+
+    python native_v03/motion_vectors.py output/native-v03/return-validation/512x288/12/take.mp4 vectors
+
+For your own clips, render with --buffers and keep the MP4, JSON
+and NPZ together. Open vectors/motion.mp4. Mint lines end at the
+predicted position next frame. Pink marks rejected points. A gold
+stripe marks the frame before a cut. The last frame is unmarked.
+Use motion.npz for analysis and always apply the valid mask.
+The motion comes from the scene and range buffers. Glass and metal
+can show reflections that move differently from the surface.
+
+See output/native-v03/vector-validation/transitions.mp4 for all eight
+scenes with the decoded video beside the overlay.

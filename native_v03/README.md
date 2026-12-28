@@ -2560,3 +2560,44 @@ The independent set of 48 earlier occlusion clips had five such misses
 of one to five studio pixels. The refined check matched all 3,264 binary
 subject-frame visibility labels. This tests consistency with the renderer.
 It says nothing about whether an RGB observer can identify the subject.
+
+## Surface motion and temporal checks
+
+    python check_vectors.py new-reel new-vectors
+
+Run after showcase.py at all three sizes. For a single buffered take
+use motion_vectors.py as in the quickstart. The export is a float32
+array named flow with axes [transition, row, column, component].
+Components are displacement in pixels right and down from the source
+pixel centre to the next frame. The boolean valid array excludes
+background, cuts and unsupported correspondences. Zeros without the
+mask are ambiguous. Transition zero links frames 1 and 2.
+
+The tool back-projects the centre-ray range and maps the point through
+object translation, rotation and the next camera. It rejects points
+outside the next view and checks identity and range at the nearest
+pixel. The tolerance is twice the projected pixel footprint at the
+estimated range. This approximates occlusion, especially at grazing
+angles. Surface motion is derived from the native scene. It cannot
+identify objects from external footage.
+
+Across the 24 acceptance clips, decoded RGB error compares the same
+valid source pixels against the following frame at the original pixel,
+after translating the object and projecting through the next camera,
+or after also rotating the material point. Fractional positions use
+bilinear sampling. Errors below are mean absolute differences on a
+0–255 scale, pooled by pixel. Cuts are excluded.
+
+| Size | Valid foreground samples | Fixed pixel | Translation and camera | Full rigid motion |
+|---|---:|---:|---:|---:|
+| 256x256 | 1,082,263 / 1,117,738 | 10.25 | 4.80 | 5.01 |
+| 512x288 | 1,811,015 / 1,862,971 | 11.65 | 4.02 | 4.15 |
+| 832x480 | 4,967,490 / 5,110,942 | 11.85 | 3.98 | 4.06 |
+
+At 832x480, including spin reduced Rebound error from 4.85 to 3.64
+and Impact from 4.95 to 4.08. Translation alone had lower pooled
+error. Neither method preserves the apparent motion of reflections
+or refraction. In Reflection, fixed pixels scored 2.57 versus 5.28
+for surface motion. Changing light, focus, highlights and occlusion
+also affect these scores. Use the rigid vectors for physical geometry.
+Photometric error alone should not decide whether motion is correct.

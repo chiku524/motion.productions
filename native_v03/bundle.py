@@ -44,6 +44,8 @@ for name in (
     "storyboard/draft.html",
     "storyboard/metrics.json",
     "showcase-final/holdout.json",
+    "vector-validation/transitions.mp4",
+    "vector-validation/metrics.json",
     "showcase-final/256x256/reel.mp4",
     "showcase-final/512x288/reel.mp4",
     "showcase-final/832x480/reel.mp4",
