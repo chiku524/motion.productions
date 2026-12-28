@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = ROOT / "output" / "native-v03"
 
 
-def verify(root):
+def verify(root, *, quiet=False):
     manifest = root / "SHA256SUMS"
     if not manifest.is_file():
         raise ValueError("Run the verifier from an extracted research kit")
@@ -34,9 +34,14 @@ def verify(root):
         <= entries
     ):
         raise ValueError("Missing required entries")
-    print(
-        len(entries), "verified files for", (root / "REVISION.txt").read_text().strip(), flush=True
-    )
+    if not quiet:
+        print(
+            len(entries),
+            "verified files for",
+            (root / "REVISION.txt").read_text().strip(),
+            flush=True,
+        )
+    return entries
 
 
 def cpu_checks():
@@ -77,28 +82,18 @@ def replay(out):
     import imageio.v2 as io
     import numpy as np
     import torch
-    from appearance import load_response
-    from direct import export
-    from learn import load_field
-    from rebound import load_controller
+    from take import take
     from observe import inspect
 
     torch.set_num_threads(4)
-    out.mkdir(parents=True, exist_ok=False)
     clip = out / "take.mp4"
     prompt = (
         "A red ball bounces right with a low rebound under light moving from left to right "
         "then cut to a tracking camera at frame 12 then cut to a fixed camera at frame 24 in a dreamy mood."
     )
-    export(
-        load_field(WEIGHTS / "edges2/geometry.pt", "cpu"),
-        prompt,
-        clip,
-        response=load_response(WEIGHTS / "appearance/response.pt", "cpu"),
-        quality="studio",
-        buffers=True,
-        controller=load_controller(WEIGHTS / "rebound-timing/controller.pt"),
-    )
+    report = take(prompt, out, device="cpu", buffers=True)
+    if set(report["models"]) != {"geometry", "response", "controller"}:
+        raise ValueError("Unexpected model selection for rebound")
     metadata = json.loads(clip.with_suffix(".json").read_text())
     if metadata["look"]["preset"] != "golden_hour" or metadata["camera_schedule"] != [
         {"first_frame": 1, "camera": "fixed"},

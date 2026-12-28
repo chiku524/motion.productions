@@ -102,8 +102,10 @@ def run(args):
                         quality="studio",
                         buffers=True,
                         resolution=label,
+                        framing=args.framing,
                     )
-                assert json.loads(path.with_suffix(".json").read_text())["prompt"] == prompt
+                meta = json.loads(path.with_suffix(".json").read_text())
+                assert meta["prompt"] == prompt and meta.get("framing", "square") == args.framing
                 video = np.asarray(io.mimread(path))
                 assert video.shape == (32, h, w, 3)
                 with np.load(path.with_suffix(".npz"), allow_pickle=False) as data:
@@ -113,7 +115,9 @@ def run(args):
                 expected = np.array(
                     [
                         projected_center(c, objects[0], w, h)
-                        for c, objects in timeline(parse(prompt))
+                        for c, objects in timeline(
+                            parse(prompt), aspect=w / h if args.framing == "fit" else 1
+                        )
                     ]
                 )
                 for key, observer in models.items():
@@ -224,9 +228,11 @@ def audit_palette(args):
                         quality="studio",
                         buffers=True,
                         resolution=label,
+                        framing=args.framing,
                         object_shadows=True,
                     )
-                assert json.loads(path.with_suffix(".json").read_text())["prompt"] == prompt
+                meta = json.loads(path.with_suffix(".json").read_text())
+                assert meta["prompt"] == prompt and meta.get("framing", "square") == args.framing
                 video = np.asarray(io.mimread(path))
                 assert video.shape == (32, height, width, 3)
                 with np.load(path.with_suffix(".npz"), allow_pickle=False) as data:
@@ -295,8 +301,10 @@ def audit_grades(args):
                             object_shadows=True,
                             buffers=preset == "neutral",
                             resolution=label,
+                            framing=args.framing,
                         )
                     meta = json.loads(clip.with_suffix(".json").read_text())
+                    assert meta.get("framing", "square") == args.framing
                     assert meta["prompt"] == text and meta["look"]["preset"] == preset
                     video = np.asarray(io.mimread(clip))
                     assert video.shape == (32, *reversed(RESOLUTIONS[label]), 3)
@@ -340,6 +348,7 @@ if __name__ == "__main__":
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resolutions", nargs="+", choices=RESOLUTIONS, default=list(RESOLUTIONS))
     p.add_argument("--existing", type=Path)
+    p.add_argument("--framing", choices=("square", "fit"), default="square")
     group = p.add_mutually_exclusive_group()
     group.add_argument(
         "--grades",

@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 import unittest
+import tempfile
+from take import modules, take
 from direct import DISCOVERIES, PALETTE, parse, timeline
 from registry_snapshot import EXPORT, derive, derive_looks
 from looks import LOOKS, apply_grade
@@ -10,6 +12,33 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_take_routing(self):
+        cases = {
+            "a blue plastic cube stands still": {"response"},
+            "a blue glass sphere moves right": set(),
+            "a red wooden ball rolls behind a rough green metal cylinder": {
+                "texture",
+                "reflection",
+            },
+            "a red ball bounces left with a high rebound": {"response", "controller"},
+            "a satin yellow metal sphere collides with a red metal sphere": {
+                "response",
+                "reflection",
+            },
+        }
+        for text, expected in cases.items():
+            self.assertEqual(set(modules(parse(text))), expected | {"geometry"})
+
+    def test_take_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            prompt = "a red ball moves left"
+            with self.assertRaises(FileExistsError):
+                take(prompt, out)
+            with self.assertRaises(FileNotFoundError):
+                take(prompt, out / "missing", weights=out)
+            self.assertFalse((out / "missing").exists())
+
     def test_stationary_pairs(self):
         for relation in ("behind", "in front of"):
             text = f"a large red sphere stands {relation} a large blue cube"

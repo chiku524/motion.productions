@@ -14,6 +14,11 @@ Use a fresh training directory. To continue an interrupted run after step 500 re
 the training command with --resume. Use the same step count and device. Load only
 trusted local checkpoints. CUDA is selected if available.
 
+For a single command with automatic checkpoint selection, see
+[the research kit quickstart](QUICKSTART.md). From a source checkout,
+pass --weights pointing to your trusted native-v03 output directory.
+Checkpoints are local research artifacts and are excluded from git.
+
 The analytic reference traces zero sets of four conservative fields. A shared network
 maps reflection-symmetric coordinate features to four signed values. Training samples
 4,096 positions per step from the cube [-1.6,1.6]^3 and gives extra weight to the
@@ -1198,3 +1203,53 @@ Each time was tested in fixed and tracking views with rotating size pairs.
 These measurements depend on contrasting colours and a frontal view.
 To replay, call the unequal function in the collision example above with
 a fresh directory and the extra argument `timed=True`.
+
+## Widescreen composition and automatic model selection
+
+The low-level direct.py command keeps square framing by default. Add
+--framing fit to let the horizontal camera bound use all available width.
+The vertical bound, minimum 42° vertical field of view and 3% safety
+margin still apply. There is one lens per camera for the entire take,
+including cuts and explicitly timed collision retakes. An object can
+remain small when vertical motion or the minimum field of view dominates.
+
+The take.py command uses fit by default. It selects the geometry field,
+the component response for opaque materials, learned grain for wood,
+learned studio reflections for named metal finishes and the learned
+controller for explicit rebound heights. It enables studio quality and
+casts object shadows on multi-object shots. In an extracted kit it verifies
+the manifest. With an explicit local --weights directory, it records the
+loaded file hashes without requiring a kit manifest.
+
+```sh
+python take.py "a medium red ball collides with a large cyan sphere at frame 20" sample --weights ../output/native-v03 --resolution 512x288 --buffers
+```
+
+A successful verified.json means the video decoded at the expected shape,
+frame count and playback rate, with the planned number of objects in its
+metadata. Optional range and instance buffers are checked for matching
+dimensions and finite, positive subject distances. This check cannot
+guarantee that a viewer will recognize a subject or an action.
+
+For a matched comparison, run check_tracking.py with the argument order
+below, then repeat with --framing square and a fresh output directory.
+
+```sh
+python check_tracking.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/relight-632-components/response.pt ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/observer-sphere-plus/observer.pt wide --seed 81283 --sphere-height 192 --framing fit
+```
+
+Six tracking shots per seed (81283 and 81284) used matching subject and
+blocker colours. At 512×288 the mean of the two visible mask IoUs rose
+from 83.3% to 89.2%. At 832×480 it rose from 87.0% to 89.3%. Mean visible
+sphere area ratios were 2.06 and 2.09 respectively. All 28 reappearances
+were found in both modes, with no false detections on 144 hidden frames.
+Hidden centre estimates became slightly less precise in pixel units.
+Their worst error with fit was 0.474 px. The six 256×256 pairs on seed
+81283 were byte-identical.
+
+A separate set of 24 automatic exports included 24-, 32- and 64-frame
+clips. All decoded successfully. Object paths and camera positions were
+unchanged compared with the square controls. Two 512×288 frames of a
+cone behind glass gained two directly visible pixels each. At 832×480
+the largest recorded peak was 1,567 MiB allocated by PyTorch. These are
+local synthetic tests, with no live registry, network or Wan dependency.

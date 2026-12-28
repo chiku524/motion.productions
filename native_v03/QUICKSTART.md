@@ -7,6 +7,17 @@ source code. It requires a Python environment with PyTorch, NumPy, imageio, imag
 and Pillow. Tested with Python 3.12, PyTorch 2.11, NumPy 2.5, imageio 2.38,
 imageio-ffmpeg 0.8 and Pillow 13. Use only trusted archives and weights.
 
+## Render a first take
+
+    python native_v03/take.py "A medium orange wooden ball rolls behind a large satin blue metal cylinder with a tracking camera" first-take --resolution 832x480
+
+Open first-take/take.mp4. The command checks the kit, selects the local weights
+needed for this prompt and decodes the entire result. It writes take.json with
+the shot plan and verified.json with the model files, hashes and render time.
+Use a new folder for each take. Add --buffers for instance IDs and range or
+--device cpu to run without a GPU. Use --framing square to keep the same lens
+across different output sizes. Otherwise the lens fits the output shape.
+
 ## Verify the kit
 
     python native_v03/verify_kit.py --tests --replay smoke
@@ -17,7 +28,7 @@ smoke. Use a fresh destination on each run. Omit both options for a quick
 checksum check. The v0.2 and v0.3 full registry comparisons skip outside a source checkout.
 The kit includes the derived palette and mood snapshot.
 
-## Try a shot
+## Choose individual weights and inspect visibility
 
     python native_v03/direct.py output/native-v03/edges2/geometry.pt take.mp4 "A small red sphere passes behind a large cyan cube and a large yellow cylinder." --response output/native-v03/appearance/response.pt --quality studio --device cpu
     python native_v03/observe.py output/native-v03/observer-chroma/observer.pt take.mp4 red review --fixed-pass --device cpu

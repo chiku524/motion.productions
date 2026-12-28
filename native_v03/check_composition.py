@@ -1,10 +1,58 @@
 """Test the structured planner independently of the fitted renderer."""
 
 import unittest
+from dataclasses import replace
+import math
+import numpy as np
 from direct import parse, timeline
 
 
 class CompositionChecks(unittest.TestCase):
+    def test_wide_framing(self):
+        cases = [
+            "a red sphere passes behind a green cube and a blue cylinder with a tracking camera then cut to a fixed camera at frame 20",
+            "a large orange ball bounces left with a high rebound",
+            "a small yellow ball collides with a large purple ball at frame 15",
+            "a large red cube stands directly behind a large cyan cone with a truck left camera",
+        ]
+        for text in cases:
+            plan = parse(text)
+            regular = list(timeline(plan))
+            self.assertEqual(regular, list(timeline(plan, aspect=1)))
+            for aspect in (832 / 480, 512 / 288):
+                for (cam, cast), (old, original) in zip(
+                    timeline(plan, aspect=aspect), regular, strict=True
+                ):
+                    self.assertEqual(original, cast)
+                    self.assertEqual(replace(cam, fov=old.fov), old)
+                    self.assertLessEqual(cam.fov, old.fov)
+                    forward = np.subtract(cam.target, cam.eye)
+                    forward = forward / np.linalg.norm(forward)
+                    right = np.cross(forward, [0, 1, 0])
+                    right = right / np.linalg.norm(right)
+                    up = np.cross(right, forward)
+                    for obj in cast:
+                        delta = np.subtract(obj.center, cam.eye)
+                        # Test the box against each inset frustum plane independently.
+                        slope = 0.94 * math.tan(math.radians(cam.fov / 2))
+                        for axis, scale in ((right, aspect), (up, 1)):
+                            for sign in (-1, 1):
+                                normal = forward * slope * scale + sign * axis
+                                self.assertGreaterEqual(
+                                    delta @ normal + 1e-8, obj.radius * np.abs(normal).sum()
+                                )
+        timed = parse(cases[2])
+        for aspect in (832 / 480, 512 / 288):
+            lenses = {
+                next(timeline(replace(timed, impact=i), aspect=aspect))[0].fov
+                for i in range(13, 26)
+            }
+            self.assertEqual(len(lenses), 1)
+            self.assertLess(lenses.pop(), next(timeline(timed))[0].fov)
+        for invalid in (0, -1, float("nan")):
+            with self.assertRaises(ValueError):
+                next(timeline(timed, aspect=invalid))
+
     def test_timed_collision(self):
         for a in ("small ", "medium ", "large ", ""):
             for b in ("small ", "medium ", "large ", ""):

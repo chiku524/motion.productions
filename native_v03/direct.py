@@ -351,10 +351,10 @@ def unframed(plan, controller=None):
         yield Camera((x, eye_y, z), (aim, target_y, 0)), objects
 
 
-def timeline(plan, controller=None):
+def timeline(plan, controller=None, *, aspect=1.0):
     """Switch synchronised full-take views without resetting the action clock."""
     if not plan.cuts:
-        yield from single_view(plan, controller)
+        yield from single_view(plan, controller, aspect=aspect)
         return
     scheduled = dict(plan.cuts)
     views = {}
@@ -362,12 +362,16 @@ def timeline(plan, controller=None):
     for index in range(plan.frames):
         camera = scheduled.get(index + 1, camera)
         if camera not in views:
-            views[camera] = list(single_view(replace(plan, camera=camera, cuts=()), controller))
+            views[camera] = list(
+                single_view(replace(plan, camera=camera, cuts=()), controller, aspect=aspect)
+            )
         yield views[camera][index]
 
 
-def single_view(plan, controller=None):
+def single_view(plan, controller=None, *, aspect=1.0):
     """Choose one lens for the whole take, retaining a 3% border on each side."""
+    if not math.isfinite(aspect) or aspect <= 0:
+        raise ValueError("Expected a finite positive aspect ratio")
     frames = list(unframed(plan, controller))
     # The earliest impact gives the longest post-contact travel. Frame it
     # alongside the requested timing so retakes preserve magnification.
@@ -399,6 +403,9 @@ def single_view(plan, controller=None):
         projected = delta @ basis.transpose(0, 2, 1)
         if projected[:, :, 2].min() <= 0:
             raise ValueError("Object crosses camera near plane")
+        # The camera uses a vertical field of view. Horizontal space grows
+        # with aspect ratio, while the vertical bound remains unchanged.
+        projected[:, :, 0] /= aspect
         slope = np.abs(projected[:, :, :2] / projected[:, :, 2:]).max()
         lens = max(lens, math.degrees(2 * math.atan(slope / 0.94)))
     for cam, objects in frames:
@@ -439,6 +446,7 @@ def export(
     quality="baseline",
     buffers=False,
     resolution="256x256",
+    framing="square",
     controller=None,
     object_shadows=False,
     texture=None,
@@ -446,6 +454,8 @@ def export(
     roughness=None,
 ):
     width, height = RESOLUTIONS[resolution]
+    if framing not in ("square", "fit"):
+        raise ValueError("Expected square or fit framing")
     plan = parse(prompt)
     if texture is not None:
         from grain import WoodResponse
@@ -471,7 +481,7 @@ def export(
     factor = 2 if quality == "studio" else 1
     frames = []
     metadata = []
-    shots = list(timeline(plan, controller))
+    shots = list(timeline(plan, controller, aspect=width / height if framing == "fit" else 1))
     counts = []
     ranges, instances = [], []
     options = dict(
@@ -560,6 +570,7 @@ def export(
                     else {}
                 ),
                 **({"resolution": resolution} if width != height else {}),
+                **({"framing": framing} if framing != "square" else {}),
                 **({"discoveries": discoveries} if discoveries else {}),
             ),
             indent=2,
@@ -586,6 +597,12 @@ if __name__ == "__main__":
         help="Cast soft shadows between objects in studio mode",
     )
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
+    p.add_argument(
+        "--framing",
+        choices=("square", "fit"),
+        default="square",
+        help="Keep square composition or fit the full output aspect ratio",
+    )
     p.add_argument(
         "--buffers",
         action="store_true",
@@ -623,5 +640,6 @@ if __name__ == "__main__":
         object_shadows=args.object_shadows,
         buffers=args.buffers,
         resolution=args.resolution,
+        framing=args.framing,
         controller=load_controller(args.controller) if args.controller else None,
     )
