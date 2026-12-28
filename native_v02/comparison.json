@@ -1,0 +1,106 @@
+{
+  "20401": {
+    "v01": {
+      "mean_center_px": 0.14128534495830536,
+      "p95_center_px": 0.5596438050270081,
+      "mean_visible_iou": 0.982458233833313,
+      "foreground_mae": 0.013679303228855133
+    },
+    "v02": {
+      "mean_center_px": 0.08701937645673752,
+      "p95_center_px": 0.3721022307872772,
+      "mean_visible_iou": 0.9850547909736633,
+      "foreground_mae": 0.00990214478224516
+    }
+  },
+  "20402": {
+    "v01": {
+      "mean_center_px": 0.14057683944702148,
+      "p95_center_px": 0.6111810207366943,
+      "mean_visible_iou": 0.9825159311294556,
+      "foreground_mae": 0.013540172018110752
+    },
+    "v02": {
+      "mean_center_px": 0.08857781440019608,
+      "p95_center_px": 0.43185117840766907,
+      "mean_visible_iou": 0.9868245124816895,
+      "foreground_mae": 0.00985921360552311
+    }
+  },
+  "20403": {
+    "v01": {
+      "mean_center_px": 0.126479372382164,
+      "p95_center_px": 0.5259309411048889,
+      "mean_visible_iou": 0.9838942885398865,
+      "foreground_mae": 0.012738566845655441
+    },
+    "v02": {
+      "mean_center_px": 0.07865025848150253,
+      "p95_center_px": 0.34654471278190613,
+      "mean_visible_iou": 0.9847042560577393,
+      "foreground_mae": 0.009281964972615242
+    }
+  },
+  "extended": {
+    "all": {
+      "clips": 72,
+      "layer_iou": 0.9752739667892456,
+      "foreground_mae": 0.010448211804032326,
+      "worst_clip_mae": 0.01848357543349266
+    },
+    "ball": {
+      "clips": 24,
+      "layer_iou": 0.9802576899528503,
+      "foreground_mae": 0.010548189282417297,
+      "worst_clip_mae": 0.013160725124180317
+    },
+    "matte": {
+      "clips": 36,
+      "layer_iou": 0.9752739667892456,
+      "foreground_mae": 0.010097282007336617,
+      "worst_clip_mae": 0.018021974712610245
+    },
+    "bounces left": {
+      "clips": 18,
+      "layer_iou": 0.9859591722488403,
+      "foreground_mae": 0.00699065113440156,
+      "worst_clip_mae": 0.00996928010135889
+    },
+    "passes behind": {
+      "clips": 18,
+      "layer_iou": 0.9711833596229553,
+      "foreground_mae": 0.011052454821765423,
+      "worst_clip_mae": 0.015193811617791653
+    },
+    "passes in front of": {
+      "clips": 18,
+      "layer_iou": 0.9711833596229553,
+      "foreground_mae": 0.011557940393686295,
+      "worst_clip_mae": 0.015132688917219639
+    },
+    "collides with": {
+      "clips": 18,
+      "layer_iou": 0.9727698564529419,
+      "foreground_mae": 0.012191801331937313,
+      "worst_clip_mae": 0.01848357543349266
+    },
+    "glossy": {
+      "clips": 36,
+      "layer_iou": 0.9752739667892456,
+      "foreground_mae": 0.010799143463373184,
+      "worst_clip_mae": 0.01848357543349266
+    },
+    "square": {
+      "clips": 24,
+      "layer_iou": 0.9675165414810181,
+      "foreground_mae": 0.01312069222331047,
+      "worst_clip_mae": 0.01848357543349266
+    },
+    "diamond": {
+      "clips": 24,
+      "layer_iou": 0.9780475497245789,
+      "foreground_mae": 0.007675753906369209,
+      "worst_clip_mae": 0.009983695112168789
+    }
+  }
+}
