@@ -131,7 +131,9 @@ class SphereObserver(nn.Module):
 
 
 @torch.no_grad()
-def spheres(field, seed, count, varied=False, finishes=None, shape_negatives=False):
+def spheres(
+    field, seed, count, varied=False, finishes=None, shape_negatives=False, backlight=False
+):
     if finishes:
         from reflection import MetalResponse, load_reflection
         from grain import WoodResponse, load_texture
@@ -142,6 +144,7 @@ def spheres(field, seed, count, varied=False, finishes=None, shape_negatives=Fal
         # Keep camera, shape and palette draws paired with the original dataset.
         materials = random.Random(seed + 7000)
         foils = random.Random(seed + 7100)
+    lighting = random.Random(seed + 8500)
     rng = random.Random(seed)
     images, labels, targets = [], [], []
     for i in range(count):
@@ -198,6 +201,8 @@ def spheres(field, seed, count, varied=False, finishes=None, shape_negatives=Fal
                 )
             response = MetalResponse(metal, materials.uniform(0.05, 0.43), wood)
         light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.9), rng.uniform(0.3, 0.85))
+        if backlight and lighting.random() < 0.35:
+            light = (*light[:2], -light[2])
         if varied:
             z = rng.uniform(5.8, 13.5)
             focus = rng.uniform(-1.15, 1.15)
@@ -216,6 +221,59 @@ def spheres(field, seed, count, varied=False, finishes=None, shape_negatives=Fal
         images.append(image)
         labels.append((ids == 1).float())
         targets.append(cue)
+    return torch.stack(images), torch.stack(labels), images[0].new_tensor(targets)
+
+
+@torch.no_grad()
+def reflective_examples(field, seed, count):
+    rng = random.Random(seed)
+    images, targets, labels = [], [], []
+    for i in range(count):
+        cue = rng.choice(COLORS)
+        side = rng.choice([-1, 1])
+        camera = Camera(
+            (rng.uniform(-0.45, 0.45), rng.uniform(0.75, 1.85), rng.uniform(5.4, 7.25)),
+            (0, rng.uniform(0.6, 1.1), 0),
+            rng.uniform(36, 52),
+        )
+        r = rng.uniform(0.65, 1.18)
+        mirror = Object(
+            2,
+            rng.choice(("cube", "cube", "cube", "cylinder", "cone")),
+            (rng.uniform(-0.3, 0.3), r, 0),
+            r,
+            rgb(rng.choice(("white", "white", rng.choice(COLORS)))),
+            "metal",
+            yaw=side * rng.uniform(0.12, 0.58),
+        )
+        if i % 4 == 0:
+            center = side * rng.uniform(2.35, 3.9), rng.uniform(0.35, 1.6), rng.uniform(3.0, 4.25)
+            radius = rng.uniform(0.2, 0.52)
+        else:
+            center = rng.uniform(-1.65, 1.65), rng.uniform(0.22, 1.47), rng.uniform(1.75, 2.5)
+            radius = rng.uniform(0.12, 0.35)
+        ball = Object(
+            1,
+            "sphere",
+            center,
+            radius,
+            rgb(cue),
+            rng.choice(("metal", "plastic", "rubber", "rubber")),
+        )
+        light = (rng.uniform(-1, 1), rng.uniform(0.5, 0.95), rng.uniform(-0.9, 0.85))
+        image, ids, _ = render(
+            field,
+            camera,
+            [mirror, ball],
+            96,
+            light,
+            fast=True,
+            shadows=True,
+            object_reflections=True,
+        )
+        images.append(image)
+        labels.append((ids == 1).float())
+        targets.append(rgb(cue))
     return torch.stack(images), torch.stack(labels), images[0].new_tensor(targets)
 
 
@@ -309,7 +367,13 @@ def train(
     hard_negatives=False,
     finishes=None,
     shape_negatives=False,
+    reflections=False,
+    backlight=False,
 ):
+    if backlight and not sphere:
+        raise ValueError("Use --backlight with --sphere")
+    if reflections and not varied:
+        raise ValueError("Use --reflections with --sphere --varied")
     if shape_negatives and not finishes:
         raise ValueError("Use --shape-negatives with --finishes")
     if finishes is not None and (not varied or len(finishes) != 2):
@@ -340,6 +404,8 @@ def train(
         if (
             state.get("varied", False) != varied
             or state.get("hard_negatives", False) != hard_negatives
+            or state.get("reflections", False) != reflections
+            or state.get("backlight", False) != backlight
             or state.get("material_sources") != material_sources
             or state.get("shape_negatives", False) != shape_negatives
         ):
@@ -352,14 +418,30 @@ def train(
         g.set_state(state["rng"])
     field = load_field(weights, device)
     data = (
-        spheres(field, 67001, 2048, finishes=finishes, shape_negatives=shape_negatives)
+        spheres(
+            field,
+            67001,
+            2048,
+            finishes=finishes,
+            shape_negatives=shape_negatives,
+            backlight=backlight,
+        )
         if sphere
         else synthetic(field, 65002, 768)
     )
     if varied:
         extra = spheres(
-            field, 67002, 1536, varied=True, finishes=finishes, shape_negatives=shape_negatives
+            field,
+            67002,
+            1536,
+            varied=True,
+            finishes=finishes,
+            shape_negatives=shape_negatives,
+            backlight=backlight,
         )
+        data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
+    if reflections:
+        extra = reflective_examples(field, 71036, 1536)
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     if context:
         extra = synthetic(field, 65400, 768, paired=True)
@@ -414,6 +496,8 @@ def train(
                     source=source,
                     varied=varied,
                     hard_negatives=hard_negatives,
+                    reflections=reflections,
+                    backlight=backlight,
                     material_sources=material_sources,
                     shape_negatives=shape_negatives,
                     device=device,
@@ -464,6 +548,16 @@ if __name__ == "__main__":
         "--varied",
         action="store_true",
         help="Include distant cameras, shadows and mismatched queries",
+    )
+    p.add_argument(
+        "--reflections",
+        action="store_true",
+        help="Add sharp metal reflectors, offscreen targets and backlighting",
+    )
+    p.add_argument(
+        "--backlight",
+        action="store_true",
+        help="Reverse the key depth for 35 percent of ordinary sphere examples",
     )
     torch.set_num_threads(4)
     train(**vars(p.parse_args()))

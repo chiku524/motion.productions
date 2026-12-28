@@ -1392,3 +1392,69 @@ All votes use observer-foils with median evidence. Reflections can supply
 a strong colour cue even when the directly visible subject is poorly
 lit. Use the guard for native masks and review backlit shots manually.
 An accepted colour alone is weak evidence for correct localization.
+
+## Lighting along the depth axis
+
+Use "under light from the front", "under light from the back", "under
+light from the back left" or "under light from the back right". These
+directions are relative to the stage. Front is positive Z. Centre is an
+alias for front. A light moving from front to back passes overhead, with
+a smooth start and stop. The reverse path uses the same positions in
+reverse. Only opposite directions can be paired in a sweep.
+
+check_light_depth.py renders both directions on orange rubber, wood and
+metal spheres. Across twelve 32-frame studio exports at 256×256 and
+832×480, IDs and range stayed identical. Mean absolute differences in
+decoded foreground RGB after reversing playback were 0.32 to 0.59 on
+a 0 to 255 scale. The two lighting endpoints differed by 7.14 to 56.42.
+The strongest change was on rubber. Studio reflections dominate metal.
+
+## Returning from occlusion in backlight
+
+Two 40,921-parameter sphere observers were trained from scratch for
+5,000 steps on 5,120 synthetic frames each. Both include 1,536 extra
+frames with reflective metal, varied lighting and some offscreen targets.
+The combined variant also uses learned wood, rough metal, small distractor
+shapes and reverses the depth component of the key light with probability
+0.35 in the original scene generator. Geometry and colour draws stay
+paired. To reproduce from native_v03, set W to the native-v03 weight
+directory and use fresh output folders.
+
+    python observer.py "$W/edges2/geometry.pt" spec --sphere --varied --hard-negatives --reflections --steps 5000
+    python observer.py "$W/edges2/geometry.pt" combined --sphere --varied --hard-negatives --reflections --backlight --steps 5000 --finishes "$W/wood-uniform/texture.pt" "$W/frost-informed/reflection.pt" --shape-negatives
+
+The kit names these checkpoints observer-spec-dev and observer-combined.
+The first used a pilot script. All 48 CPU examples checked against the
+integrated generator matched exactly. A small interrupted run reproduced
+all 22 parameter tensors on resume.
+
+check_return.py used development seed 740149 and held-out seed 740382.
+For the held-out comparison run with --candidate observer-combined and
+--seed 740382 for each of --resolution 256x256 and --resolution 832x480.
+The camera moves sideways and forward while a backlit sphere crosses
+behind a foreground cube in front of a reflective cylinder. Eleven
+colours, three finishes and two sizes produce 66 clips. Each finish
+has 544 scorable frames and 136 fully hidden frames. RGB-only IoU below
+uses the known colour. Returns require 50% overlap within the first
+three scorable frames after the gap.
+
+| Network | Rubber | Sharp metal | Wood | Returns / 66 | Hidden false detections / 408 |
+|---|---:|---:|---:|---:|---:|
+| Sphere plus | 18.47% | 5.14% | 6.64% | 30 | 36 |
+| Finishes | 51.49% | 64.76% | 47.57% | 47 | 11 |
+| Foils | 15.58% | 63.35% | 38.53% | 43 | 56 |
+| Reflection pilot | 75.80% | 55.11% | 2.35% | 23 | 0 |
+| Combined | 79.51% | 63.92% | 77.72% | 61 | 2 |
+
+On the earlier 102 material clips the combined observer scored 86.00%
+IoU on rubber and plastic, 86.01% on wood and 82.66% on satin metal.
+It recovered 64 of 66 returns. Its median colour vote got 87 of 102
+correct with two false selections on 36 absent takes. Foils still has
+the stronger colour result at 92 of 102. Try combined for known-colour
+masks under backlighting and keep the separate colour verifier.
+
+A separate regression on the 44 reflection-only takes is essential.
+The combined network reported the reflected sphere on all 1,408 frames
+in RGB-only mode. With --reflector-guard all 44 colour votes abstained
+and no frame had a false detection. A good return score does not imply
+reliable separation of mirrors from real objects.

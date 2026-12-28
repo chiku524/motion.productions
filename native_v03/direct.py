@@ -53,7 +53,8 @@ GRAMMAR = re.compile(
     + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: with a smooth (start and stop|start|stop))?"
-    + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
+    + r"(?: under light (?:from the (left|right|centre|front|back|back left|back right)"
+    + r"|moving from (left|right|front|back) to (left|right|front|back)))?"
     + r"(?: with "
     + CAMERA
     + r")?"
@@ -94,7 +95,10 @@ class Plan:
         if not self.sweep:
             return self.light
         t = frame / (self.frames - 1)
-        return (self.light[0] * (1 - 2 * t * t * (3 - 2 * t)), *self.light[1:])
+        scale = 1 - 2 * t * t * (3 - 2 * t)
+        x, y, z = self.light
+        # Left/right sweeps have lateral offset. Front/back sweeps are centred.
+        return (x * scale, y, z) if x else (x, y, z * scale)
 
 
 def subject(i, modifiers, noun, default_radius):
@@ -157,7 +161,7 @@ def parse(prompt):
         dest,
         cam,
     ) = match.groups()
-    if source and source == dest:
+    if source and {source, dest} not in ({"left", "right"}, {"front", "back"}):
         raise ValueError("A light sweep requires opposite sides")
     cam = camera_name(cam)
     action = pair or single
@@ -238,7 +242,9 @@ def parse(prompt):
             raise ValueError("Orbits require a single stationary subject")
         if pair and not posed and mode not in ("fixed", "tracking"):
             raise ValueError("Passes and collisions support a fixed or tracking camera")
-    light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or source or "left"], 0.75, 0.65)
+    key = side or source or "left"
+    lateral = {"left": -0.8, "right": 0.8}.get(key.split()[-1], 0.0)
+    light = (lateral, 0.75, -0.65 if key.startswith("back") else 0.65)
     return Plan(
         action,
         tuple(objects),

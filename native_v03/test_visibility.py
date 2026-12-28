@@ -24,6 +24,30 @@ from reflector_guard import save_guard, load_guard, non_spherical_metal
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_reflection_resume(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "geometry.pt"
+            path.write_bytes(b"fixture")
+            with self.assertRaisesRegex(ValueError, "varied"):
+                train(path, folder, "cpu", 1, True, sphere=True, reflections=True)
+            torch.save(dict(varied=True, backlight=True), folder / "latest.pt")
+            with self.assertRaisesRegex(ValueError, "matching training data"):
+                train(path, folder, "cpu", 1, True, sphere=True, varied=True)
+            for saved in (False, True):
+                torch.save(dict(varied=True, reflections=saved), folder / "latest.pt")
+                with self.assertRaisesRegex(ValueError, "matching training data"):
+                    train(
+                        path,
+                        folder,
+                        "cpu",
+                        1,
+                        True,
+                        sphere=True,
+                        varied=True,
+                        reflections=not saved,
+                    )
+
     def test_reflector_sidecar(self):
         objects = [
             Object(i, shape, (0, 1, 0), 1, (1, 1, 1), finish)

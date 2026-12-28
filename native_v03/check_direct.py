@@ -12,6 +12,20 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_depth_lighting(self):
+        stem = "a red wooden sphere rolls left under light "
+        for side, sign in (("left", -1), ("right", 1)):
+            self.assertEqual(parse(stem + "from the back " + side).light, (sign * 0.8, 0.75, -0.65))
+            with self.assertRaises(ValueError):
+                parse(stem + "moving from " + side + " to back")
+        for src, dest in (("front", "back"), ("back", "front")):
+            p = parse(stem + f"moving from {src} to {dest}")
+            keys = [p.light_at(i) for i in range(p.frames)]
+            self.assertEqual(keys[0], parse(stem + "from the " + src).light)
+            self.assertEqual(keys[-1], parse(stem + "from the " + dest).light)
+            self.assertTrue(all(k[:2] == (0.0, 0.75) for k in keys))
+            self.assertEqual(keys, sorted(keys, reverse=src == "front"))
+
     def test_take_routing(self):
         cases = {
             "a blue plastic cube stands still": {"response"},

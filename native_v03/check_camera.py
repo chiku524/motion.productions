@@ -12,6 +12,27 @@ from direct import parse, timeline
 
 
 class CameraChecks(unittest.TestCase):
+    def test_reflective_examples(self):
+        from observer import reflective_examples
+
+        sample = reflective_examples(model, 71036, 12)
+        torch.testing.assert_close(sample, reflective_examples(model, 71036, 12), rtol=0, atol=0)
+        images, truth, targets = sample
+        self.assertEqual(images.shape, (12, 96, 96, 3))
+        self.assertTrue(torch.isfinite(images).all())
+        self.assertEqual(targets.shape, (12, 3))
+        present = truth.bool().any((1, 2))
+        self.assertTrue(present.any() and not present.all())
+
+    def test_backlight_pairs(self):
+        from observer import spheres
+
+        a, y, c = spheres(model, 67001, 16)
+        b, z, d = spheres(model, 67001, 16, backlight=True)
+        self.assertTrue(torch.equal(y, z) and torch.equal(c, d))
+        changed = (a != b).flatten(1).any(1)
+        self.assertTrue(changed.any() and not changed.all())
+
     mirror = Object(1, "sphere", (0, 1, 0), 1, (1, 1, 1), "metal")
     ball = Object(2, "sphere", (0.95, 1, 1.8), 0.45, RED)
 

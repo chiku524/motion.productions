@@ -161,3 +161,12 @@ excludes visible non-spherical metal from sphere estimates. It uses renderer
 information, so omit the flag for an independent RGB comparison. It cannot
 remove reflections inside a metal sphere. Check the masks video before
 relying on a colour decision, especially under backlighting.
+
+## Move a light and inspect a backlit crossing
+
+    python native_v03/take.py "A large orange wooden sphere stands still under light moving from front to back" overhead --resolution 832x480
+    python native_v03/observe.py output/native-v03/observer-combined/observer.pt output/native-v03/return-hold/256x256/green-wood.mp4 green crossing --tracking-pass --reflector-guard --device cpu
+
+The second example uses a known green cue. Inspect the white mask as
+the ball reappears. Use the reflector guard when available. Even the
+combined observer can confidently track a ball visible only in a mirror.

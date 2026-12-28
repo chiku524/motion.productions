@@ -48,14 +48,19 @@ def decisions(model, video):
     )
 
 
-def run(weights, out, resolution, seed, device, existing):
+def run(weights, out, resolution, seed, device, existing, candidate=None):
+    folders = (
+        {"candidate": candidate}
+        if candidate
+        else {
+            "prior": "observer-sphere-plus",
+            "materials": "observer-finishes",
+            "controls": "observer-foils",
+        }
+    )
     models = {
         name: load_observer(weights / folder / "observer.pt", device)
-        for name, folder in (
-            ("prior", "observer-sphere-plus"),
-            ("materials", "observer-finishes"),
-            ("controls", "observer-foils"),
-        )
+        for name, folder in folders.items()
     }
     out.mkdir(parents=True)
     rows = []
@@ -94,6 +99,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("weights", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--candidate", help="Evaluate one alternative observer folder")
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument("--seed", type=int, default=130152)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")

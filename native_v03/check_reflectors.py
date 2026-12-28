@@ -46,14 +46,14 @@ def scene(rng, cue, kind):
 
 
 @torch.inference_mode()
-def run(weights, out, seed, resolution, device, lighting, edge_margin):
+def run(weights, out, seed, resolution, device, lighting, edge_margin, candidate="observer-foils"):
     folder = out / lighting / resolution
     folder.mkdir(parents=True)
     size = RESOLUTIONS[resolution]
     rng = random.Random(seed)
     field = load_field(weights / "edges2/geometry.pt", device)
     response = load_response(weights / "relight-632-components/response.pt", device)
-    observer = load_observer(weights / "observer-foils/observer.pt", device)
+    observer = load_observer(weights / candidate / "observer.pt", device)
     observer.inference_height = 144
     prior = load_observer(weights / "observer-sphere-plus/observer.pt", device)
     prior.inference_height = 144
@@ -127,6 +127,9 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("weights", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument(
+        "--candidate", default="observer-foils", help="Sphere checkpoint folder in the kit"
+    )
     p.add_argument("--edge-margin", action="store_true", help="Match the assisted CLI colour vote")
     p.add_argument("--lighting", choices=("front", "back"), required=True)
     p.add_argument("--seed", type=int, required=True)
