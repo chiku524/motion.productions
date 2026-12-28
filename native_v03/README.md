@@ -2337,3 +2337,38 @@ over the nine comparisons rose from .860 to .868. On the last metal shot
 at 832×480, median GPU inference time over five warm runs rose from 44.6
 to 160.8 ms per clip, excluding decoding. Peak allocated memory went
 from 159 to 161 MiB. Keep single-scale analysis as the default.
+
+## Shape recognition after disappearance
+
+Run from native_v03 with a fresh destination.
+
+    python check_returns.py ../../output/native-v03 new-returns --resolution 256x256 512x288 832x480
+
+We repeated 16 held-out scenes at three sizes (32 frames each).
+For each internal gap with no first-surface pixels, we checked for a
+correct shape label on at least half the subject's visible pixels in
+any of its next three scorable frames. A scorable frame requires
+round(24 x (height / 256)^2) visible pixels. Intervals must have
+scorable frames on both sides before another gap. Frame numbers start
+at one. For unique shapes, we also counted hidden subject-frames with
+at least that many pixels incorrectly carrying the missing shape.
+
+| Size | Returns within three, frame / temporal / extended | False hidden labels, same order | Mean shape IoU, same order |
+|---|---|---|---|
+| 256x256 | 7 / 8 / 8 of 18 | 12 / 12 / 12 of 170 | .7855 / .8248 / .8231 |
+| 512x288 | 11 / 12 / 12 of 18 | 15 / 15 / 23 of 168 | .7742 / .8260 / .8194 |
+| 832x480 | 11 / 13 / 12 of 18 | 14 / 13 / 26 of 168 | .7911 / .8227 / .8149 |
+
+Keep ordinary temporal voting for review. It recognized 33/54 returns,
+including only 11/54 on the first scorable frame. Doubling the voting
+radius and increasing colour sensitivity gave 32/54 with 61 false
+hidden labels versus 40. Foreground masks were identical. The extended
+variant stays experimental. The 54 events include repeated scenes at
+different scales. The observer uses future frames within a shot and
+predicts shape classes. Instance IDs come from reference buffers for
+scoring only. A gap can also mean a camera exit or an intervening glass
+surface. These scores do not establish independent identity tracking.
+
+Each returns.mp4 shows decoded RGB, first-surface reference, ordinary
+temporal and extended predictions from left to right. See QUICKSTART.md
+for a frame-by-frame visibility review.

@@ -302,7 +302,7 @@ def load_shapes(path, device, *, second_classifier=None):
 
 
 @torch.inference_mode()
-def classify(net, video, *, temporal=False, cuts=(), multiscale=False):
+def classify(net, video, *, temporal=False, cuts=(), multiscale=False, extended=False):
     """Estimate semantic labels from a short batch of decoded RGB frames."""
     if video.ndim != 4 or video.shape[-1] != 3 or video.dtype != np.uint8 or not len(video):
         raise ValueError("Expected nonempty 8-bit RGB frames")
@@ -311,6 +311,8 @@ def classify(net, video, *, temporal=False, cuts=(), multiscale=False):
         raise ValueError("Cuts apply to temporal analysis only")
     if multiscale and not temporal:
         raise ValueError("Multi-scale voting requires temporal analysis")
+    if extended and not temporal:
+        raise ValueError("Extended voting requires temporal analysis")
     if temporal and (len(video) > 64 or any(not 2 <= cut <= len(video) for cut in cuts)):
         raise ValueError("Use at most 64 frames and one-based cuts inside the clip")
     device = next(net.parameters()).device
@@ -333,7 +335,10 @@ def classify(net, video, *, temporal=False, cuts=(), multiscale=False):
 
         def evidence(rgb, logits):
             return torch.cat(
-                [pool(logits[a:b], rgb[a:b]) for a, b in zip(boundaries, boundaries[1:])]
+                [
+                    pool(logits[a:b], rgb[a:b], extended=extended)
+                    for a, b in zip(boundaries, boundaries[1:])
+                ]
             )
 
         votes = evidence(x, scores)
@@ -352,12 +357,13 @@ def classify(net, video, *, temporal=False, cuts=(), multiscale=False):
     return np.concatenate(output)
 
 
-def pool(scores, x):
+def pool(scores, x, *, extended=False):
     """Vote only on foreground type. Weight nearby frames by colour agreement."""
     evidence = scores.softmax(1)[:, 1:]
     total = evidence.clone()
-    for d in range(1, min(9, len(x))):
-        weight = (1 - d / 9) * torch.exp(-12 * (x[d:] - x[:-d]).abs().mean(1, keepdim=True))
+    span, penalty = (17, 36) if extended else (9, 12)
+    for d in range(1, min(span, len(x))):
+        weight = (1 - d / span) * torch.exp(-penalty * (x[d:] - x[:-d]).abs().mean(1, keepdim=True))
         total[:-d] += evidence[d:] * weight
         total[d:] += evidence[:-d] * weight
     return total

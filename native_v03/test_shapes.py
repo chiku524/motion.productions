@@ -41,6 +41,12 @@ class ShapeTests(unittest.TestCase):
         )
         np.testing.assert_array_equal(joined, separate)
         np.testing.assert_array_equal(joined == 0, baseline == 0)
+        long_vote = sn.classify(model, video, temporal=True, cuts=[9], extended=True)
+        separate_long = np.concatenate(
+            [sn.classify(model, part, temporal=True, extended=True) for part in np.split(video, 2)]
+        )
+        np.testing.assert_array_equal(long_vote, separate_long)
+        np.testing.assert_array_equal(long_vote == 0, baseline == 0)
         scaled = sn.classify(model, video, temporal=True, cuts=[9], multiscale=True)
         independent = np.concatenate(
             [

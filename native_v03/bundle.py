@@ -21,6 +21,16 @@ for name in (
     "semantic-stage/config.json",
     "semantic-mixed/shapes.pt",
     "semantic-mixed/config.json",
+    "return-validation/visibility.html",
+    "return-validation/512x288/12/take.mp4",
+    "return-validation/512x288/12/take.json",
+    "return-validation/512x288/12/take.npz",
+    "return-validation/256x256/returns.mp4",
+    "return-validation/512x288/returns.mp4",
+    "return-validation/832x480/returns.mp4",
+    "return-validation/256x256/metrics.json",
+    "return-validation/512x288/metrics.json",
+    "return-validation/832x480/metrics.json",
     "mixed-validation/256x256/metrics.json",
     "mixed-validation/512x288/metrics.json",
     "mixed-validation/832x480/metrics.json",
@@ -316,7 +326,8 @@ def build(output, destination):
         files = {
             name: source.read(name)
             for name in source.namelist()
-            if Path(name).suffix in {".py", ".json", ".md"} or name == "native_v03/review.html"
+            if Path(name).suffix in {".py", ".json", ".md"}
+            or name in {"native_v03/review.html", "native_v03/take_review.html"}
         }
     for name, path in ARTIFACTS.items():
         files[name] = (output / path).read_bytes()

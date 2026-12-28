@@ -347,3 +347,15 @@ This optional second pass improves the metal suite at all three sizes.
 It costs about four times as much inference as --temporal alone and
 can reduce accuracy on glass and other materials. The foreground mask
 is unchanged. For comparisons see output/native-v03/scale-validation/256x256/compare.mp4.
+
+## Review subject visibility offline
+
+Open output/native-v03/return-validation/visibility.html in your browser.
+Select Errors, then use the two hidden intervals to review the sphere
+as it returns behind each blocker. To rebuild from the included example
+or your own buffered take, keep its MP4, JSON and NPZ files together.
+
+    python native_v03/review_take.py output/native-v03/semantic-mixed/shapes.pt output/native-v03/return-validation/512x288/12/take.mp4 visibility.html --device cpu
+
+Choose a new HTML filename each time. The reference tracks come from
+the renderer. The observer only receives decoded frames and cut times.

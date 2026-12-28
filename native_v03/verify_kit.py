@@ -70,6 +70,7 @@ def cpu_checks():
         ("native_v03/check_rebound.py", "--controller", WEIGHTS / "rebound-timing/controller.pt"),
         ("native_v03/test_visibility.py",),
         ("native_v03/test_shapes.py",),
+        ("native_v03/test_returns.py",),
     ]
     for case in cases:
         print(case[0], flush=True)
