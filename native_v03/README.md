@@ -263,7 +263,8 @@ Try "A small red sphere slowly moves from left to centre" or "A small glossy
 red ball slowly passes behind a large cyan cube and in front of a large yellow
 cylinder from right to left." In the latter shot the cube is encountered first.
 Omitting the second relation repeats the first. Passes span opposite sides.
-Use a fixed or tracking camera for multiple objects. Collisions require equal radii.
+Use a fixed or tracking camera for multiple objects. A collision accepts two
+spheres of the same or different sizes.
 
 The local controls.json defines world radii (small, medium, large), horizontal
 anchors and durations. For moves and passes, quickly gives 24 frames and slowly
@@ -784,3 +785,37 @@ reproduced all twelve studio clips byte for byte. The alternate environments
 are evaluation fixtures. The normal shot renderer still uses studio reflections.
 These results measure agreement with the synthetic shader and say little
 about the look of real materials.
+
+## Collisions between different sizes
+
+    python direct.py ../output/native-v03/edges2/geometry.pt impact.mp4 "A small red ball collides with a large cyan sphere with a tracking camera" --quality studio --object-shadows --response ../output/native-v03/relight-632-components/response.pt
+
+For two different radii the planner chooses approach speeds so the surfaces
+touch exactly one second into the take, on frame 17 of 32. The horizontal
+distance between centres at impact is twice the geometric mean of the radii.
+The impulse follows the inclined line joining the centres. The floor prevents
+downward motion of the smaller sphere. Both spheres have the same density,
+so the larger one has more mass and can continue in its original direction.
+Surface finishes are visual only. The simulator omits spin and tangential
+impact friction. Equal radii keep the earlier timing and impulse solver.
+
+CPU checks cover all twelve ordered pairs including the implicit default
+radius. They verify horizontal momentum at impact, normal restitution,
+energy loss, floor support and a single instant of contact. To repeat the
+decoded tests from native_v03 in Python, use fresh output folders.
+
+    from pathlib import Path
+    from appearance import load_response
+    from compare_motion import unequal, load_field
+    root = Path("../output/native-v03")
+    field = load_field(root / "edges2/geometry.pt", "cuda")
+    response = load_response(root / "relight-632-components/response.pt", "cuda")
+    for size in ("256x256", "512x288", "832x480"):
+        unequal(field, response, Path("impact-" + size), size)
+
+All 18 clips placed the closest horizontal colour centroids on frame 17.
+The measured areas preserved size order, and both colours stayed in frame.
+Separation recovered 63.5–65.6% of the initial closing distance by frame 32.
+This relative measure accounts for the wider tracking view. An initial
+absolute threshold of 15% of image height rejected a correctly timed
+tracking shot. These checks use red and cyan cues in a controlled studio.

@@ -37,6 +37,40 @@ def contact(a, b, restitution):
         body.vy += ny * impulse * weight
 
 
+def staged_collision(left, right):
+    """Two equal-density spheres sliding towards contact at t=1 in a 32-frame take."""
+    if not all(math.isfinite(r) and r > 0 for r in (left, right)):
+        raise ValueError("Expected two finite positive radii")
+    gravity, friction, restitution = 9.81, 0.02, 0.79
+    # The centres differ in height, so the horizontal half-gap is sqrt(r1*r2).
+    gap = math.sqrt(left * right)
+    braking = gravity * friction
+    speed = 1.45 - gap + braking / 2
+    if speed <= braking:
+        raise ValueError("The spheres would stop before contact")
+    approach = simulate(
+        [Ball(-1.45, left, speed, 0, left, left**3), Ball(1.45, right, -speed, 0, right, right**3)],
+        frames=16,
+        friction=friction,
+        gravity=gravity,
+        restitution=restitution,
+    )
+    a = Ball(-gap, left, speed - braking, 0, left, left**3)
+    b = Ball(gap, right, braking - speed, 0, right, right**3)
+    nx, ny = 2 * gap / (left + right), (right - left) / (left + right)
+    # The smaller sphere cannot move down. The ground supplies that vertical
+    # impulse, leaving only its horizontal inverse mass in the normal direction.
+    inv = nx**2 * (1 / a.mass + 1 / b.mass) + ny**2 / max(a.mass, b.mass)
+    impulse = (1 + restitution) * (a.vx - b.vx) * nx / inv
+    a.vx -= impulse * nx / a.mass
+    b.vx += impulse * nx / b.mass
+    a.vy = max(0.0, -impulse * ny / a.mass)
+    b.vy = max(0.0, impulse * ny / b.mass)
+    return approach + simulate(
+        [a, b], frames=16, friction=friction, gravity=gravity, restitution=restitution
+    )
+
+
 def floor_step(b, dt, g, e, mu):
     # Solve y(t)=radius before applying the rebound. Low speed contacts settle.
     h = max(0.0, b.y - b.radius)

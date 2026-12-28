@@ -1,8 +1,34 @@
 import unittest
-from motion import Ball, contact, simulate
+import math
+from itertools import permutations
+from motion import Ball, contact, simulate, staged_collision
 
 
 class Dynamics(unittest.TestCase):
+    def test_floor_constrained_impact(self):
+        for r, s in permutations((0.25, 0.32, 0.42, 0.66), 2):
+            pairs = staged_collision(r, s)
+            self.assertEqual(len(pairs), 32)
+            first, second = pairs[0]
+            a, b = pairs[16]
+            speed = first.vx - 0.02 * 9.81
+            self.assertAlmostEqual(first.x + (speed + first.vx) / 2, a.x)
+            self.assertAlmostEqual(second.x - (speed + first.vx) / 2, b.x)
+            nx, ny = (b.x - a.x) / (r + s), (b.y - a.y) / (r + s)
+            self.assertAlmostEqual((b.vx - a.vx) * nx + (b.vy - a.vy) * ny, 0.79 * 2 * speed * nx)
+            self.assertAlmostEqual(a.mass * a.vx + b.mass * b.vx, (a.mass - b.mass) * speed)
+            self.assertLess(
+                sum(x.mass * (x.vx**2 + x.vy**2) for x in (a, b)), (a.mass + b.mass) * speed**2
+            )
+            self.assertEqual((a if r < s else b).vy, 0)
+            for i, (a, b) in enumerate(pairs):
+                self.assertGreaterEqual(min(a.y - r, b.y - s), 0)
+                gap = math.hypot(a.x - b.x, a.y - b.y) - r - s
+                if i == 16:
+                    self.assertAlmostEqual(gap, 0)
+                else:
+                    self.assertGreater(gap, 0)
+
     def test_ballistic(self):
         for g in [3.71, 9.81]:
             frames = simulate([Ball(0, 2, 1, 0)], frames=11, fps=20, gravity=g)

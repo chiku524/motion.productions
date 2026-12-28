@@ -125,6 +125,62 @@ def run(old, new, out, device, quality="baseline", response=None):
     io.mimwrite(out / "paired.mp4", np.concatenate(reel), fps=16, codec="libx264", quality=9)
 
 
+def unequal(model, response, out, resolution):
+    """Locate impact from the decoded colours alone, including tracking views."""
+    from itertools import permutations
+
+    out.mkdir(parents=True, exist_ok=False)
+    results = []
+    width, height = direct.RESOLUTIONS[resolution]
+    with io.get_writer(out / "sizes.mp4", fps=16, codec="libx264", quality=9) as writer:
+        for i, (a, b) in enumerate(permutations(("small", "medium", "large"), 2)):
+            camera = "tracking" if i % 2 else "fixed"
+            text = f"A {a} red ball collides with a {b} cyan sphere with a {camera} camera"
+            path = out / f"{i}.mp4"
+            direct.export(
+                model,
+                text,
+                path,
+                quality="studio",
+                response=response,
+                object_shadows=True,
+                resolution=resolution,
+            )
+            video = np.asarray(io.mimread(path))
+            assert video.shape == (32, height, width, 3)
+            r, g, blue = video.astype(np.int16).transpose(3, 0, 1, 2)
+            centres = []
+            areas = []
+            for mask in [(r - g > 45) & (r - blue > 45), (g - r > 45) & (blue - r > 45)]:
+                area = mask.sum((1, 2))
+                assert area.min() > 20
+                assert not mask[:, [0, -1], :].any() and not mask[:, :, [0, -1]].any()
+                centres.append(mask.sum(1) @ np.arange(width) / area)
+                areas.append(np.median(area))
+            separation = centres[1] - centres[0]
+            closest = int(separation.argmin())
+            assert np.all(separation > 0) and (areas[0] < areas[1]) == (
+                direct.CONTROLS["radius"][a] < direct.CONTROLS["radius"][b]
+            )
+            # Tracking widens the lens. Measure recovery relative to the approach.
+            approach = separation[0] - separation[closest]
+            recovery = (separation[-1] - separation[closest]) / max(approach, 1)
+            assert closest == 16 and approach > separation[closest] and recovery > 0.5
+            results.append(
+                dict(
+                    prompt=text,
+                    closest_frame=closest + 1,
+                    recovery=float(recovery),
+                    minimum_separation_px=float(separation.min()),
+                    area_ratio=float(areas[0] / areas[1]),
+                )
+            )
+            print(results[-1], flush=True)
+            for frame in video:
+                writer.append_data(frame)
+    (out / "sizes.json").write_text(json.dumps(results, indent=2))
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("old", type=Path)

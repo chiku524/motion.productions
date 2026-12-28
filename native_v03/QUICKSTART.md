@@ -29,6 +29,9 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- output/native-v03/impact-final-256x256/sizes.mp4 shows all six ordered
+  pairs of different sizes. Try "A small red ball collides with a large cyan
+  sphere with a tracking camera" and switch the sizes to see how the paths change.
 - For the newer opaque material model use --response
   output/native-v03/relight-632-components/response.pt in place of the original
   response path. See output/native-v03/relight-test-88139/review.mp4 for the

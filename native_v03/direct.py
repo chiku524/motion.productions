@@ -12,7 +12,7 @@ import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from looks import apply_grade, resolve
-from motion import Ball, simulate
+from motion import Ball, simulate, staged_collision
 from rebound import load_controller, predict, solve
 from surface import valid_fit
 
@@ -195,8 +195,6 @@ def parse(prompt):
             relations += (second or relations[0],)
         if sum(o.material == "glass" for o in objects) > 1:
             raise ValueError("Only one glass object is supported")
-    if collision and objects[0].radius != objects[1].radius:
-        raise ValueError("Use equal sizes for a level head-on collision")
     if (action.startswith("bounces") or action == "collides with") and any(
         o.shape != "sphere" for o in objects
     ):
@@ -255,6 +253,8 @@ def unframed(plan, controller=None):
             friction=0.012,
             restitution=restitution,
         )
+    elif action == "collides with" and radius != plan.objects[1].radius:
+        states = staged_collision(radius, plan.objects[1].radius)
     elif action == "collides with":
         states = simulate(
             [Ball(-1.45, radius, 1.7, 0, radius), Ball(1.45, radius, -1.7, 0, radius)],

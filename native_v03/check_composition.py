@@ -5,6 +5,18 @@ from direct import parse, timeline
 
 
 class CompositionChecks(unittest.TestCase):
+    def test_collision_order(self):
+        first = list(timeline(parse("small red ball collides with a large pink ball")))
+        second = list(
+            timeline(parse("large pink ball collides with a small red ball with a tracking camera"))
+        )
+        for (_, pair), (_, reverse) in zip(first, second, strict=True):
+            self.assertEqual([obj.radius for obj in pair], [0.25, 0.66])
+            for a, b in zip(pair, reversed(reverse), strict=True):
+                self.assertEqual(a.color, b.color)
+                self.assertAlmostEqual(a.center[0], -b.center[0])
+                self.assertAlmostEqual(a.center[1], b.center[1])
+
     def test_endpoints_and_rate(self):
         cases = [
             ("left", "centre", -1.5, 0),
@@ -79,7 +91,6 @@ class CompositionChecks(unittest.TestCase):
             "red ball collides with a blue ball with a smooth start",
             "red sphere moves",
             "red sphere passes behind a cube",
-            "small red ball collides with a large pink ball",
             "red ball passes behind a green sphere from left to centre",
         ):
             with self.subTest(text=text), self.assertRaises(ValueError):
