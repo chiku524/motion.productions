@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import math
 import random
+import time
 
 import torch
 from torch import nn
@@ -29,14 +30,19 @@ COLORS = (
 )
 
 
+TWINS = {"magenta": "purple", "cyan": "teal"}
+TWINS.update({v: k for k, v in TWINS.items()})
+
+
 def rgb(name):
     return tuple(c / 255 for c in PALETTE[name])
 
 
 class Observer(nn.Module):
-    def __init__(self, chroma=False):
+    def __init__(self, chroma=False, context=False):
         super().__init__()
         self.chroma = chroma
+        self.context = context
         self.net = nn.Sequential(
             nn.Conv2d(9 if chroma else 6, 24, 1),
             nn.SiLU(),
@@ -46,6 +52,15 @@ class Observer(nn.Module):
             nn.SiLU(),
             nn.Conv2d(16, 1, 1),
         )
+        if context:
+            # Use a wider neighbourhood to distinguish shading from dark pigment.
+            self.surround = nn.Sequential(
+                nn.Conv2d(24, 16, 3, padding=1),
+                nn.SiLU(),
+                nn.Conv2d(16, 16, 3, padding=2, dilation=2),
+                nn.SiLU(),
+            )
+            self.net[4] = nn.Conv2d(40, 16, 3, padding=1)
 
     def forward(self, frames, target):
         # NHWC, float RGB in [0,1]. No instance buffer or trajectory input.
@@ -59,24 +74,37 @@ class Observer(nn.Module):
                 ).abs()
             )
         x = torch.cat(inputs, -1).permute(0, 3, 1, 2)
+        if self.context:
+            local = self.net[:4](x)
+            reduced = F.adaptive_avg_pool2d(local, (40, 40))
+            context = F.interpolate(self.surround(reduced), size=x.shape[-2:], mode="bilinear")
+            return self.net[4:](torch.cat([local, context], 1)).squeeze(1)
         return self.net(x).squeeze(1)
 
 
 def load_observer(path, device):
     state = torch.load(path, map_location="cpu", weights_only=True)
-    m = Observer(chroma=state["net.0.weight"].shape[1] == 9)
+    m = Observer(chroma=state["net.0.weight"].shape[1] == 9, context="surround.0.weight" in state)
     m.load_state_dict(state)
     return m.eval().to(device)
 
 
 @torch.no_grad()
-def synthetic(model, seed, count, size=80):
+def synthetic(model, seed, count, size=80, paired=False):
     rng = random.Random(seed)
     views = []
     labels = []
     targets = []
     for i in range(count):
         names = rng.sample(COLORS, 4)
+        index = 2 if i % 9 == 0 else i % 2
+        if paired:
+            cue = rng.choice(tuple(TWINS))
+            other = rng.choice([n for n in COLORS if n not in (cue, TWINS[cue])])
+            names = [TWINS[cue], other if i % 3 == 0 else cue, cue]
+            if rng.random() < 0.5:
+                names[:2] = reversed(names[:2])
+            index = names.index(cue)
         camera = Camera(
             (0.0, rng.uniform(0.8, 2.0), rng.uniform(5.5, 7.0)), (0.0, 0.6, 0), rng.uniform(39, 57)
         )
@@ -98,20 +126,31 @@ def synthetic(model, seed, count, size=80):
         light = (rng.uniform(-1.0, 1.0), rng.uniform(0.35, 0.8), rng.uniform(-0.2, 1.0))
         image, ids, _ = render(model, camera, bodies, size, light, fast=True)
         # A small share of genuinely absent targets.
-        index = 2 if i % 9 == 0 else i % 2
         views.append(image)
         labels.append((ids == index + 1).float())
         targets.append(rgb(names[index]))
     return torch.stack(views), torch.stack(labels), views[0].new_tensor(targets)
 
 
-def train(weights, out, device, steps, resume, chroma=False):
+def publish(temp, ckpt):
+    # Sync clients on Windows briefly lock the source or the previous snapshot.
+    for attempt in range(9):
+        try:
+            temp.replace(ckpt)
+            return
+        except PermissionError:
+            if attempt == 8:
+                raise
+            time.sleep(min(0.05 * 2**attempt, 1.0))
+
+
+def train(weights, out, device, steps, resume, chroma=False, context=False):
     if steps < 1:
         raise ValueError("steps must be positive")
     out.mkdir(parents=True, exist_ok=resume)
     torch.manual_seed(650)
     g = torch.Generator(device=device).manual_seed(65001)
-    model = Observer(chroma).to(device, memory_format=torch.channels_last)
+    model = Observer(chroma or context, context).to(device, memory_format=torch.channels_last)
     opt = torch.optim.AdamW(model.parameters(), lr=0.003)
     ckpt = out / "latest.pt"
     source = hashlib.sha256(weights.read_bytes()).hexdigest()
@@ -124,7 +163,12 @@ def train(weights, out, device, steps, resume, chroma=False):
         model.load_state_dict(state["model"])
         opt.load_state_dict(state["opt"])
         g.set_state(state["rng"])
-    images, labels, targets = synthetic(load_field(weights, device), 65002, 768)
+    field = load_field(weights, device)
+    data = synthetic(field, 65002, 768)
+    if context:
+        extra = synthetic(field, 65400, 768, paired=True)
+        data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
+    images, labels, targets = data
     print(
         "Training frames",
         len(images),
@@ -163,9 +207,11 @@ def train(weights, out, device, steps, resume, chroma=False):
                 ),
                 temp,
             )
-            temp.replace(ckpt)
+            publish(temp, ckpt)
             print(step, loss.item(), flush=True)
-    torch.save(model.state_dict(), out / "observer.pt")
+    temp = out / "observer.tmp"
+    torch.save(model.state_dict(), temp)
+    publish(temp, out / "observer.pt")
 
 
 if __name__ == "__main__":
@@ -176,5 +222,8 @@ if __name__ == "__main__":
     p.add_argument("--steps", type=int, default=2500)
     p.add_argument("--resume", action="store_true")
     p.add_argument("--chroma", action="store_true")
+    p.add_argument(
+        "--context", action="store_true", help="Train with wider context and hard negatives"
+    )
     torch.set_num_threads(4)
     train(**vars(p.parse_args()))

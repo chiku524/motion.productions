@@ -311,3 +311,53 @@ colour and decoded native 256 × 256 video. Inspect masks.mp4 and visibility.jso
 It segments each frame independently and can confuse similar colours or join
 two objects of one colour. Use it for review only. It cannot establish identity
 after occlusion or reliably reject a shot.
+
+## Fixed-camera passes through similar colours
+
+Purple and magenta have the same RGB proportions, as do teal and cyan. Light
+and surface orientation can therefore make their pixels indistinguishable.
+For **one moving subject in a static shot**, use the chroma model with
+`--fixed-pass`. It compares decoded frames against a temporal median and
+keeps changed regions within the predicted mask. The subject must vacate
+each pixel for most of the clip. The observer uses no scene metadata.
+
+White shows the mask. The amber cross shows a robust linear fit to the
+larger visible masks. The JSON keeps fit_xy and its supporting frame indices
+separate from the measured center_xy, which stays null below 12 pixels.
+The fit uses the whole clip, including frames after reappearance. It can
+abstain if support is weak. Use only for straight horizontal crossings,
+3–64 frames, fixed camera and constant lighting. Multiple moving objects,
+large shadows, panning or long stationary intervals can invalidate it.
+
+    python test_visibility.py
+    python observer.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/observer-context --context --steps 4000
+    python compare_visibility.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/observer-context/observer.pt paired --seed 65510
+    python compare_visibility.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt ../output/native-v03/observer-chroma/observer.pt ../output/native-v03/observer-context/observer.pt repeated --repeated
+    python observe.py ../output/native-v03/observer-chroma/observer.pt repeated/02.mp4 magenta example --device cpu --fixed-pass
+
+The experimental context CNN uses a wider receptive field and 768 extra
+paired examples (1,536 training frames in total). On seeds 65510–65513
+with 1,024 draws per group, paired still IoU rose from 60.78% to 72.17%
+and false alarms fell from 347 to 152 of 364 absent targets. But detections
+fell from 649 to 622 of 649. Random still IoU fell from 97.75% to 96.17%.
+Keep the chroma checkpoint as the general baseline.
+
+Each video group uses 12 different 256 × 256 shots. In review.mp4 the panels
+show input, chroma, context and chroma with fixed-pass filtering. The masks
+are compared with pre-encoding instance IDs (at least three of four subpixels).
+Visibility requires 12 reference pixels. Zero means hidden. Four tiny partials
+are excluded from the second group. A detection alone may cover the wrong object.
+
+| Scene | Method | Mean visible IoU | Detected | False alarms while hidden |
+|---|---|---:|---:|---:|
+| Similar colour, one blocker | Chroma | 21.55% | 252/252 | 132/132 |
+| Same shots | Context | 36.19% | 237/252 | 86/132 |
+| Same shots | Fixed pass | 88.76% | 252/252 | 2/132 |
+| Identical then similar colour, two blockers | Chroma | 2.47% | 268/268 | 208/208 |
+| Same shots | Context | 2.53% | 268/268 | 208/208 |
+| Same shots | Fixed pass | 82.16% | 268/268 | 0/208 |
+
+On hidden frames the fitted position differed from the projected object
+centre by 0.62 px on average in the first group and 0.29 px in the second.
+These are estimates under a constant velocity assumption. They do not
+demonstrate learned identity or direct observation behind opaque objects.
