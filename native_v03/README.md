@@ -165,3 +165,18 @@ v0.2 exported ten clips in 0.95 s and v0.3 in 12.70 s on the local GPU,
 including encoding and first-call overhead. v0.3 renders eight times the
 pixel samples, uses different staging and adds perspective. This test does
 not establish a general quality or per-pixel speed ranking.
+
+For a separate 12-shot camera stress set, run:
+
+```sh
+python holdout_camera.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/camera_holdout cuda
+```
+
+Seed 61528 varies the camera offset, distance, focal angle, light direction and
+depth separation. The camera translates parallel to the image plane. The
+independent projection for a sphere at horizontal offset X, forward distance Z
+and radius r predicts a silhouette centre offset f X Z / (Z² − r²). Across 768
+decoded horizontal positions, mean absolute error was 0.31 px and the maximum
+was 0.66 px. The nearer sphere travelled farther in all 12 shots. This test
+covers these two contrasting spheres, not general recognition. The committed
+checks use ordinary Python assertions, so run without optimisation flags.
