@@ -27,6 +27,16 @@ Remove "pausing from frame 13 to 20" to see the continuous version.
 For six matched comparisons, open output/native-v03/pause-validation/256x256/compare.mp4.
 Continuous travel is on the left and the pause is on the right.
 
+## Time a camera move
+
+    python native_v03/take.py "A small cyan ball stands directly behind a red cube on a stone floor with a truck right camera moving from frame 8 to 25" reveal
+
+The camera holds its opening position through frame 8 and reaches
+its final position on frame 25. Use the same syntax after a cut,
+for example "then cut to a dolly in camera at frame 26 moving from
+frame 27 to 32". For matched full-length and timed camera moves,
+open output/native-v03/camera-clock/256x256/compare.mp4.
+
 ## Estimate timing from video alone
 
     python native_v03/inspect_timing.py output/native-v03/semantic-mixed/shapes.pt output/native-v03/timing-validation/256x256/1-1/take.mp4 --device cpu

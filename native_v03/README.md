@@ -2443,3 +2443,25 @@ Six new pairs at three sizes preserved all 18 fixed-camera fits and
 reduced accepted moving or edited shots from seven of 18 to zero.
 The check can reject a static view if a shadow or subject covers the
 floor or the floor lacks texture. It cannot prove the camera was fixed.
+
+## Camera timing within each shot
+
+Append "moving from frame 8 to 25" to an orbit, dolly, truck or pan.
+After a cut, place it after the cut frame. Use one-based frame numbers
+within that shot. The camera uses smoothstep between the two endpoint
+poses and holds outside the interval. Untimed shots keep the original
+full-clip clock. The shutter uses the view at the frame centre for all
+subsamples. Motion blur now also supports moving cameras looking at
+stationary subjects. A fixed camera has no travel to time. Tracking
+follows the subject, so use subject timing for tracking shots.
+
+    python check_camera_timing.py ../../output/native-v03 new-camera-clock --resolution 256x256 512x288 832x480
+
+Each comparison shows continuous travel on the left and timed travel
+on the right. Six 32-frame pairs per size preserved subject and light
+states at every frame. Camera changes matched the selected intervals
+and cuts in all 18 timed takes, including repeat visits to a truck view.
+With the shorter truck move, the cyan ball was fully hidden on frames
+14–19 instead of 12–21 at all sizes. On the blurred orbit, mean decoded
+frame change over the first six frames fell from 4.06, 3.74 and 3.91
+to below 0.001 on the 0–255 scale. The underlying weights are unchanged.

@@ -48,7 +48,9 @@ ACTION = (
     + r")?)"
 )
 CAMERA = r"(?:an? )?(fixed|static|tracking|smooth tracking|orbit|arc|dolly in|dolly out|pan left|pan right|truck left|truck right|three[- ]quarter (?:left|right)) camera"
-CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)")
+MOVE = r"(?: moving from frame ([1-9][0-9]?) to ([1-9][0-9]?))?"
+MOVING_VIEWS = ("orbit", "pan ", "truck ", "dolly ")
+CUT = re.compile(CAMERA + r" at frame ([1-9][0-9]?)" + MOVE)
 GRAMMAR = re.compile(
     NOUN
     + r" (?:(slowly|quickly) )?"
@@ -64,6 +66,7 @@ GRAMMAR = re.compile(
     + r"|moving from (left|right|front|back) to (left|right|front|back)))?"
     + r"(?: with "
     + CAMERA
+    + MOVE
     + r")?"
 )
 
@@ -121,6 +124,35 @@ class Plan:
     environment: str | None = None
     discovery_names: tuple[str, ...] = ()
     pause: tuple[int, int] | None = None
+    camera_windows: tuple[tuple[int, int] | None, ...] = ()
+
+    def schedule(self):
+        if not self.cuts and not self.camera_windows:
+            return None
+        rows = []
+        for i, (start, mode) in enumerate(((1, self.camera), *self.cuts)):
+            row = dict(first_frame=start, camera=mode)
+            if self.camera_windows and self.camera_windows[i]:
+                row["move_frames"] = list(self.camera_windows[i])
+            rows.append(row)
+        return rows
+
+    def view_at(self, index):
+        """Choose one view at shutter centre and keep its own camera clock."""
+        if not self.cuts:
+            return self
+        i = sum(start <= index + 1 for start, _ in self.cuts)
+        mode = self.cuts[i - 1][1] if i else self.camera
+        window = self.camera_windows[i] if self.camera_windows else None
+        return replace(self, camera=mode, cuts=(), camera_windows=(window,) if window else ())
+
+    def camera_progress(self, frame):
+        if self.camera_windows and self.camera_windows[0]:
+            start, end = self.camera_windows[0]
+            t = min(1, max(0, (frame - (start - 1)) / (end - start)))
+        else:
+            t = frame / (self.frames - 1)
+        return t * t * (3 - 2 * t)
 
     def travel(self, frame):
         return travel_progress(frame, self.frames, self.easing, self.pause)
@@ -221,6 +253,8 @@ def parse(prompt, *, spin=False):
         source,
         dest,
         cam,
+        camera_start,
+        camera_end,
     ) = match.groups()
     if source and {source, dest} not in ({"left", "right"}, {"front", "back"}):
         raise ValueError("A light sweep requires opposite sides")
@@ -300,6 +334,7 @@ def parse(prompt, *, spin=False):
             raise ValueError("Pause for 2 to half the clip's frames, leaving travel at both ends")
         pause = (first, final)
     views = [(1, cam)]
+    windows = [(int(camera_start), int(camera_end)) if camera_start else None]
     for edit in edits:
         parsed = CUT.fullmatch(edit)
         if not parsed:
@@ -309,7 +344,15 @@ def parse(prompt, *, spin=False):
         if not views[-1][0] < frame <= frames or camera == views[-1][1]:
             raise ValueError("Each cut needs a later frame in this clip and a different camera")
         views.append((frame, camera))
-    for _, mode in views:
+        windows.append((int(parsed[3]), int(parsed[4])) if parsed[3] else None)
+    for i, (start_frame, mode) in enumerate(views):
+        if windows[i]:
+            a, b = windows[i]
+            last = views[i + 1][0] - 1 if i + 1 < len(views) else frames
+            if not start_frame <= a < b <= last:
+                raise ValueError("Camera movement must start and finish within its shot")
+            if not mode.startswith(MOVING_VIEWS):
+                raise ValueError("Time only orbit, pan, truck or dolly camera movement")
         if mode in ("tracking", "smooth tracking") and action.startswith("stands "):
             raise ValueError("A tracking shot needs a moving subject")
         if mode == "orbit" and action != "stands still":
@@ -354,6 +397,7 @@ def parse(prompt, *, spin=False):
             if word in DISCOVERIES
         ),
         pause,
+        tuple(windows) if any(windows) else (),
     )
 
 
@@ -417,8 +461,7 @@ def unframed(plan, controller=None, *, times=None):
             friction=friction,
         )
     for i in range(plan.frames) if times is None else times:
-        t = i / (plan.frames - 1)
-        u = t * t * (3 - 2 * t)
+        u = plan.camera_progress(i)
         t = plan.travel(i)
         objects = list(plan.objects)
         if states:
@@ -507,16 +550,13 @@ def timeline(plan, controller=None, *, aspect=1.0):
     if not plan.cuts:
         yield from single_view(plan, controller, aspect=aspect)
         return
-    scheduled = dict(plan.cuts)
     views = {}
-    camera = plan.camera
     for index in range(plan.frames):
-        camera = scheduled.get(index + 1, camera)
-        if camera not in views:
-            views[camera] = list(
-                single_view(replace(plan, camera=camera, cuts=()), controller, aspect=aspect)
-            )
-        yield views[camera][index]
+        view = plan.view_at(index)
+        key = (view.camera, view.camera_windows)
+        if key not in views:
+            views[key] = list(single_view(view, controller, aspect=aspect))
+        yield views[key][index]
 
 
 def single_view(plan, controller=None, *, aspect=1.0):
@@ -589,8 +629,10 @@ def metal_finishes(objects, reflection, roughness, shading):
 
 
 def validate_blur(plan):
-    if plan.action.startswith("stands"):
-        raise ValueError("Motion blur requires a moving subject")
+    if plan.action.startswith("stands") and not any(
+        mode.startswith(MOVING_VIEWS) for _, mode in ((1, plan.camera), *plan.cuts)
+    ):
+        raise ValueError("Motion blur requires a moving subject or camera")
 
 
 def shutter_samples(plan, index, cam, count=5, controller=None):
@@ -602,12 +644,8 @@ def shutter_samples(plan, index, cam, count=5, controller=None):
         raise IndexError(index)
     if index in (0, plan.frames - 1):
         return
-    mode = plan.camera
-    for start, view in plan.cuts:
-        if start <= index + 1:
-            mode = view
     times = [index + j / (2 * count) for j in range(-(count // 2), count // 2 + 1) if j]
-    poses = unframed(replace(plan, camera=mode, cuts=()), controller, times=times)
+    poses = unframed(plan.view_at(index), controller, times=times)
     for t, (view, objects) in zip(times, poses, strict=True):
         yield t, replace(view, fov=cam.fov), objects
 
@@ -829,13 +867,7 @@ def export(
                     else {}
                 ),
                 **(
-                    {
-                        "camera_schedule": [
-                            dict(first_frame=f, camera=c) for f, c in ((1, plan.camera), *plan.cuts)
-                        ]
-                    }
-                    if plan.cuts
-                    else {}
+                    {"camera_schedule": plan.schedule()} if plan.cuts or plan.camera_windows else {}
                 ),
                 **({"look": plan.look} if plan.look else {}),
                 **({"easing": plan.easing} if plan.easing != "linear" else {}),

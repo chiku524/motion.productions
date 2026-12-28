@@ -59,6 +59,8 @@ def check_plan(meta, plan, resolution, framing, controller=None):
         raise ValueError("Unexpected look or easing")
     if meta.get("pause_frames") != (list(plan.pause) if plan.pause else None):
         raise ValueError("Unexpected subject pause")
+    if meta.get("camera_schedule") != plan.schedule():
+        raise ValueError("Unexpected camera schedule")
     shots = timeline(plan, controller, aspect=w / h if framing == "fit" else 1)
     for i, (row, (cam, cast)) in enumerate(zip(meta["frames"], shots, strict=True)):
         expected = dict(
