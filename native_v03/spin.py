@@ -43,6 +43,17 @@ def measure(video, radius, device="cpu"):
     x, y, z = coordinates(h, radius, device).unbind(-1)
     k = len(x) // 2
     crop = video[:, h // 2 - k : h // 2 + k, w // 2 - k : w // 2 + k]
+    radians, peak = orientations(crop, x, y, z)
+    result = dict(min_correlation=peak.min().item(), motion="unknown")
+    if result["min_correlation"] < 0.5:
+        return result
+    return classify(np.unwrap(radians), radius, result)
+
+
+@torch.inference_mode()
+def orientations(crop, x, y, z):
+    """Estimate wrapped angles independently, including after a gap."""
+    device = x.device
     measured = features(torch.tensor(crop, device=device, dtype=torch.float32).mean(-1))
     # Contrast-normalized high frequencies suppress stain and broad illumination.
     angles = torch.arange(360, device=device).view(-1, 1, 1) * math.pi / 180
@@ -50,17 +61,20 @@ def measure(video, radius, device="cpu"):
     for a in angles.split(60):
         c, s = a.cos(), a.sin()
         q = torch.stack([x * c + y * s, y * c - x * s, z.expand(len(a), -1, -1)], -1)
-        scores.append(measured @ features(wood_grain(q).squeeze(-1)).T)
+        reference = wood_grain(q).squeeze(-1)
+        if reference.shape[1:] != crop.shape[1:3]:
+            reference = F.avg_pool2d(reference, 2)
+        scores.append(measured @ features(reference).T)
     correlation = torch.cat(scores, 1)
     peak, index = correlation.max(1)
-    result = dict(min_correlation=peak.min().item(), motion="unknown")
-    if result["min_correlation"] < 0.5:
-        return result
     # Sub-degree peak interpolation across the 0/360 seam.
-    i = torch.arange(n, device=device)
+    i = torch.arange(len(crop), device=device)
     left, right = correlation[i, (index - 1) % 360], correlation[i, (index + 1) % 360]
     shift = 0.5 * (right - left) / (2 * peak - left - right).clamp_min(1e-6)
-    radians = np.unwrap(np.deg2rad((index + shift).double().cpu().numpy()))
+    return np.deg2rad((index + shift).double().cpu().numpy()), peak.cpu().numpy()
+
+
+def classify(radians, radius, result):
     # Maximum scripted speed is just over 1 rad/frame for a quick small ball.
     if np.abs(np.diff(radians)).max() > 1.1:
         return result

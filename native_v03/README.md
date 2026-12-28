@@ -1068,3 +1068,38 @@ The worst frame missed by 1.034° or less and endpoint travel error stayed
 below 0.00218 world units. These tests reuse the same grain family at
 different speeds, lighting and colours. Occlusion, camera cuts, other
 textures and off-centre shots fall outside this calibration.
+
+## Rolling through occlusion
+
+Replace `passes` with `rolls` to rotate a sphere on the same path. For
+example, try “a medium red wooden ball rolls behind a large red wooden
+cube with a smooth start with a tracking camera”. The other objects may
+be any supported shape. Reverse travel, easing, two obstacles and camera
+cuts retain one continuous angle. Travel during hidden frames still
+counts. Add --texture for the learned pattern. Rotation remains scripted.
+
+```sh
+python check_roll_pass.py ../output/native-v03/edges2/geometry.pt wood/texture.pt paired
+```
+
+The test uses a calibrated pair tracking camera and the first sphere
+position and radius to predict a fixed crop. It measures orientation
+from decoded pixels by matching ideal grain averaged over four subrays.
+It scores against travel only after estimating the angles. Confidence
+below 0.65 produces no reading. A stricter 0.75 threshold missed six
+unobstructed frames in 24 development clips.
+
+On 24 new studio clips covering four prompts, two actions and all three
+sizes, the measured phase matched the expected phase to within 1.03°.
+The observer returned 561 readings across 768 frames, skipped all 96
+fully hidden frames and abstained on 111 partially visible frames.
+All frames with at least 98% of peak visibility were measured. Across
+18 gaps, the largest error in the change of angle from last confident
+reading to first return was 1.014° (0.796° for rolling alone).
+This tests phase modulo a full turn. Hidden rotations cannot be counted
+from the pixels alone. The general spin.py command still expects one
+centred sphere.
+
+In 576 additional raw frame pairs, removing the obstacles preserved
+the visible sphere's range exactly and RGB within 0.000001. This check
+used the fast solver without shadows and included two double passes.

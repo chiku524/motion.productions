@@ -36,7 +36,7 @@ CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
 NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,2}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
     r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves|rolls left|rolls right|rolls))"
-    r"|(passes behind|passes in front of|collides with|stands (?:directly )?(?:behind|in front of)) "
+    r"|((?:passes|rolls) (?:behind|in front of)|collides with|stands (?:directly )?(?:behind|in front of)) "
     + NOUN
     + r"(?: and (?:(behind|in front of) )?"
     + NOUN
@@ -160,7 +160,7 @@ def parse(prompt):
         )
         if not 0.12 <= fraction <= 0.9:
             raise ValueError("Use a rebound of 12 to 90 percent")
-    passing = action.startswith("passes")
+    passing = pair is not None and action.startswith(("passes", "rolls"))
     moving = action.startswith(("moves", "rolls"))
     collision = action == "collides with"
     posed = pair is not None and action.startswith("stands ")
@@ -192,7 +192,7 @@ def parse(prompt):
     if pair:
         objects.append(subject(2, m2, n2, default if collision or posed else 0.62))
         if passing:
-            relations = (action.removeprefix("passes "),)
+            relations = (action.split(" ", 1)[1],)
         if posed:
             relations = ("behind" if action.endswith("behind") else "in front of",)
         if m3:
@@ -200,7 +200,9 @@ def parse(prompt):
             relations += (second or relations[0],)
         if sum(o.material == "glass" for o in objects) > 1:
             raise ValueError("Only one glass object is supported")
-    if (action.startswith(("bounces", "rolls")) or action == "collides with") and any(
+    if action.startswith("rolls") and objects[0].shape != "sphere":
+        raise ValueError("Only spheres can roll")
+    if (action.startswith("bounces") or action == "collides with") and any(
         o.shape != "sphere" for o in objects
     ):
         raise ValueError("Dynamics require spherical bodies")
@@ -283,27 +285,29 @@ def unframed(plan, controller=None):
                 # Keep each subject on its own side unless alignment is explicit.
                 offset = 0 if "directly" in action else (2 * j - 1) * 1.12 * (6 - depth) / 6
                 objects[j] = replace(obj, center=(offset, obj.radius, depth))
-        elif action.startswith(("moves", "rolls")):
+        elif action.startswith(("moves", "rolls")) and not plan.relations:
             anchors = plan.anchors or (("left", "right") if direction == 1 else ("right", "left"))
             a, b = (CONTROLS["anchor_x"][k] for k in anchors)
             x = a + (b - a) * t
             roll = -(x - a) / radius if action.startswith("rolls") else None
             objects[0] = replace(objects[0], center=(x, radius, 0), roll=roll)
-        elif action.startswith("passes"):
+        elif plan.relations:
             sign = -1 if plan.anchors == ("right", "left") else 1
             if len(objects) == 2:
                 behind = plan.relations[0] == "behind"
                 dz = -0.7 if behind else 0.7
                 span = 1.9 if behind else 1.5
-                objects[0] = replace(objects[0], center=(sign * span * (2 * t - 1), radius, dz))
                 objects[1] = replace(objects[1], center=(0, objects[1].radius, -dz))
             else:
                 # Name order is encounter order, even when the direction reverses.
-                objects[0] = replace(objects[0], center=(sign * 3.6 * (2 * t - 1), radius, 0))
+                span, dz = 3.6, 0
                 for j, relation in enumerate(plan.relations, 1):
                     z = 1.42 if relation == "behind" else -1.42
                     x = sign * (2 * j - 3) * 1.45 * (6 - z) / 6
                     objects[j] = replace(objects[j], center=(x, objects[j].radius, z))
+            x = sign * span * (2 * t - 1)
+            roll = -(x + sign * span) / radius if action.startswith("rolls") else None
+            objects[0] = replace(objects[0], center=(x, radius, dz), roll=roll)
         target_y = 1.5 if action.startswith("bounces") else 0.58
         eye_y = target_y + 0.58
         if action.startswith("stands ") and plan.relations:

@@ -32,9 +32,28 @@ class RollingChecks(unittest.TestCase):
                 self.assertAlmostEqual(o.center[0] - start + o.radius * o.roll, 0)
                 self.assertEqual(o.center[1], o.radius)
 
+    def test_rolling_pass(self):
+        for prompt in (
+            "a small blue wooden sphere rolls behind a large cyan cube with a tracking camera",
+            "a red ball quickly rolls in front of a purple cone from right to left",
+            "a yellow ball slowly rolls behind a red cylinder and in front of a green cube with a smooth stop",
+            "a yellow ball rolls behind a blue cube and a blue cylinder then cut to a tracking camera at frame 14",
+        ):
+            frames = list(timeline(parse(prompt)))
+            slides = timeline(parse(prompt.replace("rolls", "passes")))
+            start = frames[0][1][0].center[0]
+            for (cam, cast), (other, control) in zip(frames, slides, strict=True):
+                self.assertEqual(cam, other)
+                self.assertEqual(cast[1:], control[1:])
+                ball = cast[0]
+                self.assertEqual(replace(ball, roll=None), control[0])
+                self.assertAlmostEqual(ball.center[0] - start + ball.radius * ball.roll, 0)
+
     def test_reject(self):
         for prompt in (
             "a red cube rolls right",
+            "a red cylinder rolls behind a green ball",
+            "a green ball rolls behind a blue cube from left to centre",
             "a green sphere rolls",
             "a green ball rolls left from right to centre",
         ):
