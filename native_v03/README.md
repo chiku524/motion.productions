@@ -620,6 +620,17 @@ or quickly to change the duration. The controls do not retime the light,
 independent camera paths, gravity or collisions. A tracking camera follows
 the retimed subject.
 
+Add "pausing from frame 13 to 20" after any easing and before stage
+or camera settings. Moves, passes and rolls support one pause of two
+frames to half the clip. Leave at least one frame at either end.
+The interval uses inclusive one-based frames. The subject slows to
+rest over up to three frames, holds through the full shutter interval,
+then accelerates again. Position and roll use the same clock.
+Travel outside the hold speeds up to preserve the shot duration.
+Light sweeps, cuts and independent camera moves keep their original
+timing. Smooth tracking may settle during the hold. Bounces and
+collisions reject pauses so their dynamics remain intact.
+
 With --infer-easing, the fixed-camera observer fits the four supported timing
 curves to the visible mask centres, selects the smallest capped residual and
 can abstain without enough support. The JSON motion_track records the selected
@@ -2372,3 +2383,18 @@ surface. These scores do not establish independent identity tracking.
 Each returns.mp4 shows decoded RGB, first-surface reference, ordinary
 temporal and extended predictions from left to right. See QUICKSTART.md
 for a frame-by-frame visibility review.
+
+## Matched pause comparison
+
+    python check_pause.py ../../output/native-v03 new-pauses --resolution 256x256 512x288 832x480
+
+Six 32-frame pairs per resolution covered a blurred wooden roll, a
+hidden sphere, moving light and camera, a circular roll, a cut during
+a pass and a reflective subject under smooth tracking. All 18 pairs
+preserved initial and final subject poses. Only the specified intervals
+repeated poses. The sphere behind the cube remained fully hidden for
+18 frames versus 12 at each size. In the blurred roll, mean absolute
+change between decoded frames during the requested interval fell from
+0.627, 0.350 and 0.357 to below 0.001 at each size on the 0–255 scale.
+The comparisons use the same weights on both sides. This is a scripted
+trajectory control. It does not teach the observer to infer a pause.

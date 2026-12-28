@@ -18,6 +18,15 @@ Use a new folder for each take. Add --buffers for instance IDs and range or
 --device cpu to run without a GPU. Use --framing square to keep the same lens
 across different output sizes. Otherwise the lens fits the output shape.
 
+## Pause a rolling subject
+
+    python native_v03/take.py "A red wooden sphere rolls right pausing from frame 13 to 20 on an oak floor" held-roll --motion-blur
+
+Both end frames are included. The sphere stops turning as it stops moving.
+Remove "pausing from frame 13 to 20" to see the continuous version.
+For six matched comparisons, open output/native-v03/pause-validation/256x256/compare.mp4.
+Continuous travel is on the left and the pause is on the right.
+
 ## Verify the kit
 
     python native_v03/verify_kit.py --tests --replay smoke

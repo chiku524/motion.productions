@@ -57,6 +57,7 @@ GRAMMAR = re.compile(
     + r"(?: with a (low|medium|high|[0-9]{1,3} percent) rebound)?"
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
     + r"(?: with a smooth (start and stop|start|stop))?"
+    + r"(?: pausing from frame ([1-9][0-9]?) to ([1-9][0-9]?))?"
     + r"(?: on (?:(?:an?|the) )?(oak|stone|slate) floor)?"
     + r"(?: with (studio|softbox|sunset|overcast|filled sunset|sunset-fill) reflections)?"
     + r"(?: under light (?:from the (left|right|centre|front|back|back left|back right)"
@@ -98,6 +99,27 @@ class Plan:
     floor: str | None = None
     environment: str | None = None
     discovery_names: tuple[str, ...] = ()
+    pause: tuple[int, int] | None = None
+
+    def travel(self, frame):
+        """Integrate a smooth speed ramp on either side of a subject hold."""
+        last = self.frames - 1
+        if self.pause is None:
+            return progress(frame / last, self.easing)
+        first, final = self.pause
+        # Cover the full half-frame shutter, including both end exposures.
+        left, right = first - 1.25, final - 0.75
+        ramp = min(3.0, left, last - right)
+
+        def distance(delta):
+            if delta >= ramp:
+                return delta - ramp / 2
+            x = max(0, delta) / ramp
+            return ramp * x**3 * (1 - 0.5 * x)
+
+        before = distance(left)
+        elapsed = before - distance(left - frame) + distance(frame - right)
+        return progress(elapsed / (before + distance(last - right)), self.easing)
 
     def stage_settings(self, floor=None, environment=None):
         """Resolve explicit options once, rejecting contradictory directions."""
@@ -187,6 +209,8 @@ def parse(prompt, *, spin=False):
         start,
         end,
         easing,
+        pause_first,
+        pause_final,
         floor,
         environment,
         side,
@@ -263,6 +287,14 @@ def parse(prompt, *, spin=False):
     ):
         raise ValueError("Dynamics require spherical bodies")
     frames = CONTROLS["frames"][pace or "normal"]
+    pause = None
+    if pause_first:
+        first, final = int(pause_first), int(pause_final)
+        if not (passing or moving):
+            raise ValueError("Pauses apply only to moves, passes and rolls")
+        if not 1 < first < final < frames or final - first + 1 > frames // 2:
+            raise ValueError("Pause for 2 to half the clip's frames, leaving travel at both ends")
+        pause = (first, final)
     views = [(1, cam)]
     for edit in edits:
         parsed = CUT.fullmatch(edit)
@@ -317,6 +349,7 @@ def parse(prompt, *, spin=False):
             for word in phrase.split()
             if word in DISCOVERIES
         ),
+        pause,
     )
 
 
@@ -382,7 +415,7 @@ def unframed(plan, controller=None, *, times=None):
     for i in range(plan.frames) if times is None else times:
         t = i / (plan.frames - 1)
         u = t * t * (3 - 2 * t)
-        t = progress(t, plan.easing)
+        t = plan.travel(i)
         objects = list(plan.objects)
         if states:
             objects = [
@@ -802,6 +835,7 @@ def export(
                 ),
                 **({"look": plan.look} if plan.look else {}),
                 **({"easing": plan.easing} if plan.easing != "linear" else {}),
+                **({"pause_frames": plan.pause} if plan.pause else {}),
                 **({"impact_frame": plan.impact} if plan.impact else {}),
                 **(
                     {
