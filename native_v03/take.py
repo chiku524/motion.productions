@@ -296,7 +296,7 @@ def take(
     return report
 
 
-if __name__ == "__main__":
+def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--compact-response",
@@ -329,5 +329,9 @@ if __name__ == "__main__":
         action="store_true",
         help="Reflect surrounding opaque objects on sharp metal",
     )
+    return p
+
+
+if __name__ == "__main__":
     torch.set_num_threads(4)
-    print(json.dumps(take(**vars(p.parse_args())), indent=2))
+    print(json.dumps(take(**vars(parser().parse_args())), indent=2))

@@ -26,12 +26,8 @@ path follows the first subject and the gold line shows focus.
     python native_v03/storyboard.py plan.html --prompt "A red wooden ball rolls right pausing from frame 10 to 15 under light moving from front to back from frame 6 to 25 with a pan right camera moving from frame 4 to 20"
 
 The draft uses 180 rows with the requested aspect ratio and simpler
-materials. It omits lens and motion blur. For the finished take, keep
-the MP4 and JSON files together and run the following after rendering.
-
-    python native_v03/storyboard.py finished.html --clip first-take/take.mp4
-
-For an example with decoded video, see output/native-v03/storyboard/recorded.html.
+materials. It omits lens and motion blur. For an example with decoded
+video, see output/native-v03/storyboard/recorded.html.
 Both HTML files work offline. They contain the prompt and images.
 
 ## Render a first take
@@ -45,6 +41,10 @@ Use a new folder for each take. Add --buffers for instance IDs and range or
 --device cpu to run without a GPU. Use --framing square to keep the same lens
 across different output sizes. Otherwise the lens fits the output shape.
 
+Keep the MP4 and JSON together to make a timeline for the finished take.
+
+    python native_v03/storyboard.py finished.html --clip first-take/take.mp4
+
 ## Pause a rolling subject
 
     python native_v03/take.py "A red wooden sphere rolls right pausing from frame 13 to 20 on an oak floor" held-roll --motion-blur
@@ -56,7 +56,7 @@ Continuous travel is on the left and the pause is on the right.
 
 ## Time a camera move
 
-    python native_v03/take.py "A small cyan ball stands directly behind a red cube on a stone floor with a truck right camera moving from frame 8 to 25" reveal
+    python native_v03/take.py "A small cyan ball stands directly behind a red cube on a stone floor with a truck right camera moving from frame 8 to 25" truck-reveal
 
 The camera holds its opening position through frame 8 and reaches
 its final position on frame 25. Use the same syntax after a cut,
