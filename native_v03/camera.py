@@ -6,7 +6,8 @@ import torch
 from torch.nn.functional import normalize
 from geometry import SHAPES, rotation
 from learn import PiecewiseField
-from materials import shader
+from materials import shader, studio
+from surface import fitted_hit, soft_visibility
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,9 @@ def intersect(model, entity, eye, direction):
     return mask, hi * entity.radius, p, normal
 
 
-def studio_floor(eye, direction, objects):
+def studio_floor(eye, direction, objects, model=None, key=None):
     # Intersect world-space floor; sky rays have an infinite range.
-    depth = -eye[1] / direction[..., 1].clamp_max(-1e-5)
+    depth = -eye[..., 1].clamp_min(0.0001) / direction[..., 1].clamp_max(-1e-5)
     p = eye + direction * depth[..., None]
     x, z = p[..., 0], p[..., 2]
     grid = torch.minimum((x - x.round()).abs(), (z - z.round()).abs())
@@ -90,6 +91,9 @@ def studio_floor(eye, direction, objects):
     floor = p.new_tensor([0.20, 0.24, 0.31]) + 0.07 * (1 - grid[..., None] / 0.022).clamp_min(0)
     for obj in objects:
         px, py, pz = obj.center
+        if model is not None:
+            floor = floor * soft_visibility(model, obj, p, key)
+            continue
         spread = max(0.05, py - obj.radius)
         r2 = ((x - px - 0.22 * spread) ** 2 + (z - pz + 0.12 * spread) ** 2) / (
             obj.radius + 0.18 * spread
@@ -99,28 +103,88 @@ def studio_floor(eye, direction, objects):
     return floor, depth.masked_fill(direction[..., 1] >= 0, torch.inf)
 
 
+def shade_surface(obj, world, p, n, d, key, response):
+    color = world.new_tensor(obj.color)
+    shade = shader if response is None else response.shade
+    lit = shade(obj.material, world, p, n, -d, key, color)
+    if obj.material in ("plastic", "rubber"):
+        lit = lit + 0.18 * color
+    elif obj.material == "wood":
+        lit = lit[..., :1] * (0.1 + 0.9 * color)
+    return lit
+
+
+def refract(ray, n, eta):
+    """Snell's law. The incident ray points into the surface and n faces it."""
+    cosine = -(ray * n).sum(-1, keepdim=True).clamp(-1, 0)
+    k = 1 - eta**2 * (1 - cosine.square())
+    direction = eta * ray + (eta * cosine - k.clamp_min(0).sqrt()) * n
+    return normalize(direction, dim=-1), k >= 0
+
+
+def glass_layer(model, obj, objects, entry, n, d, key, response):
+    inside, _ = refract(d, n, 1 / 1.5)
+    # The back face is the first hit when tracing back from beyond this convex body.
+    beyond = entry + 4 * obj.radius * inside
+    found, back_t, _, back_n = fitted_hit(model, obj, beyond, -inside)
+    exit_point = beyond - inside * back_t[..., None]
+    exit_ray, transmits = refract(inside, -back_n, 1.5)
+    others = [o for o in objects if o.identity != obj.identity]
+    through, depth = studio_floor(exit_point, exit_ray, others, model, key)
+    for other in others:
+        hit, t, p, normal = fitted_hit(model, other, exit_point, exit_ray)
+        closer = hit & (t < depth)
+        color = shade_surface(
+            other, exit_point + exit_ray * t[..., None], p, normal, exit_ray, key, response
+        )
+        through = torch.where(closer[..., None], color, through)
+        depth = torch.where(closer, t, depth)
+    path = (exit_point - entry).norm(dim=-1, keepdim=True)
+    tint = torch.exp(-0.48 * path * (1 - d.new_tensor(obj.color)))
+    facing = -(n * d).sum(-1, keepdim=True).clamp(-1, 0)
+    reflected = studio(d + 2 * facing * n)
+    fresnel = 0.04 + 0.96 * (1 - facing).pow(5)
+    # Total internal reflection uses the studio approximation, not recursive bounces.
+    fresnel = torch.where(found[..., None] & transmits, fresnel, 1.0)
+    shine = (n * normalize(key - d, dim=-1)).sum(-1, keepdim=True).clamp(0, 1).pow(140)
+    return torch.lerp(through * tint, reflected, fresnel) + 0.85 * shine
+
+
 @torch.inference_mode()
-def render(model, camera, objects, size=256, light=(-0.58, 0.79, 0.64)):
+def render(
+    model,
+    camera,
+    objects,
+    size=256,
+    light=(-0.58, 0.79, 0.64),
+    *,
+    response=None,
+    fast=False,
+    shadows=False,
+):
     if not isinstance(model, PiecewiseField):
         raise ValueError("Use the fitted piecewise checkpoint")
     if len({obj.identity for obj in objects}) != len(objects):
         raise ValueError("Duplicate object id")
+    glass_count = sum(obj.material == "glass" for obj in objects)
+    if glass_count > 1 or (glass_count and len(objects) > 1 and not fast):
+        raise ValueError("A glass pair requires the fitted solver and one opaque object")
     eye, d = camera.rays(size, next(model.parameters()).device)
     if camera.eye[1] <= 0:
         raise ValueError("Camera must be above the floor")
     key = normalize(eye.new_tensor(light), dim=0)
-    rgb, depth = studio_floor(eye, d, objects)
+    if shadows and light[1] <= 0:
+        raise ValueError("The key must be above the ground for shadows")
+    rgb, depth = studio_floor(eye, d, objects, model if shadows else None, key)
     ids = torch.zeros_like(depth, dtype=torch.long)
     for obj in objects:
-        mask, t, p, n = intersect(model, obj, eye, d)
+        mask, t, p, n = (fitted_hit if fast else intersect)(model, obj, eye, d)
         visible = mask & (t < depth)
-        color = eye.new_tensor(obj.color)
-        lit = shader(obj.material, eye + d * t[..., None], p, n, -d, key, color)
-        if obj.material in ("plastic", "rubber"):
-            lit = lit + 0.18 * color
-        elif obj.material == "wood":
-            # Preserve grain intensity while applying the requested stain.
-            lit = lit[..., :1] * (0.1 + 0.9 * color)
+        world = eye + d * t[..., None]
+        if fast and obj.material == "glass":
+            lit = glass_layer(model, obj, objects, world, n, d, key, response)
+        else:
+            lit = shade_surface(obj, world, p, n, d, key, response)
         rgb = torch.where(visible[..., None], lit, rgb)
         ids = torch.where(visible, obj.identity, ids)
         depth = torch.where(visible, t, depth)

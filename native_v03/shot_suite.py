@@ -88,11 +88,20 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--verify-only", action="store_true")
+    p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
+    p.add_argument("--response", type=Path)
     args = p.parse_args()
     torch.set_num_threads(4)
     if not args.verify_only:
         model = load_field(args.weights, args.device)
+        response = None
+        if args.response:
+            from appearance import load_response
+
+            response = load_response(args.response, args.device)
         for name, prompt in CASES.items():
-            export(model, prompt, args.out / (name + ".mp4"))
+            export(
+                model, prompt, args.out / (name + ".mp4"), quality=args.quality, response=response
+            )
             print(name, flush=True)
     check(args.out)

@@ -1,7 +1,7 @@
 """Additional deterministic stress set on novel camera distances, positions and lenses."""
 
 from pathlib import Path
-import sys
+import argparse
 import math
 import random
 import json
@@ -12,10 +12,15 @@ from camera import Camera, Object, render
 from learn import load_field
 
 
-def check(weights, out, device):
+def check(weights, out, device, seed=61528, studio_response=None):
     out.mkdir(exist_ok=True, parents=True)
-    rng = random.Random(61528)
+    rng = random.Random(seed)
     model = load_field(weights, device)
+    neural = None
+    if studio_response:
+        from appearance import load_response
+
+        neural = load_response(studio_response, device)
     rows = []
     contact = []
     for i in range(12):
@@ -35,7 +40,18 @@ def check(weights, out, device):
         for j in range(32):
             x = start * math.cos(math.pi * j / 31)
             cam = Camera((x, 1.0, z), (x, 1.0, 0.0), lens)
-            rgb, _, _ = render(model, cam, bodies, 256, light=(math.sin(i + 1), 0.8, 0.75))
+            rgb, _, _ = render(
+                model,
+                cam,
+                bodies,
+                512 if neural else 256,
+                light=(math.sin(i + 1), 0.8, 0.75),
+                fast=bool(neural),
+                shadows=bool(neural),
+                response=neural,
+            )
+            if neural:
+                rgb = rgb.view(256, 2, 256, 2, 3).mean((1, 3))
             frames.append(rgb)
             row = []
             for b in bodies:
@@ -89,4 +105,11 @@ def check(weights, out, device):
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("weights", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("device")
+    parser.add_argument("--seed", type=int, default=61528)
+    parser.add_argument("--studio-response", type=Path)
+    torch.set_num_threads(4)
+    check(**vars(parser.parse_args()))

@@ -12,6 +12,7 @@ import torch
 from camera import Camera, Object, render
 from learn import load_field
 from motion import Ball, simulate
+from surface import valid_fit
 
 PALETTE = json.loads(
     (Path(__file__).resolve().parents[1] / "native_v02" / "primaries.json").read_text()
@@ -71,8 +72,8 @@ def parse(prompt):
     objects = [subject(1, m1, n1)]
     if pair:
         objects.append(subject(2, m2, n2))
-        if any(o.material == "glass" for o in objects):
-            raise ValueError("The glass preview requires a single object")
+        if all(o.material == "glass" for o in objects):
+            raise ValueError("Only one glass object is supported")
     action = pair or single
     if (action.startswith("bounces") or action == "collides with") and any(
         o.shape != "sphere" for o in objects
@@ -169,25 +170,56 @@ def timeline(plan):
         yield replace(cam, fov=lens), objects
 
 
-def export(model, prompt, out):
+def export(model, prompt, out, *, response=None, quality="baseline"):
     plan = parse(prompt)
+    if quality not in ("baseline", "fast", "studio"):
+        raise ValueError("Expected baseline, fast or studio")
+    if (
+        quality == "baseline"
+        and len(plan.objects) > 1
+        and any(o.material == "glass" for o in plan.objects)
+    ):
+        raise ValueError("Use --quality fast or studio for a glass pair")
+    if quality != "baseline":
+        valid_fit(model)
+    factor = 2 if quality == "studio" else 1
     frames = []
     metadata = []
     for cam, objects in timeline(plan):
-        rgb, ids, _ = render(model, cam, objects, light=plan.light)
+        rgb, ids, _ = render(
+            model,
+            cam,
+            objects,
+            size=256 * factor,
+            light=plan.light,
+            response=response,
+            fast=quality != "baseline",
+            shadows=quality == "studio",
+        )
+        if factor > 1:
+            rgb = rgb.view(256, factor, 256, factor, 3).mean((1, 3))
         frames.append(rgb)
         metadata.append(
             dict(
                 camera=asdict(cam),
                 objects=[asdict(o) for o in objects],
-                visible_pixels=[int((ids == o.identity).sum()) for o in objects],
+                visible_pixels=[round(int((ids == o.identity).sum()) / factor**2) for o in objects],
             )
         )
     out.parent.mkdir(exist_ok=True, parents=True)
     video = torch.stack(frames).mul(255).round().byte().cpu().numpy()
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
     out.with_suffix(".json").write_text(
-        json.dumps(dict(prompt=prompt, frames=metadata, light=plan.light), indent=2)
+        json.dumps(
+            dict(
+                prompt=prompt,
+                frames=metadata,
+                light=plan.light,
+                neural_response=response is not None,
+                quality=quality,
+            ),
+            indent=2,
+        )
     )
 
 
@@ -196,9 +228,22 @@ if __name__ == "__main__":
     p.add_argument("weights", type=Path)
     p.add_argument("output", type=Path)
     p.add_argument("prompt")
+    p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
+    p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
     if args.output.suffix.lower() != ".mp4":
         p.error("Use an MP4 destination")
     torch.set_num_threads(4)
-    export(load_field(args.weights, args.device), args.prompt, args.output)
+    response = None
+    if args.response:
+        from appearance import load_response
+
+        response = load_response(args.response, args.device)
+    export(
+        load_field(args.weights, args.device),
+        args.prompt,
+        args.output,
+        response=response,
+        quality=args.quality,
+    )

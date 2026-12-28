@@ -113,8 +113,8 @@ camera direction. Articles are optional. Use one of the 16 registry colours
 from native_v02/primaries.json, an optional material and sphere (or ball),
 cube, cylinder or cone. The material can precede or follow the colour. Use
 rubber (matte), plastic (glossy, default), wood (wooden), metal (metallic)
-or glass. Wood uses a coloured stain. Glass is a single-object preview with
-approximate studio transmission, not a refractive scene simulation.
+or glass. Wood uses a coloured stain. Baseline glass is a single-object preview.
+Use fast or studio for transmission through one glass object in a pair.
 
 * Actions: stands still, moves left/right, bounces left/right, passes behind,
   passes in front of, collides with. The last three need another noun phrase.
@@ -180,3 +180,79 @@ decoded horizontal positions, mean absolute error was 0.31 px and the maximum
 was 0.66 px. The nearer sphere travelled farther in all 12 shots. This test
 covers these two contrasting spheres, not general recognition. The committed
 checks use ordinary Python assertions, so run without optimisation flags.
+
+## Optional learned appearance and studio quality
+
+All paths below are relative to native_v03. Use fresh training and export
+destinations if a previous result already exists. The geometry checkpoint
+must be a fitted piecewise model from the edges2 run, not the earlier MLP.
+
+```sh
+python appearance.py ../output/native-v03/appearance --steps 6000
+python check_response.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt
+python compare_appearance.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance
+python check_surface.py ../output/native-v03/edges2/geometry.pt
+python compare_surface.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt sampling.json
+python direct.py ../output/native-v03/edges2/geometry.pt glass.mp4 "A red ball passes behind a cyan glass cube under light from the left." --quality studio --response ../output/native-v03/appearance/response.pt
+```
+
+direct.py, shot_suite.py and compare_motion.py accept --quality and --response.
+Omit --response to retain procedural shading. Baseline remains the default
+for replay. Use --quality fast for interactive rendering and --quality studio
+for final previews. Neither setting requires the optional neural weights.
+
+* Fast intersects rays directly with the fitted scales and offsets, including
+  the learned cone slope and base. It replaces iterative root finding for these
+  four primitives only. CPU tests compare depths and silhouettes for 32 poses.
+* Studio adds a 13-direction disk light for floor shadows and averages a 2 × 2
+  grid per pixel. It keeps the camera still within each frame and never blends
+  frames. Visible pixel counts in sidecars are rounded from sample coverage.
+* Fast and studio trace glass entry and exit with refractive index 1.5, tint
+  along the path and trace to the floor or an opaque neighbour. IDs indicate
+  the first surface, even when an object is visible through it. Reflection and
+  total internal reflection use the studio map. No caustics, recursive bounces
+  or multiple glass bodies. Shadows affect the floor only.
+
+### What the appearance network learns
+
+The 3,228-parameter network learns angular response from 6,000 batches of
+4,096 randomly sampled normals, views, lights and colours. It predicts four
+coefficients per material for constant, base, studio reflection and tinted
+reflection terms. It uses a hand-specified reflection map and angular features.
+Targets are the project's synthetic shader, without photographs, Wan weights
+or network access. Wood and glass keep their procedural shaders. The network
+is a research option for future calibration. The analytic teacher remains
+faster and exact for its own synthetic task. To recover interrupted training
+repeat the command with --resume on the original device using the same step
+count. A 520-step interruption test reproduced uninterrupted weights exactly.
+
+| Finish | Initial sample MAE | Reloaded sample MAE | Rendered foreground MAE | Frame-change MAE |
+| --- | ---: | ---: | ---: | ---: |
+| Rubber | .1710 | .00055 | .00068 | .00081 |
+| Plastic | .3406 | .00105 | .00101 | .00132 |
+| Metal | .6449 | .00066 | .00063 | .00086 |
+
+Samples use 65,536 held-out directions and colours before display clamping.
+Rendered errors compare 384 frames (three finishes × four shapes × 32 views)
+before video encoding. Frame-change MAE compares RGB differences over adjacent
+frames on their shared visible foreground. In response.mp4, the reference
+is on the left, the learned response in the middle and absolute error at
+32× gain on the right. The scores measure imitation of the shader only.
+
+### Sampling and speed
+
+On the local RTX 5060 Ti the mean render time across 128 frames was 28.43 ms
+for the iterative baseline, 3.93 ms for fast, 6.72 ms for studio and 8.11 ms
+for studio with neural shading. Those numbers exclude encoding. The comparison
+uses a warm-up and GPU synchronisation. On moving 128-pixel silhouettes, the
+2 × 2 grid reduced mean edge coverage error from .246–.317 to .078–.153 versus
+a 4 × 4 reference. Errors in coverage changes fell from .269–.294 to .085–.140.
+This measures silhouette sampling, not full-scene temporal consistency.
+
+All 12 original integration shots and all ten paired actions passed in studio
+with learned response. The ten v0.3 exports took 3.59 s versus 12.70 s in the
+earlier baseline run. On the original 12-camera stress set the mean horizontal
+position error was .32 px versus .31 px previously. On a separate 12-shot set
+(seed 63823) it was .31 px with .73 px maximum. Replay the latter by adding
+--seed 63823 --studio-response ../output/native-v03/appearance/response.pt to
+the holdout_camera.py command, using a separate output folder.

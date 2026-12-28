@@ -41,7 +41,7 @@ class LanguageChecks(unittest.TestCase):
             "a red ball bounces away",
             "yellow blue cube moves left",
             "a clear yellow ball moves right",
-            "a red ball passes behind blue glass cube",
+            "a red glass ball passes behind blue glass cube",
             "a red ball moves right with an orbit camera",
         ):
             with self.assertRaises(ValueError):

@@ -88,23 +88,27 @@ def score(video, action):
     return facts
 
 
-def run(old, new, out, device):
+def run(old, new, out, device, quality="baseline", response=None):
     out.mkdir(parents=True, exist_ok=True)
     baseline = earlier.load(old, device)
     model = load_field(new, device)
+    if response:
+        from appearance import load_response
+
+        response = load_response(response, device)
     report = []
     reel = []
     for light in ["left", "right"]:
         for i, action in enumerate(ACTIONS):
             prompt = f"A glossy red ball {action} under light from the {light}."
-            row = {"prompt": prompt}
+            row = {"prompt": prompt, "quality": quality, "neural_response": response is not None}
             for version in ["v02", "v03"]:
                 path = out / f"{light}-{i}-{version}.mp4"
                 start = time.monotonic()
                 if version == "v02":
                     earlier.save(path, earlier.compose(baseline, earlier.parse(prompt))[0])
                 else:
-                    direct.export(model, prompt, path)
+                    direct.export(model, prompt, path, quality=quality, response=response)
                 elapsed = time.monotonic() - start
                 video = np.asarray(io.mimread(path))
                 expected = (16, 128, 128, 3) if version == "v02" else (32, 256, 256, 3)
@@ -126,6 +130,8 @@ if __name__ == "__main__":
     p.add_argument("old", type=Path)
     p.add_argument("new", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
+    p.add_argument("--response", type=Path)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     torch.set_num_threads(4)
     run(**vars(p.parse_args()))
