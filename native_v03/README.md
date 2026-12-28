@@ -1884,3 +1884,58 @@ from 66.42 to 12.74 pixels per frame squared, with a maximum subject
 offset of 39.66 pixels. For the 512×288 eased move, peak jerk slightly
 increased from 0.050 to 0.054 pixels per frame cubed. Prefer ordinary
 tracking for constant-speed travel and tests needing centred crops.
+
+## Recognizing visible shapes from decoded RGB
+
+The separate shape observer predicts one of five labels per pixel.
+It reads the video without prompt text, camera information, colour
+queries, depth or instance buffers. Use it to check what is visible
+in an opaque native shot. It does not count individual objects, assign
+identities or reconstruct the hidden portions of occluded objects.
+The existing renderer and its trained weights stay unchanged.
+
+Both observers started from random weights and trained for 5,000
+updates on 3,072 synthetic views from the existing native renderer.
+We used the same random layouts, camera poses, lighting and materials.
+The pilot has 113,385 parameters and directly predicts five classes.
+The second model has 227,941 parameters. It learns a foreground mask,
+then classifies its soft silhouette into four shapes. This limits
+the effect of grain and reflections on shape recognition. The second
+model also uses group normalization, a foreground overlap loss and
+the most frequent instance per 2×2 block when downsampling labels.
+The comparison measures all these changes together.
+
+    python shape_net.py weights experiment-pilot --pilot
+    python shape_net.py weights experiment-stage
+    python test_shapes.py
+    python check_shapes.py weights validation --resolution 256x256 512x288 832x480
+
+In the archive, weights means output/native-v03, containing both
+semantic-pilot and semantic-stage. Each training command expects a new
+destination. After an interruption repeat it with --resume, the same
+step count, device, training inputs and model option. The latest.pt
+snapshot saves the model, optimizer and sampling state every 250
+steps. In a short CPU test both resumed models reproduced all tensors
+of their uninterrupted counterparts.
+
+We selected 96 rows for inference after comparing four settings on
+54 development clips. The observer preserves the aspect ratio up to
+rounding the analysis width to a multiple of eight. Scores below use
+12 further shot descriptions rendered at each size. Each clip has 32
+frames. For each class we pooled the pixel intersection and union
+across all shots at a resolution, then averaged the four foreground
+IoUs equally. Background is excluded from that average.
+
+| Size | Pilot | Two stages | Sphere | Cube | Cylinder | Cone |
+|---|---:|---:|---:|---:|---:|---:|
+| 256×256 | 44.78% | 90.64% | 87.30% | 94.91% | 86.44% | 93.90% |
+| 512×288 | 44.80% | 84.29% | 82.88% | 87.63% | 73.47% | 93.16% |
+| 832×480 | 44.98% | 87.85% | 86.60% | 91.72% | 79.22% | 93.87% |
+
+The four right columns describe the second model. Individual shots
+can be much worse. The small red wooden ball behind a red cube scored
+0.18 IoU at 512×288, and the small teal cylinder scored 0.41 at
+832×480. Treat predictions as experimental diagnostics. Continue
+using the renderer buffers for exact labels. The included comparison
+video shows input and reference on top, pilot and two-stage estimates
+below. These results cover synthetic scenes only.

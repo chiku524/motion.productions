@@ -15,6 +15,15 @@ ARTIFACTS = {
 }
 for name in (
     "edges2/geometry.pt",
+    "semantic-pilot/shapes.pt",
+    "semantic-pilot/config.json",
+    "semantic-stage/shapes.pt",
+    "semantic-stage/config.json",
+    "shape-validation/256x256/metrics.json",
+    "shape-validation/512x288/metrics.json",
+    "shape-validation/832x480/metrics.json",
+    "shape-validation/256x256/compare.mp4",
+    "semantic-hold/256x256/8/take.mp4",
     "steady/layouts.json",
     "steady/256x256/results.json",
     "steady/512x288/results.json",

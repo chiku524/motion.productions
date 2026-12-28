@@ -227,3 +227,15 @@ collision. Omit --spin for the original sliding solver.
 The camera anticipates the bounce, letting the ball move slightly away
 from centre. For tighter centring, change “smooth tracking” to “tracking”.
 Compare both views in output/native-v03/steady/512x288/pairs.mp4.
+
+## Identify visible shapes from the video
+
+    python native_v03/inspect_shapes.py output/native-v03/semantic-stage/shapes.pt output/native-v03/semantic-hold/256x256/8/take.mp4 shapes
+
+Open shapes/shapes.mp4 to compare the red wooden ball and cube with
+the predicted shapes. Turquoise marks spheres, orange marks cubes,
+pink marks cylinders and violet marks cones. Dark blue is background.
+The colours show shape classes regardless of the paint or material.
+The original labels are in shapes/shapes.npz. The JSON file lists
+the palette and pixel totals per frame. Objects of the same shape
+share a label, so the totals cannot tell you how many there are.
