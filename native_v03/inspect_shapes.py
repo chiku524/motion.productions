@@ -16,14 +16,16 @@ PALETTE = np.array(
 )
 
 
-def inspect(weights, clip, out, device):
+def inspect(weights, clip, out, device, temporal=False, cut=()):
+    if cut and not temporal:
+        raise ValueError("Use --cut with --temporal")
     net = load_shapes(weights, device)
     out.mkdir(parents=True)
     batches = []
     pending = []
 
     def emit(writer):
-        batch = classify(net, np.stack(pending))
+        batch = classify(net, np.stack(pending), temporal=temporal, cuts=cut)
         batches.append(batch)
         for frame, labels in zip(pending, batch, strict=True):
             writer.append_data(np.hstack([frame, PALETTE[labels]]))
@@ -41,7 +43,7 @@ def inspect(weights, clip, out, device):
                 ):
                     raise ValueError("Expected at most 64 native RGB frames")
                 pending.append(frame)
-                if len(pending) == 8:
+                if not temporal and len(pending) == 8:
                     emit(writer)
             if pending:
                 emit(writer)
@@ -56,6 +58,7 @@ def inspect(weights, clip, out, device):
         classes=CLASSES,
         colours=PALETTE.tolist(),
         fps=fps,
+        **(dict(temporal=True, cuts=sorted(set(cut))) if temporal else {}),
         pixels=[np.bincount(f.ravel(), minlength=len(CLASSES)).tolist() for f in labels],
     )
     (out / "shapes.json").write_text(json.dumps(report, indent=2))
@@ -66,5 +69,15 @@ if __name__ == "__main__":
     for name in ("weights", "clip", "out"):
         p.add_argument(name, type=Path)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument(
+        "--temporal", action="store_true", help="Pool shape evidence over neighbouring frames"
+    )
+    p.add_argument(
+        "--cut",
+        type=int,
+        action="append",
+        default=[],
+        help="One-based frame starting a new view, repeat for each cut",
+    )
     torch.set_num_threads(4)
     inspect(**vars(p.parse_args()))

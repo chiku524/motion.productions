@@ -255,20 +255,46 @@ def load_shapes(path, device):
 
 
 @torch.inference_mode()
-def classify(net, video):
+def classify(net, video, *, temporal=False, cuts=()):
     """Estimate semantic labels from a short batch of decoded RGB frames."""
     if video.ndim != 4 or video.shape[-1] != 3 or video.dtype != np.uint8 or not len(video):
         raise ValueError("Expected nonempty 8-bit RGB frames")
     _, h, w, _ = video.shape
-    x = (
-        torch.tensor(video, device=next(net.parameters()).device, dtype=torch.float32).permute(
-            0, 3, 1, 2
-        )
-        / 255
-    )
-    scaled = F.interpolate(x, size=(96, max(8, 8 * round(12 * w / h))), mode="area")
-    scores = F.interpolate(net(scaled), size=(h, w), mode="bilinear")
-    return scores.argmax(1).byte().cpu().numpy()
+    if not temporal and cuts:
+        raise ValueError("Cuts apply to temporal analysis only")
+    if temporal and (len(video) > 64 or any(not 2 <= cut <= len(video) for cut in cuts)):
+        raise ValueError("Use at most 64 frames and one-based cuts inside the clip")
+    device = next(net.parameters()).device
+
+    def resize(part):
+        x = torch.tensor(part, device=device, dtype=torch.float32).permute(0, 3, 1, 2) / 255
+        return F.interpolate(x, size=(96, max(8, 8 * round(12 * w / h))), mode="area")
+
+    x = torch.cat([resize(video[i : i + 8]) for i in range(0, len(video), 8)])
+    scores = torch.cat([net(batch) for batch in x.split(8)])
+    votes = None
+    if temporal:
+        boundaries = [0] + sorted(set(i - 1 for i in cuts)) + [len(video)]
+        votes = torch.cat([pool(scores[a:b], x[a:b]) for a, b in zip(boundaries, boundaries[1:])])
+    output = []
+    for i in range(0, len(video), 8):
+        labels = F.interpolate(scores[i : i + 8], size=(h, w), mode="bilinear").argmax(1)
+        if temporal:
+            candidate = F.interpolate(votes[i : i + 8], size=(h, w), mode="bilinear").argmax(1) + 1
+            labels = torch.where(labels != 0, candidate, labels)
+        output.append(labels.byte().cpu().numpy())
+    return np.concatenate(output)
+
+
+def pool(scores, x):
+    """Vote only on foreground type. Weight nearby frames by colour agreement."""
+    evidence = scores.softmax(1)[:, 1:]
+    total = evidence.clone()
+    for d in range(1, min(9, len(x))):
+        weight = (1 - d / 9) * torch.exp(-12 * (x[d:] - x[:-d]).abs().mean(1, keepdim=True))
+        total[:-d] += evidence[d:] * weight
+        total[d:] += evidence[:-d] * weight
+    return total
 
 
 if __name__ == "__main__":

@@ -1939,3 +1939,40 @@ can be much worse. The small red wooden ball behind a red cube scored
 using the renderer buffers for exact labels. The included comparison
 video shows input and reference on top, pilot and two-stage estimates
 below. These results cover synthetic scenes only.
+
+## Reducing shape label changes across frames
+
+Use inspect_shapes.py --temporal with the two-stage checkpoint for
+short native shots. It uses up to eight earlier and eight later frames.
+Nearby frames with similar local RGB have more influence. It changes
+the class vote only where the current frame predicts foreground.
+The algorithm uses screen positions without optical flow. Same-colour
+objects crossing one another can still borrow the wrong label.
+Give it the first frame of each new shot with --cut, counting from one.
+It cannot infer the edit list. Single-frame analysis remains the default.
+
+A separate model trained with boundary labels and 1,536 additional
+overlap examples reduced mean foreground IoU on both development sets
+at every size. We retained the two-stage model and compared temporal
+windows of two, four and eight frames on each side, with and without
+colour weighting. The eight-frame colour-weighted option improved
+foreground IoU across all six development comparisons.
+
+    python check_temporal.py weights held --resolution 256x256 512x288 832x480
+
+The held-out test uses 12 further prompts per size including two
+camera edits. The change rate counts predicted label changes at screen
+pixels whose ground-truth foreground class stayed the same between
+adjacent frames. It includes switches to and from background. A stable
+wrong answer also scores well on this measure, so review both columns.
+
+| Size | Mean foreground IoU before → after | Change rate before → after |
+|---|---:|---:|
+| 256×256 | 85.72% → 88.04% | 5.34% → 3.29% |
+| 512×288 | 86.91% → 89.74% | 5.79% → 3.02% |
+| 832×480 | 86.63% → 88.90% | 4.83% → 2.87% |
+
+All 1,152 frames preserved the original predicted foreground mask.
+The comparison video shows the source and reference above the
+single-frame and temporal labels. Use the numerical label arrays
+for analysis as the preview compresses boundaries.

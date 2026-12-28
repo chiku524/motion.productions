@@ -239,3 +239,11 @@ The colours show shape classes regardless of the paint or material.
 The original labels are in shapes/shapes.npz. The JSON file lists
 the palette and pixel totals per frame. Objects of the same shape
 share a label, so the totals cannot tell you how many there are.
+
+To reduce label changes across adjacent frames, try this edited shot.
+
+    python native_v03/inspect_shapes.py output/native-v03/semantic-stage/shapes.pt output/native-v03/temporal-held/256x256/8/take.mp4 steady-labels --temporal --cut 14
+
+Frame 14 starts the tracking view. Repeat --cut for each new view.
+Omit --cut for a continuous shot. This option revises the type of
+visible shapes and preserves each frame's foreground mask.

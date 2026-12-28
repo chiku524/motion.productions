@@ -11,6 +11,33 @@ import shape_net as sn
 
 
 class ShapeTests(unittest.TestCase):
+    def test_temporal_cut(self):
+        model = sn.Shapes().eval()
+        video = np.random.default_rng(120).integers(0, 256, (16, 48, 64, 3), dtype=np.uint8)
+        baseline = sn.classify(model, video)
+        joined = sn.classify(model, video, temporal=True, cuts=[9])
+        separate = np.concatenate(
+            [sn.classify(model, part, temporal=True) for part in np.split(video, 2)]
+        )
+        np.testing.assert_array_equal(joined, separate)
+        np.testing.assert_array_equal(joined == 0, baseline == 0)
+        for cuts in ([0], [1], [17]):
+            with self.assertRaises(ValueError):
+                sn.classify(model, video, temporal=True, cuts=cuts)
+        with self.assertRaises(ValueError):
+            sn.classify(model, video, cuts=[9])
+
+    def test_temporal_vote(self):
+        # A single inconsistent classification can be corrected. A large
+        # colour change should prevent neighbouring pixels overriding it.
+        x = torch.zeros(7, 3, 1, 1)
+        logits = torch.zeros(7, 5, 1, 1)
+        logits[:, 1] = 10
+        logits[3, 2] = 20
+        self.assertEqual(int(sn.pool(logits, x)[3].argmax()), 0)
+        x[3] = 1
+        self.assertEqual(int(sn.pool(logits, x)[3].argmax()), 1)
+
     def test_rgb(self):
         for cls in (sn.Shapes, sn.Pilot):
             net = cls().eval()
