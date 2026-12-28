@@ -29,6 +29,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
 ## What to review
 
+- For the newer opaque material model use --response
+  output/native-v03/relight-632-components/response.pt in place of the original
+  response path. See output/native-v03/relight-test-88139/review.mp4 for the
+  shader reference, RGB training, component training and their two errors
+  amplified 64 times. The differences at display brightness are small.
 - output/native-v03/shadow-final-256/comparison.mp4 shows floor shadows,
   then shadows between objects, then the darkening amplified four times
   from left to right. Add --object-shadows to the studio command above to

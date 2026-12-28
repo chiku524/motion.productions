@@ -50,6 +50,7 @@ def cpu_checks():
         ("native_v03/check_surface.py", geometry),
         ("native_v03/check_studio.py", geometry),
         ("native_v03/check_response.py", geometry, WEIGHTS / "appearance/response.pt"),
+        ("native_v03/check_response.py", geometry, WEIGHTS / "relight-632-components/response.pt"),
         ("native_v03/check_direct.py",),
         ("native_v03/check_composition.py",),
         ("native_v03/check_rebound.py", "--controller", WEIGHTS / "rebound-timing/controller.pt"),

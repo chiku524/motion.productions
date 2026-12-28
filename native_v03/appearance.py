@@ -10,6 +10,7 @@ from torch.nn.functional import normalize
 from materials import shader, studio
 
 OPAQUE = ("rubber", "plastic", "metal")
+CHECKPOINT_INTERVAL = 500
 
 
 def dot(a, b):
@@ -29,14 +30,17 @@ class Response(nn.Module):
             nn.Linear(48, 4 * len(OPAQUE)),
         )
 
-    def forward(self, normal, eye, light, base):
+    def coefficients(self, normal, eye, light):
         diffuse = dot(normal, light)
         facing = dot(normal, eye)
         half = dot(normal, normalize(light + eye, dim=-1))
-        reflected = studio(2 * normal * facing - eye)
         # Multiscale angular features resolve narrow lobes without prescribing their strengths.
         features = torch.cat([diffuse, facing, half, half.pow(16), half.pow(64)], -1)
-        coeff = self.net(features).unflatten(-1, (len(OPAQUE), 4))
+        return self.net(features).unflatten(-1, (len(OPAQUE), 4))
+
+    def forward(self, normal, eye, light, base, environment=studio):
+        reflected = environment(2 * normal * dot(normal, eye) - eye)
+        coeff = self.coefficients(normal, eye, light)
         a, b, c, d = coeff.split(1, -1)
         return a + b * base.unsqueeze(-2) + (c + d * base.unsqueeze(-2)) * reflected.unsqueeze(-2)
 
@@ -85,18 +89,39 @@ def evaluate(model, device):
     }
 
 
-def train(out, device, steps, resume):
+def targets(normal, eye, light):
+    """Exact synthetic contributions in the order constant, base, reflection, tinted reflection."""
+    half = dot(normal, normalize(light + eye, dim=-1))
+    zero = torch.zeros_like(half)
+    one = torch.ones_like(half)
+    matte = 0.14 + 0.82 * dot(normal, light)
+    fresnel = 0.04 + 0.96 * (1 - dot(normal, eye)) ** 5
+    return torch.stack(
+        [
+            torch.cat([0.035 * half**10, matte, zero, zero], -1),
+            torch.cat([0.72 * half**80, matte, 0.42 * fresnel, zero], -1),
+            torch.cat([0.58 * half**55, zero, 0.4 * one, 0.6 * one], -1),
+        ],
+        -2,
+    )
+
+
+def train(out, device, steps, resume, objective="rgb", seed=631):
     if steps < 1:
         raise ValueError("Steps must be positive")
+    if objective not in ("rgb", "components") or not 0 <= seed < 2**32:
+        raise ValueError("Expected rgb or components and an unsigned 32-bit seed")
     out.mkdir(exist_ok=resume, parents=True)
-    torch.manual_seed(631)
-    g = torch.Generator(device=device).manual_seed(63101)
+    torch.manual_seed(seed)
+    g = torch.Generator(device=device).manual_seed(seed * 100 + 1)
     model = Response().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=0.003)
     ckpt = out / "latest.pt"
     start = 0
     if resume:
         state = torch.load(ckpt, map_location="cpu", weights_only=True)
+        if (objective, seed) != (state.get("objective", "rgb"), state.get("seed", 631)):
+            raise ValueError("Use original objective and seed")
         if (device, steps) != (state["device"], state["steps"]):
             raise ValueError("Use original device and step count")
         start = state["step"]
@@ -110,18 +135,23 @@ def train(out, device, steps, resume):
             1 + math.cos(math.pi * (step - 1) / steps)
         )
         batch = sample(4096, g)
-        delta = model(*batch) - reference(*batch)
+        if objective == "components":
+            delta = model.coefficients(*batch[:3]) - targets(*batch[:3])
+        else:
+            delta = model(*batch) - reference(*batch)
         loss = (delta.square() + 0.01 * delta.abs()).mean()
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
-        if step % 500 == 0 or step == steps:
+        if step % CHECKPOINT_INTERVAL == 0 or step == steps:
             if not torch.isfinite(loss):
                 raise ArithmeticError("Nonfinite response loss")
             tmp = ckpt.with_suffix(".tmp")
             torch.save(
                 dict(
                     steps=steps,
+                    seed=seed,
+                    objective=objective,
                     device=device,
                     step=step,
                     model=model.state_dict(),
@@ -143,6 +173,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
     p.add_argument("--steps", type=int, default=6000)
+    p.add_argument("--objective", choices=("rgb", "components"), default="rgb")
+    p.add_argument("--seed", type=int, default=631)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     p.add_argument("--resume", action="store_true")
     torch.set_num_threads(4)

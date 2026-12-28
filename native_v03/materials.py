@@ -36,7 +36,7 @@ def studio(direction):
     )
 
 
-def shader(material, position, local, normal, eye, light, base):
+def shader(material, position, local, normal, eye, light, base, environment=studio):
     """Return RGB and a studio backdrop. Light and eye point away from surface."""
 
     def dot(a, b):
@@ -51,9 +51,9 @@ def shader(material, position, local, normal, eye, light, base):
     if material == "rubber":
         return opaque + 0.035 * spec**10
     if material == "plastic":
-        return opaque + 0.72 * spec**80 + fresnel * 0.42 * studio(reflected)
+        return opaque + 0.72 * spec**80 + fresnel * 0.42 * environment(reflected)
     if material == "metal":
-        return (0.4 + 0.6 * base) * studio(reflected) + 0.58 * spec**55
+        return (0.4 + 0.6 * base) * environment(reflected) + 0.58 * spec**55
     if material == "glass":
         # Single-interface refraction onto a known background, no internal reflections.
         eta = 1 / 1.5
@@ -61,7 +61,7 @@ def shader(material, position, local, normal, eye, light, base):
         transmitted = -eye * eta + bend * normal
         t = (position[..., 2:] + 2.5) / (-transmitted[..., 2:]).clamp_min(0.12)
         through = backdrop((position + transmitted * t)[..., :2]) * (0.78 + 0.22 * base)
-        return torch.lerp(through, studio(reflected), fresnel) + 0.85 * spec**140
+        return torch.lerp(through, environment(reflected), fresnel) + 0.85 * spec**140
     if material == "wood":
         x, y, z = local.split(1, -1)
         radius = ((x + 0.16 * torch.sin(y * 3) + 0.42).square() + (z + 0.32).square()).sqrt()

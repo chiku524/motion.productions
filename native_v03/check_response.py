@@ -3,13 +3,50 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 import torch
-from appearance import OPAQUE, load_response, sample, reference, Response
+from appearance import OPAQUE, load_response, sample, reference, Response, targets, train
+from materials import shader
+from tempfile import TemporaryDirectory
 from camera import Camera, Object, render
 from learn import load_field
 
 
 class ResponseTests(unittest.TestCase):
+    def test_components(self):
+        n, e, light, b = sample(4096, torch.Generator().manual_seed(87311))
+        a, v, c, d = targets(n, e, light).split(1, -1)
+        env = 3 * b.roll(1, 0)
+        expected = torch.stack(
+            [shader(m, None, None, n, e, light, b, lambda r: env) for m in OPAQUE], -2
+        )
+        torch.testing.assert_close(
+            a + v * b[:, None] + (c + d * b[:, None]) * env[:, None], expected
+        )
+
+    @torch.inference_mode(False)
+    @patch("appearance.CHECKPOINT_INTERVAL", 1)
+    def test_resume(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "response"
+            control = Path(folder) / "control"
+            with (
+                patch("appearance.print", side_effect=InterruptedError),
+                self.assertRaises(InterruptedError),
+            ):
+                train(path, "cpu", 3, False, "components", 902)
+            with self.assertRaisesRegex(ValueError, "objective"):
+                train(path, "cpu", 3, True, "rgb", 902)
+            with self.assertRaisesRegex(ValueError, "seed"):
+                train(path, "cpu", 3, True, "components", 903)
+            with patch("appearance.print"):
+                train(control, "cpu", 3, False, "components", 902)
+                train(path, "cpu", 3, True, "components", 902)
+            before = load_response(control / "response.pt", "cpu")
+            after = load_response(path / "response.pt", "cpu")
+            for a, b in zip(before.parameters(), after.parameters(), strict=True):
+                self.assertTrue(torch.equal(a, b))
+
     def test_accuracy(self):
         inputs = sample(16384, torch.Generator().manual_seed(127856))
         target = reference(*inputs)

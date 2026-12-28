@@ -722,3 +722,65 @@ we used the blue cylinder. Glass was excluded because the visible colour
 through glass can differ from the first surface ID. The sample is too small
 to infer a general tracking improvement. With the option off, all 12 earlier
 studio videos reproduced byte for byte.
+
+## Teaching the individual lighting terms
+
+The optional components objective teaches the network four coefficients for
+each opaque finish. These represent highlights, base colour, untinted reflection
+and tinted reflection. The synthetic shader supplies exact labels for each.
+The RGB objective sees only the resulting pixel. Both use the same architecture,
+angles, base colours and optimization schedule. The new loss uses extra
+information that would generally be unavailable in real footage.
+
+    python appearance.py relight-632-rgb --seed 632 --objective rgb
+    python appearance.py relight-632-components --seed 632 --objective components
+    python relight.py ../output/native-v03/edges2/geometry.pt test --pair relight-632-rgb/response.pt relight-632-components/response.pt --seed 88139
+
+Use a fresh folder per run. For interrupted training, repeat the command
+with --resume, keeping the device, seed, objective and total step count.
+The default remains RGB training with seed 631. Older checkpoints without
+the new fields use these defaults. Only the training state includes the
+optimizer and random stream. Use response.pt for inference.
+
+We first tried randomizing half the studio reflections during RGB training.
+In a pilot with seed 631, mean foreground error on compare_appearance.py
+rose from 0.000775 to 0.001042. Teaching the components separately reduced
+it to 0.000671. We retained the component approach for a fresh comparison.
+
+We trained matched pairs from scratch with seeds 632 and 633 for 6,000
+updates each. To reproduce the full reports, append two more --pair options
+in order for seed 633 and the seed 631 pilot (appearance and relight-components).
+Run again into a fresh folder with evaluation seed 88140. The kit includes
+all six checkpoints under output/native-v03. Metrics list models in pair
+order and finishes in rubber, plastic, metal order. The preview shows the
+first pair only, with compressed brightness and two 64-fold error panels.
+
+For each evaluation seed we measured 65,536 angular samples and four moving
+shapes with three finishes in four reflection environments. The two sets
+share the shape and light types. They vary pigments and path phases.
+Each shape travels for 32 frames at 256×256. Errors use floating-point RGB
+before clipping or encoding. Foreground values are averaged per frame and
+temporal errors compare frame differences where the object remains visible.
+The table excludes the pilot and averages the two new training seeds equally.
+
+| Environment | RGB foreground MAE | Component foreground MAE | RGB temporal MAE | Component temporal MAE |
+|---|---:|---:|---:|---:|
+| Studio | 0.000796 | 0.000753 | 0.001035 | 0.001023 |
+| Softbox | 0.000965 | 0.000740 | 0.001237 | 0.001019 |
+| Sunset | 0.000894 | 0.000757 | 0.001086 | 0.001026 |
+| Overcast | 0.001816 | 0.000956 | 0.001870 | 0.001212 |
+| Mean | 0.001118 | 0.000802 | 0.001307 | 0.001070 |
+
+Foreground MAE fell in 42 of 48 environment, finish and seed combinations.
+Five regressions involved metal at training seed 633. Across all conditions,
+angular MAE fell from 0.001033 to 0.000700. In the bright overcast environment
+it fell from 0.001804 to 0.000894. The visual differences are subtle.
+
+For experiments with opaque materials use relight-632-components/response.pt.
+It had the lower mean validation MAE of the two new component checkpoints on
+the fixed studio sample before testing. Its ten decoded bounce, pass and
+collision checks passed, as did v0.2 on those controls. The original response
+reproduced all twelve studio clips byte for byte. The alternate environments
+are evaluation fixtures. The normal shot renderer still uses studio reflections.
+These results measure agreement with the synthetic shader and say little
+about the look of real materials.
