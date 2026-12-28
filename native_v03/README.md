@@ -2032,3 +2032,49 @@ whether a viewer would interpret the prompt or motion the same way.
 Checked 42 grid and floor takes across all three sizes, then two 512×288
 smooth tracking shots with learned rebound, spin and shutter blur. The
 regression suite also tests missing fields and swapped identities.
+
+## Matched lighting review
+
+Compare the earlier appearance checkpoint with relight-632-components
+on six synthetic briefs. The analytic material shader supplies a separate
+reference. All three share the fitted geometry, shadow solver and camera.
+This isolates the lighting model within the native renderer. It does
+not compare against Wan or measure real-world fidelity.
+
+    python compare_checkpoints.py weights matched --resolution 512x288
+    python blind_review.py build matched/comparison.json panel
+    python blind_review.py score panel/private.json scores.json
+
+Use fresh folders for each run. The standalone review randomises brief
+order, balances which checkpoint appears on the left, and checks lossless
+WebP against the original decoded RGB for each of 192 paired frames.
+The private key maps individual shots and records all attempt durations.
+The score reader rejects mismatched review IDs and incomplete ratings.
+Browser fixture tests covered navigation, playback, seeking, rating
+retention and export data. Human scores remain blank.
+
+All 54 clips decoded at 16 fps for 32 frames. Instance and distance
+buffers matched the analytic reference exactly. Mean absolute RGB
+errors use 8-bit decoded foreground values, averaging briefs equally.
+Temporal error measures changes in the residual where the visible ID
+stays the same at the same pixel. It does not track surface points.
+
+| Output | Checkpoint | RGB error | Temporal error | Peak MiB | Seconds per clip |
+|---|---|---:|---:|---:|---:|
+| 256×256 | Earlier | 0.623 | 0.649 | 252 | 0.663 |
+| 256×256 | Current | 0.588 | 0.616 | 252 | 0.650 |
+| 512×288 | Earlier | 0.576 | 0.618 | 555 | 1.326 |
+| 512×288 | Current | 0.520 | 0.567 | 555 | 1.233 |
+| 832×480 | Earlier | 0.488 | 0.526 | 1466 | 2.929 |
+| 832×480 | Current | 0.446 | 0.492 | 1466 | 2.905 |
+
+Timings include studio rendering, encoding and buffer export with both
+models resident. They exclude loading and verification. Candidate order
+alternates after each analytic render. All clips passed on the first
+attempt. One run per brief cannot resolve small timing differences.
+
+Keep the current checkpoint as the default. It reduced mean foreground
+error at all three sizes and on 14 of 18 brief-size pairs. The white
+metal cone regressed at every size. Most differences are below a single
+RGB level on average, so an improvement in perceived quality remains
+unproven. The front-facing cube also reads as a flat square at mid-shot.

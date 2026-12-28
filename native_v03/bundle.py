@@ -58,6 +58,11 @@ for name in (
     "glass-floor/256x256/metrics.json",
     "glass-floor/512x288/metrics.json",
     "glass-floor/832x480/metrics.json",
+    "ab-review/256x256/comparison.json",
+    "ab-review/512x288/comparison.json",
+    "ab-review/832x480/comparison.json",
+    "ab-review/panel/review.html",
+    "ab-review/panel/private.json",
     "ambient-edges/ambient.pt",
     "ambient-pilot/ambient.pt",
     "ambient-edges/metrics.json",
@@ -259,7 +264,7 @@ def build(output, destination):
         files = {
             name: source.read(name)
             for name in source.namelist()
-            if Path(name).suffix in {".py", ".json", ".md"}
+            if Path(name).suffix in {".py", ".json", ".md"} or name == "native_v03/review.html"
         }
     for name, path in ARTIFACTS.items():
         files[name] = (output / path).read_bytes()

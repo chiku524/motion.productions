@@ -253,3 +253,20 @@ To reduce label changes across adjacent frames, try this edited shot.
 Frame 14 starts the tracking view. Repeat --cut for each new view.
 Omit --cut for a continuous shot. This option revises the type of
 visible shapes and preserves each frame's foreground mask.
+
+## Compare two lighting checkpoints offline
+
+Open output/native-v03/ab-review/panel/review.html in a browser that
+supports WebP. Share only that HTML file with reviewers. Each pair
+plays in lockstep. Pause and drag the frame slider to inspect contact
+and occlusion. Rate each side on a five-point scale. Save scores after
+all six shots, before closing the tab. No scores are uploaded.
+
+Keep private.json separate until all ratings are recorded. From the
+extracted root, substitute the path to your downloaded score file.
+
+    python native_v03/blind_review.py score output/native-v03/ab-review/panel/private.json scores.json
+
+This reports per-shot and mean ratings for each checkpoint along with
+render time and retries. File names and cost data are hidden in the
+review. The two native versions look very similar. Ties are valid.
