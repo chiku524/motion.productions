@@ -132,7 +132,14 @@ class SphereObserver(nn.Module):
 
 @torch.no_grad()
 def spheres(
-    field, seed, count, varied=False, finishes=None, shape_negatives=False, backlight=False
+    field,
+    seed,
+    count,
+    varied=False,
+    finishes=None,
+    shape_negatives=False,
+    backlight=False,
+    floors=False,
 ):
     if finishes:
         from reflection import MetalResponse, load_reflection
@@ -144,6 +151,13 @@ def spheres(
         # Keep camera, shape and palette draws paired with the original dataset.
         materials = random.Random(seed + 7000)
         foils = random.Random(seed + 7100)
+    grounds = [None]
+    floor_rng = random.Random(seed + 9500)
+    if floors:
+        from ground import FLOORS, Ground
+
+        # Keep geometry, finishes and camera draws paired with the grid control.
+        grounds = [None, None] + [Ground(k, next(field.parameters()).device) for k in FLOORS]
     lighting = random.Random(seed + 8500)
     rng = random.Random(seed)
     images, labels, targets = [], [], []
@@ -203,6 +217,7 @@ def spheres(
         light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.9), rng.uniform(0.3, 0.85))
         if backlight and lighting.random() < 0.35:
             light = (*light[:2], -light[2])
+        ground = floor_rng.choice(grounds)
         if varied:
             z = rng.uniform(5.8, 13.5)
             focus = rng.uniform(-1.15, 1.15)
@@ -212,12 +227,22 @@ def spheres(
                 rng.uniform(36, 49),
             )
             image, ids, _ = render(
-                field, camera, bodies, 192, light, fast=True, shadows=True, response=response
+                field,
+                camera,
+                bodies,
+                192,
+                light,
+                fast=True,
+                shadows=True,
+                response=response,
+                ground=ground,
             )
             image = image.view(96, 2, 96, 2, 3).mean((1, 3))
             ids = ((ids == 1).view(96, 2, 96, 2).sum((1, 3)) >= 3).long()
         else:
-            image, ids, _ = render(field, camera, bodies, 96, light, fast=True, response=response)
+            image, ids, _ = render(
+                field, camera, bodies, 96, light, fast=True, response=response, ground=ground
+            )
         images.append(image)
         labels.append((ids == 1).float())
         targets.append(cue)
@@ -369,7 +394,10 @@ def train(
     shape_negatives=False,
     reflections=False,
     backlight=False,
+    floors=False,
 ):
+    if floors and not sphere:
+        raise ValueError("Use --floors with --sphere")
     if backlight and not sphere:
         raise ValueError("Use --backlight with --sphere")
     if reflections and not varied:
@@ -406,6 +434,7 @@ def train(
             or state.get("hard_negatives", False) != hard_negatives
             or state.get("reflections", False) != reflections
             or state.get("backlight", False) != backlight
+            or state.get("floors", False) != floors
             or state.get("material_sources") != material_sources
             or state.get("shape_negatives", False) != shape_negatives
         ):
@@ -425,6 +454,7 @@ def train(
             finishes=finishes,
             shape_negatives=shape_negatives,
             backlight=backlight,
+            floors=floors,
         )
         if sphere
         else synthetic(field, 65002, 768)
@@ -438,6 +468,7 @@ def train(
             finishes=finishes,
             shape_negatives=shape_negatives,
             backlight=backlight,
+            floors=floors,
         )
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     if reflections:
@@ -498,6 +529,7 @@ def train(
                     hard_negatives=hard_negatives,
                     reflections=reflections,
                     backlight=backlight,
+                    floors=floors,
                     material_sources=material_sources,
                     shape_negatives=shape_negatives,
                     device=device,
@@ -558,6 +590,9 @@ if __name__ == "__main__":
         "--backlight",
         action="store_true",
         help="Reverse the key depth for 35 percent of ordinary sphere examples",
+    )
+    p.add_argument(
+        "--floors", action="store_true", help="Vary synthetic floors independently of sphere layout"
     )
     torch.set_num_threads(4)
     train(**vars(p.parse_args()))

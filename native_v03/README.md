@@ -1690,3 +1690,44 @@ with buffers. Peaks measure tensors allocated by PyTorch. Single runs
 are indicative. The existing sphere observer can misidentify a wooden
 cylinder or miss a red wooden sphere against oak. Prefer the exported
 instance masks for ground truth.
+
+## Recognizing spheres over textured surfaces
+
+The older verifier missed a red wooden sphere rolling over oak and
+sometimes treated a wooden cylinder as a sphere. We trained a separate
+40,921-parameter sphere observer from random initialization on 3,584
+synthetic images for 5,000 updates. An independent random stream selects
+the grid with probability 40% and each procedural floor with probability
+20%. The geometry, camera, colour and material draws follow the existing
+shape-negative recipe. Keep --floors unchanged on resume.
+
+    python observer.py weights/edges2/geometry.pt observer-floors --steps 5000 --sphere --varied --hard-negatives --finishes weights/wood-uniform/texture.pt weights/frost-informed/reflection.pt --shape-negatives --floors
+    python check_finishes.py weights trial --resolution 256x256 --seed 130152 --floors
+    python check_finishes.py weights trial-wide --resolution 512x288 --seed 130191 --floors
+
+For evaluation, place observer-floors alongside observer-foils under
+weights. Each set uses 33 small spheres behind blockers and 18 controls
+without a sphere. The score counts correct colour decisions and correct
+abstentions using median evidence over a resolution-scaled area. Mask
+IoU is averaged across frames with at least 24 visible target pixels.
+A return needs IoU of at least 0.5 within three scorable frames after
+complete occlusion. Scores compare observer-foils with observer-floors.
+
+| Set | Correct / 51 | Mean IoU | Returns / 33 |
+|---|---:|---:|---:|
+| Grid 256×256 | 47 → 48 | .804 → .829 | 31 → 31 |
+| Textured 256×256 | 40 → 46 | .667 → .796 | 26 → 31 |
+| Textured 512×288 | 42 → 42 | .761 → .805 | 24 → 31 |
+
+Use the new checkpoint for masks of known small spheres on these
+floors. Keep colour verification experimental. At 512×288 correct
+positive identifications rose from 26 to 30 but false positives on
+the 18 controls rose from two to six. No defaults changed. The two
+resolutions use different prompt seeds. Comparisons are paired within
+each row only. These scores do not cover general footage or large
+subjects.
+
+In floor-cues/textured/256x256/comparison.mp4, each row shows the decoded
+crop, old mask and new mask. Green marks overlap, pink missed pixels and
+orange extra pixels. Examples 5, 23, 26 and 41 include a dark wooden
+sphere that both observers struggle to locate.

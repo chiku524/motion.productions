@@ -12,6 +12,7 @@ import torch
 
 from check_tracking import metrics, palette_shots
 from direct import RESOLUTIONS
+from ground import FLOORS
 from observe import estimate, select_colour, sphere_scores, strongest
 from observer import COLORS, load_observer
 from take import take
@@ -48,16 +49,17 @@ def decisions(model, video):
     )
 
 
-def run(weights, out, resolution, seed, device, existing, candidate=None):
-    folders = (
-        {"candidate": candidate}
-        if candidate
-        else {
+def run(weights, out, resolution, seed, device, existing, candidate=None, floors=False):
+    if floors:
+        folders = {"controls": "observer-foils", "floors": candidate or "observer-floors"}
+    elif candidate:
+        folders = {"candidate": candidate}
+    else:
+        folders = {
             "prior": "observer-sphere-plus",
             "materials": "observer-finishes",
             "controls": "observer-foils",
         }
-    )
     models = {
         name: load_observer(weights / folder / "observer.pt", device)
         for name, folder in folders.items()
@@ -65,6 +67,7 @@ def run(weights, out, resolution, seed, device, existing, candidate=None):
     out.mkdir(parents=True)
     rows = []
     for i, (material, cue, prompt) in enumerate(shots(seed)):
+        floor = FLOORS[(i + seed) % len(FLOORS)] if floors else None
         dest = (existing or out) / str(i)
         if not existing:
             take(
@@ -74,12 +77,16 @@ def run(weights, out, resolution, seed, device, existing, candidate=None):
                 device=device,
                 resolution=resolution,
                 buffers=bool(cue),
+                floor=floor,
             )
         meta = json.loads((dest / "take.json").read_text())
+        assert meta.get("floor") == floor
         assert meta["prompt"] == prompt and meta["framing"] == "fit"
         video = np.stack(io.mimread(dest / "take.mp4", memtest=False))
         assert video.shape == (32, *reversed(RESOLUTIONS[resolution]), 3)
         row = dict(prompt=prompt, expected=cue, material=material)
+        if floor:
+            row["floor"] = floor
         if cue:
             with np.load(dest / "take.npz", allow_pickle=False) as data:
                 truth = data["instance_id"] == 1
@@ -99,6 +106,11 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("weights", type=Path)
     p.add_argument("out", type=Path)
+    p.add_argument(
+        "--floors",
+        action="store_true",
+        help="Compare floor training with the grid-only shape controls on textured shots",
+    )
     p.add_argument("--candidate", help="Evaluate one alternative observer folder")
     p.add_argument("--resolution", choices=RESOLUTIONS, default="256x256")
     p.add_argument("--seed", type=int, default=130152)
