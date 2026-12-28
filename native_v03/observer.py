@@ -250,6 +250,69 @@ def spheres(
 
 
 @torch.no_grad()
+def shadow_pairs(field, seed, count, finishes):
+    """Change only the small object's shape. Keep the same floor, light and cue."""
+    from ground import Ground
+    from grain import WoodResponse, load_texture
+    from reflection import MetalResponse, load_reflection
+
+    device = next(field.parameters()).device
+    metal = load_reflection(finishes[1], device)
+    wood = WoodResponse(load_texture(finishes[0], device))
+    floors = [Ground(k, device) for k in ("stone", "oak", "slate")]
+    rng = random.Random(seed)
+    images, labels, targets = [], [], []
+    for i in range(count):
+        floor = floors[rng.choice((0, 0, 0, 0, 1, 2))]
+        # Emphasize pale targets against lit stone and shadow boundaries.
+        name = "white" if i % 3 == 0 else rng.choice(COLORS)
+        cue = rgb(name)
+        r = rng.uniform(0.19, 0.34)
+        radius = rng.uniform(0.39, 0.74)
+        z = rng.uniform(0.64, 1.6)
+        x = rng.uniform(-1.65, 1.65)
+        blocker = Object(
+            2,
+            rng.choice(("cube", "cylinder", "cone")),
+            (rng.uniform(-0.4, 0.4), radius, z),
+            radius,
+            rgb(rng.choice(COLORS)),
+            rng.choice(("plastic", "rubber")),
+            yaw=rng.uniform(-0.2, 0.2),
+        )
+        material = rng.choice(("wood", "metal", "plastic", "rubber"))
+        eye = x + rng.uniform(-0.8, 0.8)
+        camera = Camera(
+            (eye, rng.uniform(0.64, 1.45), rng.uniform(5.6, 7.5)),
+            (eye, rng.uniform(0.2, 0.76), 0),
+            rng.uniform(37, 51),
+        )
+        light = (rng.uniform(-1, 1), rng.uniform(0.55, 0.95), rng.uniform(0.36, 0.93))
+        response = MetalResponse(metal, rng.uniform(0.06, 0.39), wood)
+        # Match the observer's two inference scales without shrinking the subject.
+        size = rng.choice((144, 192))
+        crop = slice((size - 96) // 2, (size + 96) // 2)
+        for shape in ("sphere", rng.choice(("cube", "cylinder", "cone"))):
+            obj = Object(1, shape, (x, r, -z), r, cue, material)
+            image, ids, _ = render(
+                field,
+                camera,
+                [obj, blocker],
+                size,
+                light,
+                fast=True,
+                shadows=True,
+                object_shadows=True,
+                response=response,
+                ground=floor,
+            )
+            images.append(image[crop, crop].clone())
+            labels.append(((ids[crop, crop] == 1) & (shape == "sphere")).float())
+            targets.append(cue)
+    return torch.stack(images), torch.stack(labels), images[0].new_tensor(targets)
+
+
+@torch.no_grad()
 def reflective_examples(field, seed, count):
     rng = random.Random(seed)
     images, targets, labels = [], [], []
@@ -395,7 +458,10 @@ def train(
     reflections=False,
     backlight=False,
     floors=False,
+    paired_shadows=False,
 ):
+    if paired_shadows and not (floors and finishes):
+        raise ValueError("Use --paired-shadows with --floors and --finishes")
     if floors and not sphere:
         raise ValueError("Use --floors with --sphere")
     if backlight and not sphere:
@@ -435,6 +501,7 @@ def train(
             or state.get("reflections", False) != reflections
             or state.get("backlight", False) != backlight
             or state.get("floors", False) != floors
+            or state.get("paired_shadows", False) != paired_shadows
             or state.get("material_sources") != material_sources
             or state.get("shape_negatives", False) != shape_negatives
         ):
@@ -470,6 +537,9 @@ def train(
             backlight=backlight,
             floors=floors,
         )
+        data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
+    if paired_shadows:
+        extra = shadow_pairs(field, 78613, 768, finishes)
         data = tuple(torch.cat(pair) for pair in zip(data, extra, strict=True))
     if reflections:
         extra = reflective_examples(field, 71036, 1536)
@@ -530,6 +600,7 @@ def train(
                     reflections=reflections,
                     backlight=backlight,
                     floors=floors,
+                    paired_shadows=paired_shadows,
                     material_sources=material_sources,
                     shape_negatives=shape_negatives,
                     device=device,
@@ -593,6 +664,11 @@ if __name__ == "__main__":
     )
     p.add_argument(
         "--floors", action="store_true", help="Vary synthetic floors independently of sphere layout"
+    )
+    p.add_argument(
+        "--paired-shadows",
+        action="store_true",
+        help="Include matched sphere and non-sphere crops under the same lighting",
     )
     torch.set_num_threads(4)
     train(**vars(p.parse_args()))

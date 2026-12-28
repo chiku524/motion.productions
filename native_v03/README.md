@@ -1718,16 +1718,68 @@ complete occlusion. Scores compare observer-foils with observer-floors.
 | Grid 256×256 | 47 → 48 | .804 → .829 | 31 → 31 |
 | Textured 256×256 | 40 → 46 | .667 → .796 | 26 → 31 |
 | Textured 512×288 | 42 → 42 | .761 → .805 | 24 → 31 |
+| Grid 832×480 | 45 → 48 | .803 → .808 | 29 → 31 |
+| Textured 832×480 | 43 → 42 | .730 → .789 | 25 → 31 |
 
 Use the new checkpoint for masks of known small spheres on these
 floors. Keep colour verification experimental. At 512×288 correct
 positive identifications rose from 26 to 30 but false positives on
-the 18 controls rose from two to six. No defaults changed. The two
-resolutions use different prompt seeds. Comparisons are paired within
-each row only. These scores do not cover general footage or large
-subjects.
+the 18 controls rose from two to six. At 832×480, false colours rose
+from one to five and the model returned a mask on eight completely
+hidden frames. No defaults changed. The 832×480 shots reuse seed
+130152. The 512×288 set uses a different seed. These scores do not
+cover general footage or large subjects.
 
 In floor-cues/textured/256x256/comparison.mp4, each row shows the decoded
 crop, old mask and new mask. Green marks overlap, pink missed pixels and
 orange extra pixels. Examples 5, 23, 26 and 41 include a dark wooden
 sphere that both observers struggle to locate.
+
+## Separating pale spheres from cast shadows
+
+All six false colours in the textured 512×288 set above were white
+votes on stone. Inspecting the masks showed responses near shadows.
+A second model, observer-pairs, adds 768 pairs of crops to the 3,584
+training images. Each pair keeps the cue, light, camera, floor and
+blocker fixed and swaps a sphere for a cube, cylinder or cone. Only
+visible sphere pixels have positive labels. Two thirds of floor draws
+use stone in expectation. Every third pair asks for white. The remaining
+pairs sample the palette. Both inference heights are represented in the
+96×96 crops. Training used 5,000 updates from a fresh initialization.
+
+    python observer.py weights/edges2/geometry.pt observer-pairs --steps 5000 --sphere --varied --hard-negatives --finishes weights/wood-uniform/texture.pt weights/frost-informed/reflection.pt --shape-negatives --floors --paired-shadows
+    python check_finishes.py weights hold --floors --candidate observer-pairs --seed 130223 --resolution 512x288
+    python shadow_review.py weights trial-wide review
+
+Put both checkpoints under weights for evaluation. The review video
+shows decoded crops, observer-floors and observer-pairs in that order,
+using the earlier mask colours. Every query asks for white. The
+comparison below uses the scaled median vote. The first three sets
+informed development. The fourth uses 51 new prompt and floor
+combinations with the same shot templates.
+
+| Textured set | Correct / 51 | False colours / 18 | Mean IoU | Returns / 33 | False frames while hidden |
+|---|---:|---:|---:|---:|---:|
+| 256×256 | 46 → 41 | 1 → 2 | .796 → .772 | 31 → 30 | 0 → 0 |
+| 512×288 | 42 → 45 | 6 → 2 | .805 → .813 | 31 → 30 | 0 → 12 |
+| 832×480 | 42 → 41 | 5 → 3 | .789 → .780 | 31 → 31 | 8 → 3 |
+| New 512×288 | 42 → 44 | 6 → 0 | .834 → .821 | 31 → 31 | 6 → 1 |
+
+Keep observer-floors for masks and hue. The paired model removed all
+six false colours in the new set but confused several nearby hues.
+Use it as an optional second check for the presence of any sphere.
+When it abstains, discard the first colour vote and its track. A
+positive vote cannot recolour the target or override an abstention
+by the first model. This adds another palette evaluation.
+
+    python observe.py weights/observer-floors/observer.pt hold/23/take.mp4 cyan cyan-review --tracking-pass --infer-easing --verifier weights/observer-floors/observer.pt --median-evidence --presence-verifier weights/observer-pairs/observer.pt
+
+The combined rule scored 45, 46, 44 and 48 correct out of 51 in the
+four rows above. In the new set it retained all 30 correct positive
+decisions and rejected all 18 absent targets. Run without --infer-easing
+for tracking-camera examples at the 144-row analysis height. For the
+truck camera in example 23 the 192-row check retained cyan despite the
+second model voting teal. Example 13 correctly rejected a false white
+vote on stone. The gate applies to entire clips. It cannot repair
+individual masks during occlusion. Small synthetic tests support
+experimentation only. Existing analysis defaults remain unchanged.

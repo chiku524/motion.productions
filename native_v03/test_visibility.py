@@ -14,6 +14,7 @@ from observe import (
     colour_support,
     sphere_scores,
     strongest,
+    require_presence,
     estimate,
     compensate,
 )
@@ -31,6 +32,11 @@ class VisibilityTests(unittest.TestCase):
             path.write_bytes(b"fixture")
             with self.assertRaisesRegex(ValueError, "sphere"):
                 train(path, folder, "cpu", 1, True, floors=True)
+            with self.assertRaisesRegex(ValueError, "finishes"):
+                train(path, folder, "cpu", 1, True, sphere=True, floors=True, paired_shadows=True)
+            torch.save(dict(floors=True, paired_shadows=True), folder / "latest.pt")
+            with self.assertRaisesRegex(ValueError, "matching training data"):
+                train(path, folder, "cpu", 1, True, sphere=True, floors=True)
             for saved in (False, True):
                 torch.save(dict(floors=saved), folder / "latest.pt")
                 with self.assertRaisesRegex(ValueError, "matching training data"):
@@ -176,6 +182,9 @@ class VisibilityTests(unittest.TestCase):
             self.assertEqual(counts[name], expected)
 
     def test_median_evidence(self):
+        self.assertIsNone(require_presence("white", None))
+        self.assertIsNone(require_presence(None, "white"))
+        self.assertEqual(require_presence("cyan", "teal"), "cyan")
         self.assertIsNone(strongest({"red": 1, "blue": 1}))
         self.assertIsNone(strongest({"red": 0, "blue": -1}))
         self.assertEqual(strongest({"red": 2, "blue": 1}), "red")

@@ -13,7 +13,7 @@ import torch
 from check_tracking import metrics, palette_shots
 from direct import RESOLUTIONS
 from ground import FLOORS
-from observe import estimate, select_colour, sphere_scores, strongest
+from observe import estimate, require_presence, select_colour, sphere_scores, strongest
 from observer import COLORS, load_observer
 from take import take
 
@@ -49,9 +49,29 @@ def decisions(model, video):
     )
 
 
+def summarize(rows, name):
+    masks = [row[name] for row in rows if row["expected"] is not None]
+    controls = [row[name] for row in rows if row["expected"] is None]
+    visible = sum(m["visible"] for m in masks)
+    return dict(
+        clips=len(rows),
+        correct=sum(r[name]["scaled"] == r["expected"] for r in rows),
+        absent=len(controls),
+        false_colours=sum(m["scaled"] is not None for m in controls),
+        mean_iou=sum(m["overlap_sum"] for m in masks) / visible if visible else None,
+        matched=sum(m["matched"] for m in masks),
+        returns=sum(m["returns"] for m in masks),
+        hidden_false_frames=sum(m["false_positive"] for m in masks),
+    )
+
+
 def run(weights, out, resolution, seed, device, existing, candidate=None, floors=False):
     if floors:
-        folders = {"controls": "observer-foils", "floors": candidate or "observer-floors"}
+        folders = {"floors": "observer-floors"}
+        if candidate:
+            folders["candidate"] = candidate
+        else:
+            folders["controls"] = "observer-foils"
     elif candidate:
         folders = {"candidate": candidate}
     else:
@@ -100,6 +120,18 @@ def run(weights, out, resolution, seed, device, existing, candidate=None, floors
         if (i + 1) % 17 == 0:
             (out / "metrics.json").write_text(json.dumps(rows, indent=2))
             print(resolution, material, flush=True)
+    results = {k: summarize(rows, k) for k in models if k != "prior"}
+    report = dict(seed=seed, resolution=resolution, models=folders, results=results)
+    if floors and candidate:
+        votes = [require_presence(r["floors"]["scaled"], r["candidate"]["scaled"]) for r in rows]
+        report["presence_gate"] = dict(
+            correct=sum(v == r["expected"] for v, r in zip(votes, rows, strict=True)),
+            false_colours=sum(
+                v is not None and r["expected"] is None for v, r in zip(votes, rows, strict=True)
+            ),
+        )
+    (out / "summary.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(results))
 
 
 if __name__ == "__main__":

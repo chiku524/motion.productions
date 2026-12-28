@@ -144,6 +144,11 @@ def strongest(scores):
     return winner if scores[winner] > max(0, scores[second]) else None
 
 
+def require_presence(colour, presence_vote):
+    """A second observer can veto a detection but cannot change its colour."""
+    return colour if presence_vote is not None else None
+
+
 def moving_pixels(video):
     """Static camera only. The subject must leave each pixel for most frames."""
     if video.ndim != 4 or not 3 <= len(video) <= 64 or video.shape[1:] not in SHAPES:
@@ -219,7 +224,10 @@ def inspect(
     grade=None,
     median_evidence=False,
     reflector_guard=False,
+    presence_verifier=None,
 ):
+    if presence_verifier and not median_evidence:
+        raise ValueError("Use --presence-verifier with --median-evidence and --verifier")
     if reflector_guard and not tracking_pass:
         raise ValueError("Use --reflector-guard with --tracking-pass")
     if median_evidence and not verifier:
@@ -270,6 +278,16 @@ def inspect(
             else:
                 counts = colour_support(judge, analysis)
                 selected = select_colour(counts, len(sample))
+            if presence_verifier:
+                presence = load_observer(presence_verifier, device)
+                if not isinstance(presence, SphereObserver):
+                    raise ValueError("Expected a sphere observer for presence verification")
+                presence.inference_height = judge.inference_height
+                _, _, support = sphere_scores(
+                    presence, analysis, exclude, edge_margin=reflector_guard
+                )
+                presence_vote = strongest(support)
+                selected = require_presence(selected, presence_vote)
             if selected != color:
                 pass_masks.fill(False)
         track = trajectory(pass_masks, tracking=tracking_pass, infer_easing=infer_easing)
@@ -323,6 +341,7 @@ def inspect(
                 frame_counts=counts,
                 accepted=selected == color,
                 **({"median_logits": scores} if median_evidence else {}),
+                **({"presence_vote": presence_vote} if presence_verifier else {}),
             )
         if infer_easing:
             report["inference_height"] = model.inference_height
@@ -353,6 +372,11 @@ if __name__ == "__main__":
         "--verifier",
         type=Path,
         help="Optional hard-negative checkpoint for a single sphere of constant colour",
+    )
+    parser.add_argument(
+        "--presence-verifier",
+        type=Path,
+        help="Veto median colour decisions when this second sphere observer abstains",
     )
     parser.add_argument(
         "--median-evidence",
