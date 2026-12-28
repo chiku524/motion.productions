@@ -12,7 +12,7 @@ import torch
 from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from looks import apply_grade, resolve
-from motion import Ball, IMPACT_FRAMES, simulate, staged_collision, sample_state
+from motion import Ball, SpinningBall, IMPACT_FRAMES, simulate, staged_collision, sample_state
 from rebound import load_controller, predict, solve
 from surface import valid_fit
 from reflector_guard import non_spherical_metal, save_guard
@@ -91,6 +91,7 @@ class Plan:
     look: dict | None = None
     cuts: tuple[tuple[int, str], ...] = ()
     impact: int | None = None
+    spin: bool = False
 
     def light_at(self, frame):
         if not 0 <= frame < self.frames:
@@ -136,7 +137,7 @@ def camera_name(name):
     return {"static": "fixed", "arc": "orbit"}.get(name, name or "fixed")
 
 
-def parse(prompt):
+def parse(prompt, *, spin=False):
     text = " ".join(prompt.lower().strip().rstrip(".").split())
     text, look = resolve(text)
     text, *edits = text.split(" then cut to ")
@@ -251,6 +252,11 @@ def parse(prompt):
     key = side or source or "left"
     lateral = {"left": -0.8, "right": 0.8}.get(key.split()[-1], 0.0)
     light = (lateral, 0.75, -0.65 if key.startswith("back") else 0.65)
+    if spin and (
+        not (action.startswith("bounces") or collision)
+        or not any(o.material == "wood" for o in objects)
+    ):
+        raise ValueError("Spin requires a bounce or collision with a wooden sphere")
     return Plan(
         action,
         tuple(objects),
@@ -265,6 +271,7 @@ def parse(prompt):
         look,
         tuple(views[1:]),
         int(impact) if impact else None,
+        spin,
     )
 
 
@@ -294,6 +301,7 @@ def unframed(plan, controller=None, *, times=None):
     radius = plan.objects[0].radius
     if controller is not None and plan.rebound is None:
         raise ValueError("A learned controller requires an explicit rebound height")
+    body = SpinningBall if plan.spin else Ball
     if action.startswith("bounces"):
         friction = 0.012
         speed, restitution = 1.6, 0.72
@@ -303,15 +311,15 @@ def unframed(plan, controller=None, *, times=None):
                 solve(radius, *goal) if controller is None else predict(controller, *goal)
             )
         states = simulate(
-            [Ball(-direction * 1.45, 2.8, direction * speed, 0, radius)],
+            [body(-direction * 1.45, 2.8, direction * speed, 0, radius)],
             friction=friction,
             restitution=restitution,
         )
     elif action == "collides with" and (plan.impact or radius != plan.objects[1].radius):
-        states = staged_collision(radius, plan.objects[1].radius, plan.impact or 17)
+        states = staged_collision(radius, plan.objects[1].radius, plan.impact or 17, spin=plan.spin)
     elif action == "collides with":
         states = simulate(
-            [Ball(-1.45, radius, 1.7, 0, radius), Ball(1.45, radius, -1.7, 0, radius)],
+            [body(-1.45, radius, 1.7, 0, radius), body(1.45, radius, -1.7, 0, radius)],
             restitution=restitution,
             friction=friction,
         )
@@ -322,7 +330,9 @@ def unframed(plan, controller=None, *, times=None):
         objects = list(plan.objects)
         if states:
             objects = [
-                replace(o, center=(b.x, b.y, 0), radius=b.radius)
+                replace(
+                    o, center=(b.x, b.y, 0), radius=b.radius, roll=b.angle if plan.spin else None
+                )
                 for o, b in zip(
                     objects, sample_state(states, i, restitution, friction), strict=True
                 )
@@ -556,6 +566,7 @@ def export(
     object_shadows=False,
     object_reflections=False,
     ambient=None,
+    spin=False,
     floor=None,
     motion_blur=False,
     focus=None,
@@ -568,7 +579,7 @@ def export(
     width, height = RESOLUTIONS[resolution]
     if framing not in ("square", "fit"):
         raise ValueError("Expected square or fit framing")
-    plan = parse(prompt)
+    plan = parse(prompt, spin=spin)
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if lens_preview and quality != "studio":
         raise ValueError("Lens preview requires studio quality")
@@ -696,6 +707,7 @@ def export(
                 **({"neural_wood": True} if texture is not None else {}),
                 **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
+                **(dict(spin=True) if spin else {}),
                 **(dict(floor=floor) if floor else {}),
                 **(dict(ambient=True) if ambient is not None else {}),
                 **(dict(focus=focus, aperture=aperture) if focus else {}),
@@ -740,6 +752,11 @@ def export(
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     lens.arguments(p)
+    p.add_argument(
+        "--spin",
+        action="store_true",
+        help="Rotate wooden spheres during bounces and collisions",
+    )
     p.add_argument("--floor", choices=FLOORS)
     p.add_argument("--ambient", type=Path, help="Use learned floor occlusion in studio quality")
     p.add_argument("weights", type=Path)
@@ -807,6 +824,7 @@ if __name__ == "__main__":
         quality=args.quality,
         object_shadows=args.object_shadows,
         object_reflections=args.object_reflections,
+        spin=args.spin,
         floor=args.floor,
         ambient=load_ambient(args.ambient, args.device) if args.ambient else None,
         motion_blur=args.motion_blur,

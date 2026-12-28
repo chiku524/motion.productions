@@ -1,10 +1,80 @@
 import unittest
 import math
 from itertools import product
-from motion import Ball, IMPACT_FRAMES, contact, simulate, staged_collision, sample_state
+from motion import (
+    Ball,
+    SpinningBall,
+    IMPACT_FRAMES,
+    contact,
+    simulate,
+    staged_collision,
+    sample_state,
+)
 
 
 class Dynamics(unittest.TestCase):
+    def test_spinning_impacts(self):
+        for left, right, frame in product(
+            (0.25, 0.32, 0.42, 0.66), (0.25, 0.32, 0.42, 0.66), IMPACT_FRAMES
+        ):
+            seq = staged_collision(left, right, frame, spin=True)
+            a, b = seq[frame - 1]
+            self.assertAlmostEqual(math.hypot(b.x - a.x, b.y - a.y), left + right)
+            # Independent advance to contact without any inter-body impulse.
+            u, v = seq[0]
+            arrivals = [simulate([ball], frames=frame, friction=0.02)[-1][0] for ball in (u, v)]
+            for actual, expected in zip((a, b), arrivals, strict=True):
+                self.assertAlmostEqual(actual.x, expected.x)
+                self.assertAlmostEqual(actual.angle, expected.angle)
+                self.assertAlmostEqual(actual.omega, expected.omega)
+            self.assertAlmostEqual(
+                a.vx * a.mass + b.vx * b.mass, sum(s.mass * s.vx for s in arrivals)
+            )
+            energy = math.inf
+            for i, (a, b) in enumerate(seq):
+                current = sum(
+                    s.mass * (s.vx**2 + s.vy**2 + 0.4 * (s.radius * s.omega) ** 2 + 2 * 9.81 * s.y)
+                    for s in (a, b)
+                )
+                self.assertLessEqual(current, energy + 1e-8)
+                energy = current
+                if i != frame - 1:
+                    self.assertGreater(math.hypot(b.x - a.x, b.y - a.y), left + right)
+
+    def test_contact_spin(self):
+        # Drop one metre at g=8. At t=.5 a rebound with e=.5 supplies
+        # normal impulse/mass 6. Friction 0.02 removes 0.12 m/s.
+        b = SpinningBall(0, 1.25, 1, 0)
+        states = simulate([b], frames=13, fps=16, gravity=8, friction=0.02, restitution=0.5)
+        for i, (s,) in enumerate(states):
+            since = max(0, i / 16 - 0.5)
+            self.assertAlmostEqual(s.angle, -1.2 * since)
+            self.assertAlmostEqual(s.x, i / 16 - 0.12 * since)
+        self.assertAlmostEqual(states[-1][0].omega, -1.2)
+        self.assertEqual(b.angle, 0)
+
+    def test_transition_to_rolling(self):
+        for direction in (-1, 1):
+            b = SpinningBall(0, 0.25, direction * 3.5, 0)
+            # Sliding for one second at unit deceleration, then rolling.
+            s = simulate([b], frames=33, fps=16, gravity=10, friction=0.1)[-1][0]
+            self.assertAlmostEqual(s.vx, direction * 2.5)
+            self.assertAlmostEqual(s.x, direction * 5.5)
+            self.assertAlmostEqual(s.angle, -direction * 15)
+            self.assertAlmostEqual(s.vx + s.radius * s.omega, 0)
+
+    def test_spin_energy(self):
+        for mu, omega in product((0, 0.012, 0.22, 1), (-12, 0, 18)):
+            initial = SpinningBall(0, 2.8, 1.65, 0, omega=omega)
+            last = math.inf
+            for (s,) in simulate([initial], frames=128, friction=mu):
+                e = s.vx**2 + s.vy**2 + 0.4 * (s.radius * s.omega) ** 2 + 2 * 9.81 * s.y
+                self.assertLessEqual(e, last + 1e-9)
+                self.assertGreaterEqual(s.y, s.radius)
+                if not mu:
+                    self.assertAlmostEqual(s.omega, omega)
+                last = e
+
     def test_subframe_bounce(self):
         for r, e in product((0.25, 0.30, 0.42, 0.66), (0.36, 0.5, 0.72, 0.94)):
             states = simulate([Ball(-1.45, 2.8, 1.6, 0, r)], friction=0.012, restitution=e)

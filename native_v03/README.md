@@ -1001,7 +1001,8 @@ sphere. Pace, easing and camera cuts use the same timeline as `moves`.
 Travel determines rotation in radians about world Z by the no-slip rule
 −Δx/r. This is prescribed motion along the floor. Only the material
 coordinates turn. Texture makes rotation visible, while a uniformly shaded
-sphere looks the same. Bounces and collisions still lack spin.
+sphere looks the same. For bouncing and colliding spheres see
+Angular motion on contact below.
 
 From native_v03, use fresh directories for training and comparison.
 
@@ -1783,3 +1784,62 @@ second model voting teal. Example 13 correctly rejected a false white
 vote on stone. The gate applies to entire clips. It cannot repair
 individual masks during occlusion. Small synthetic tests support
 experimentation only. Existing analysis defaults remain unchanged.
+
+## Angular motion on contact
+
+The optional --spin control in take.py and direct.py applies to bounces
+and collisions with at least one wooden sphere. The existing learned
+geometry, grain, appearance and rebound weights are unchanged. The new
+motion comes from a solid-sphere simulation. Its angle in radians is
+recorded as roll in each frame. Omit the flag for the earlier behaviour.
+
+A body starts without spin. At the floor, slip equals horizontal
+velocity plus radius times angular velocity. The normal impulse limits
+how much friction can change the horizontal speed. With inertia
+2 m r² / 5, the slip changes by 3.5 times that velocity change. Friction
+stops at zero slip. The solver integrates to the end of sliding and then
+continues rolling at constant speed. Spin stays constant in flight.
+Sphere-to-sphere impulses are normal only. There is no torsional
+friction or rolling resistance. For staged collisions the solver adjusts
+launch speed when rolling begins before the requested impact frame.
+These shots can change translation as well as texture orientation.
+
+Tests cover 208 size and impact-frame combinations, checking contact
+time, momentum, energy and spin continuity. A separate sweep of 632
+learned rebound requests compared both directions, four sizes and all
+integer percentages from 12 to 90. Centres changed by less than 1e-12
+world units. Worst horizontal travel error was below 0.00336 units and peak
+height fraction error was below 0.000284. The measured travel is the
+horizontal displacement to the final sample.
+
+    python check_spin_contact.py weights bounce --resolution 256x256 512x288 832x480
+    python check_spin_contact.py weights collision --collisions --resolution 256x256 512x288 832x480
+    python check_spin_contact.py weights extra --blur --held --resolution 512x288 832x480
+
+We rendered 36 pairs of 32-frame shots, including 12 pairs with motion
+blur. The decoded grain check matches ideal wood templates to an inner
+patch of each wooden sphere. It uses known camera calibration, centres
+and radii. It receives no angle until scoring. The results measure
+consistency with the requested rotation on visible synthetic spheres.
+They do not establish real-world rotation tracking.
+
+| Spinning shots | Sphere frames | Mean absolute angle error | Maximum |
+|---|---:|---:|---:|
+| Bounces at three sizes | 384 | 0.12° | 0.54° |
+| Collisions at three sizes | 576 | 0.14° | 2.42° |
+| Blurred bounces at 256×256 | 128 | 0.18° | 0.82° |
+| Blurred collisions at 256×256 | 192 | 0.33° | 2.92° |
+
+Single-instant matching on a blurred small sphere initially missed
+by 66.83°. The revised evaluator averages candidate texture projections
+at the five shutter positions using the camera and centre path. It
+approximates spin as constant within each exposure. In two further
+shot designs at 512×288 and 832×480, all 192 spinning observations
+were within 0.71°. All bounce pairs preserved instance and range buffers.
+The earlier 24-clip rolling and occlusion regression also passed.
+
+The archive includes spin-samples.png, showing control and spinning
+crops for a bounce followed by the same comparison for an impact.
+In the two 256×256 shutter folders, metrics.json records the initial
+single-instant test and matched.json records the revised measurements,
+alternating control and spinning clips for each prompt.

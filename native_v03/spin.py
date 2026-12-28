@@ -58,10 +58,16 @@ def orientations(crop, x, y, z):
     # Contrast-normalized high frequencies suppress stain and broad illumination.
     angles = torch.arange(360, device=device).view(-1, 1, 1) * math.pi / 180
     scores = []
+    # A shutter calibration supplies a stack of projected surface points.
+    # Evaluate each candidate orientation at every subframe before pooling.
+    if x.ndim == 3:
+        angles = angles[:, None]
     for a in angles.split(60):
         c, s = a.cos(), a.sin()
-        q = torch.stack([x * c + y * s, y * c - x * s, z.expand(len(a), -1, -1)], -1)
+        q = torch.stack([x * c + y * s, y * c - x * s, z.expand(len(a), *z.shape)], -1)
         reference = wood_grain(q).squeeze(-1)
+        if x.ndim == 3:
+            reference = reference.mean(1)
         if reference.shape[1:] != crop.shape[1:3]:
             reference = F.avg_pool2d(reference, 2)
         scores.append(measured @ features(reference).T)

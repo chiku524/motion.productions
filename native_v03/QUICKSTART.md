@@ -210,3 +210,12 @@ The grain stays anchored as the camera moves. The metal can reflect
 the ball. Its environment lighting still uses the original studio.
 Use opaque subjects for these floors. The archive includes side-by-side
 examples in floors-atlas/256x256/pairs.mp4.
+
+## Watch the grain rotate on contact
+
+    python native_v03/take.py "A large yellow wooden sphere collides with a small white wooden ball at frame 22" impact --spin --motion-blur --resolution 832x480 --buffers
+
+In output/native-v03/spin-hold-shutter/832x480/pairs.mp4 the original
+shot is on the left and the spinning take is on the right. Watch how
+the wood grain turns after a bounce and continues turning through a
+collision. Omit --spin for the original sliding solver.

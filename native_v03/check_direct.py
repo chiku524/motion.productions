@@ -15,6 +15,29 @@ import torch
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_bounce_spin(self):
+        for prompt in ("a white sphere bounces right", "a red wooden ball moves left"):
+            with self.assertRaisesRegex(ValueError, "wooden"):
+                parse(prompt, spin=True)
+        for direction in ("left", "right"):
+            for amount in (12, 43, 90):
+                prompt = (
+                    f"a small white wooden ball bounces {direction} with a {amount} percent rebound"
+                )
+                plan = parse(prompt, spin=True)
+                control = list(timeline(parse(prompt)))
+                frames = list(timeline(plan))
+                for (cam, (s,)), (view, (base,)) in zip(frames, control, strict=True):
+                    self.assertEqual(cam, view)
+                    self.assertEqual(replace(s, roll=None), base)
+                # Integrating r d(omega) = 5/2 d(vx) gives this independent
+                # angle check at all sample times, including across impacts.
+                x0 = frames[0][1][0].center[0]
+                dx = frames[1][1][0].center[0] - x0
+                for i, (cam, objects) in enumerate(frames):
+                    for t, _, (s,) in [(i, cam, objects), *shutter_samples(plan, i, cam)]:
+                        self.assertAlmostEqual(s.roll, 2.5 * (s.center[0] - x0 - t * dx) / s.radius)
+
     def test_shutter_times(self):
         plan = parse("red ball moves right then cut to a tracking camera at frame 17")
         frames = list(timeline(plan))

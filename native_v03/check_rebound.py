@@ -53,6 +53,14 @@ class Rebounds(unittest.TestCase):
                         self.assertLess(abs(height - peak), 0.001)
                         for (_, objects), ball in zip(estimated, balls, strict=True):
                             self.assertLess(math.dist(objects[0].center, ball.center), 0.005)
+                        spinning = parse(
+                            f"a {size} red wooden sphere bounces {direction} with a {pc} percent rebound",
+                            spin=True,
+                        )
+                        for (_, (s,)), (_, (base,)) in zip(
+                            timeline(spinning, self.controller), estimated, strict=True
+                        ):
+                            self.assertLess(math.dist(s.center, base.center), 1e-12)
 
     def test_bad_request(self):
         for action in (

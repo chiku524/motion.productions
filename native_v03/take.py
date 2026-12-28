@@ -49,6 +49,12 @@ def modules(plan):
 def check(clip, plan, resolution, buffers, *, focus=None, aperture=None, floor=None):
     w, h = RESOLUTIONS[resolution]
     meta = json.loads(clip.with_suffix(".json").read_text())
+    if meta.get("spin", False) != plan.spin:
+        raise ValueError("Spin differs from the requested take")
+    if plan.spin and any(
+        not np.isfinite(obj.get("roll", np.nan)) for row in meta["frames"] for obj in row["objects"]
+    ):
+        raise ValueError("Missing rotation in spinning take")
     if meta.get("floor") != floor:
         raise ValueError("Floor differs from the requested take")
     if len(meta["frames"]) != plan.frames:
@@ -107,13 +113,14 @@ def take(
     buffers=False,
     object_reflections=False,
     ambient=False,
+    spin=False,
     floor=None,
     motion_blur=False,
     focus=None,
     aperture=None,
     lens_preview=False,
 ):
-    plan = parse(prompt)
+    plan = parse(prompt, spin=spin)
     lens.validate_focus(plan, focus, aperture, lens_preview)
     if motion_blur:
         validate_blur(plan)
@@ -157,6 +164,7 @@ def take(
         framing=framing,
         object_shadows=len(plan.objects) > 1,
         object_reflections=object_reflections,
+        spin=spin,
         floor=floor,
         motion_blur=motion_blur,
         focus=focus,
@@ -177,6 +185,7 @@ def take(
         buffers=buffers,
         load_and_render_seconds=seconds,
         object_reflections=object_reflections,
+        **(dict(spin=True) if spin else {}),
         **(dict(floor=floor) if floor else {}),
         **({"motion_blur": True} if motion_blur else {}),
         **(dict(focus=focus, aperture=aperture or lens.DEFAULT_RADIUS) if focus else {}),
@@ -189,6 +198,11 @@ def take(
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     lens.arguments(p)
+    p.add_argument(
+        "--spin",
+        action="store_true",
+        help="Rotate wooden spheres during bounces and collisions",
+    )
     p.add_argument("--floor", choices=FLOORS)
     p.add_argument("--ambient", action="store_true", help="Enable ambient floor occlusion")
     p.add_argument("prompt")

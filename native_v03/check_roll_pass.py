@@ -29,7 +29,7 @@ CASES = (
 )
 
 
-def read_angles(video, camera, ball, device):
+def read_angles(video, camera, ball, device, exposure=()):
     # A pair tracking camera translates with the sphere. Its optical axis
     # aims at z=0, so the sphere can be off centre even when following it.
     _, h, w, _ = video.shape
@@ -37,16 +37,31 @@ def read_angles(video, camera, ball, device):
     delta = eye.new_tensor(ball.center) - eye
     along = (delta * ray).sum(-1)
     disc = ball.radius**2 - (delta - along[..., None] * ray).square().sum(-1)
-    y, _ = torch.where(disc > 0)
+    y, x = torch.where(disc > 0)
+    if not y.numel():
+        raise ValueError("Sphere is outside the view")
+    left, right = int(x.min()) // 2, int(x.max()) // 2 + 1
     top, bottom = int(y.min()) // 2, int(y.max()) // 2 + 1
-    k = int(0.3 * (bottom - top))
+    k = int(0.3 * min(bottom - top, right - left))
     cy = (top + bottom) // 2
-    crop = (slice(2 * (cy - k), 2 * (cy + k)), slice(w - 2 * k, w + 2 * k))
+    cx = (left + right) // 2
+    crop = (slice(2 * (cy - k), 2 * (cy + k)), slice(2 * (cx - k), 2 * (cx + k)))
     distance = along[crop] - disc[crop].sqrt()
     xyz = (distance[..., None] * ray[crop] - delta) / ball.radius
     if not torch.isfinite(xyz).all():
         raise ValueError("Expected a calibrated sphere crop")
-    return orientations(video[:, cy - k : cy + k, w // 2 - k : w // 2 + k], *xyz.unbind(-1))
+    if exposure:
+        samples = [xyz]
+        for view, center in exposure:
+            origin, d = view.rays((2 * w, 2 * h), device)
+            d = d[crop]
+            shift = origin.new_tensor(center) - origin
+            projection = (shift * d).sum(-1)
+            discriminant = ball.radius**2 - (shift - projection[..., None] * d).square().sum(-1)
+            t = projection - discriminant.clamp_min(0).sqrt()
+            samples.append((t[..., None] * d - shift) / ball.radius)
+        xyz = torch.stack(samples)
+    return orientations(video[:, cy - k : cy + k, cx - k : cx + k], *xyz.unbind(-1))
 
 
 def evaluate(path, prompt, device):

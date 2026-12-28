@@ -20,6 +20,32 @@ class Ball:
             raise ValueError("Use finite parameters and positive radius and mass.")
 
 
+@dataclass
+class SpinningBall(Ball):
+    """Solid sphere. Positive spin turns counterclockwise about the z axis."""
+
+    angle: float = 0.0
+    omega: float = 0.0
+
+    def grip(self, limit):
+        # I = 2 m r² / 5. A horizontal impulse per mass dv changes
+        # contact slip vx + r omega by 3.5 dv. Never reverse the slip.
+        dv = max(-limit, min(limit, -(self.vx + self.radius * self.omega) / 3.5))
+        self.vx += dv
+        self.omega += 2.5 * dv / self.radius
+
+    def travel(self, duration, braking=0.0):
+        # During sustained contact integrate both rates through the instant
+        # sliding stops, then continue rolling without rolling resistance.
+        slip = self.vx + self.radius * self.omega
+        slide = min(duration, abs(slip) / (3.5 * braking)) if braking else 0.0
+        vx, omega = self.vx, self.omega
+        if slide:
+            self.grip(braking * slide)
+        self.x += self.vx * duration + (vx - self.vx) * slide / 2
+        self.angle += self.omega * duration + (omega - self.omega) * slide / 2
+
+
 def contact(a, b, restitution):
     """Resolve overlap along the contact normal with an inelastic normal impulse."""
     dx, dy = b.x - a.x, b.y - a.y
@@ -39,7 +65,7 @@ def contact(a, b, restitution):
         body.vy += ny * impulse * weight
 
 
-def staged_collision(left, right, frame=17):
+def staged_collision(left, right, frame=17, *, spin=False):
     """Slide two equal-density spheres to contact on a one-based frame at 16 fps."""
     if type(frame) is not int or frame not in IMPACT_FRAMES:
         raise ValueError("Choose an impact frame from 13 to 25")
@@ -50,19 +76,38 @@ def staged_collision(left, right, frame=17):
     gap = math.sqrt(left * right)
     braking = gravity * friction
     seconds = (frame - 1) / 16
-    speed = (1.45 - gap) / seconds + braking * seconds / 2
+    travel = 1.45 - gap
+    speed = travel / seconds + braking * seconds / 2
+    if spin and speed < 3.5 * braking * seconds:
+        # Sliding ends before impact. Integrate through the transition and
+        # invert travel = 5 v T / 7 + 2 v² / (49 mu g) for launch speed.
+        linear = 5 * seconds / 7
+        if travel <= 0:
+            raise ValueError("The spheres must start apart")
+        speed = 2 * travel / (linear + math.sqrt(linear**2 + 8 * travel / (49 * braking)))
     arrival = speed - braking * seconds
-    if arrival <= 0:
+    if not spin and arrival <= 0:
         raise ValueError("The spheres would stop before contact")
+    body = SpinningBall if spin else Ball
+    start = [
+        body(-1.45, left, speed, 0, left, left**3),
+        body(1.45, right, -speed, 0, right, right**3),
+    ]
     approach = simulate(
-        [Ball(-1.45, left, speed, 0, left, left**3), Ball(1.45, right, -speed, 0, right, right**3)],
+        start,
         frames=frame - 1,
         friction=friction,
         gravity=gravity,
         restitution=restitution,
     )
-    a = Ball(-gap, left, arrival, 0, left, left**3)
-    b = Ball(gap, right, -arrival, 0, right, right**3)
+    if spin:
+        a, b = start
+        a.travel(seconds, braking)
+        b.travel(seconds, braking)
+        a.x, b.x = -gap, gap
+    else:
+        a = Ball(-gap, left, arrival, 0, left, left**3)
+        b = Ball(gap, right, -arrival, 0, right, right**3)
     nx, ny = 2 * gap / (left + right), (right - left) / (left + right)
     # The smaller sphere cannot move down. The ground supplies that vertical
     # impulse, leaving only its horizontal inverse mass in the normal direction.
@@ -82,6 +127,8 @@ def floor_step(b, dt, g, e, mu):
     h = max(0.0, b.y - b.radius)
     if h + b.vy * dt - 0.5 * g * dt * dt > 0:
         b.x += b.vx * dt
+        if isinstance(b, SpinningBall):
+            b.angle += b.omega * dt
         b.y = b.radius + h + b.vy * dt - 0.5 * g * dt * dt
         b.vy -= g * dt
         return
@@ -94,6 +141,14 @@ def floor_step(b, dt, g, e, mu):
     if b.vy <= g * dt:
         b.vy = 0.0
     braking = mu * (impact + b.vy)
+    if isinstance(b, SpinningBall):
+        b.angle += b.omega * t
+        b.grip(braking)
+        b.travel(remaining, mu * g if b.vy == 0 else 0.0)
+        if b.vy:
+            b.y += b.vy * remaining - 0.5 * g * remaining**2
+            b.vy -= g * remaining
+        return
     b.vx = math.copysign(max(0.0, abs(b.vx) - braking), b.vx)
     if b.vy == 0:
         elapsed = min(remaining, abs(b.vx) / (mu * g)) if mu else remaining
@@ -137,6 +192,9 @@ def simulate(initial, frames=32, fps=16, gravity=9.81, restitution=0.72, frictio
             raise ValueError("Bodies overlap at start")
     # Bound travel per substep using total available mechanical energy.
     energy = sum(b.mass * (b.vx**2 + b.vy**2 + 2 * gravity * b.y) for b in bodies)
+    energy += sum(
+        0.4 * b.mass * (b.radius * b.omega) ** 2 for b in bodies if isinstance(b, SpinningBall)
+    )
     speed = math.sqrt(energy / min(b.mass for b in bodies))
     sub = max(1, math.ceil(max(240, 8 * speed / min(b.radius for b in bodies)) / fps))
     if sub > 4096:
