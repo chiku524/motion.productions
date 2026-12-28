@@ -1347,3 +1347,48 @@ ball. Coverage alone does not measure perceived quality. A separate
 832×480 studio take with a rolling wooden sphere and cylinder used
 1193 MiB peak allocated CUDA memory with centre-ray buffers. All twelve
 previous studio videos reproduced byte for byte with the option off.
+
+## Distinguishing reflections from direct views
+
+The sphere observer can see a convincing ball where only a reflection
+exists. For native takes with buffers and object reflections, direct.py
+now exports a separate boolean mask of **visible non-spherical metal**.
+The observer checks its video digest and dimensions before use. It
+reads no target IDs, depth, cue names or visibility labels from the
+renderer. The guard is an assisted measurement. RGB-only inference
+remains the default and is still needed to assess the network itself.
+
+With --tracking-pass --reflector-guard, the primary mask excludes the
+reflector exactly. Colour verification additionally excludes a margin
+of about two pixels per 256 rows to suppress edge spill from highlights.
+A preliminary 256-square run (seed 92848) had three spurious pink votes
+on eleven backlit reflection-only takes without this margin. A direct
+metal sphere remains eligible, including any reflection on its surface.
+This assumes a single sphere of interest surrounded by other shapes.
+
+Reproduce the final comparison using check_reflectors.py with the kit
+weight root, a fresh output root, --seed 93149 --edge-margin and each
+combination of --lighting front or back and --resolution 256x256 or
+832x480. Each group uses eleven colours and a randomly angled metal
+cube. The same 33 layouts are reused across conditions, yielding 132
+decoded 32-frame clips. Camera rays are checked for zero direct target
+pixels in the reflection-only group and a visible target in every frame
+of the two positive groups. The masks use the supplied colour cue.
+The separate palette vote chooses a colour or abstains.
+
+Across 1,408 reflection-only frames the original sphere-plus observer
+reported 1,339 false detections and observer-foils reported 878.
+With the auxiliary mask both reported zero. Observer-foils abstained
+on 44 of 44 reflection-only colour votes, up from 16 of 44.
+
+| Direct subject and light | Mask network | RGB IoU | Assisted IoU | Correct RGB / assisted votes out of 22 |
+|---|---|---:|---:|---:|
+| Rubber, front | sphere-plus | 82.65% | 88.19% | 16 / 18 |
+| Rubber, back | sphere-plus | 14.54% | 16.25% | 16 / 4 |
+| Sharp metal, front | foils | 51.46% | 56.87% | 12 / 12 |
+| Sharp metal, back | foils | 43.96% | 49.13% | 12 / 10 |
+
+All votes use observer-foils with median evidence. Reflections can supply
+a strong colour cue even when the directly visible subject is poorly
+lit. Use the guard for native masks and review backlit shots manually.
+An accepted colour alone is weak evidence for correct localization.

@@ -19,9 +19,51 @@ from observe import (
 )
 from looks import LOOKS, apply_grade
 from observer import COLORS, Observer, SphereObserver, nearest_colours, rgb, publish, train
+from camera import Object
+from reflector_guard import save_guard, load_guard, non_spherical_metal
 
 
 class VisibilityTests(unittest.TestCase):
+    def test_reflector_sidecar(self):
+        objects = [
+            Object(i, shape, (0, 1, 0), 1, (1, 1, 1), finish)
+            for i, shape, finish in [
+                (1, "sphere", "metal"),
+                (2, "cube", "metal"),
+                (3, "cone", "plastic"),
+            ]
+        ]
+        labels = torch.arange(4).view(1, 2, 2)
+        mask = non_spherical_metal(labels, objects)
+        self.assertTrue(torch.equal(mask, labels == 2))
+        with TemporaryDirectory() as tmp:
+            clip = Path(tmp) / "take.mp4"
+            clip.write_bytes(b"first")
+            save_guard(clip, mask)
+            np.testing.assert_array_equal(load_guard(clip, mask.shape), mask.numpy())
+            with self.assertRaisesRegex(ValueError, "Invalid reflector"):
+                load_guard(clip, (2, 1, 2))
+            clip.write_bytes(b"second")
+            with self.assertRaisesRegex(ValueError, "different video"):
+                load_guard(clip, mask.shape)
+
+    def test_guard_filters_verification(self):
+        model = SphereObserver().eval()
+        video = np.zeros((4, 32, 64, 3), dtype=np.uint8)
+        logits = torch.full((4, 32, 64), -2.0)
+        logits[:, 10:20, 20:30] = 4.0
+        with patch.object(model, "segment", return_value=logits):
+            baseline = sphere_scores(model, video)
+            guarded = sphere_scores(model, video, (logits > 0).numpy())
+            self.assertEqual(baseline[0]["green"], 4)
+            self.assertEqual(guarded[0]["green"], 0)
+            self.assertEqual(guarded[2]["green"], -2)
+            interior = np.zeros_like(video[..., 0], dtype=bool)
+            interior[:, 11:19, 21:29] = True
+            self.assertEqual(sphere_scores(model, video, interior)[0]["green"], 4)
+            self.assertEqual(sphere_scores(model, video, interior, edge_margin=True)[0]["green"], 0)
+            self.assertEqual(baseline, sphere_scores(model, video))
+
     def test_known_grade(self):
         original = torch.randint(
             256, (3, 127, 115, 3), generator=torch.Generator().manual_seed(987)

@@ -1,4 +1,4 @@
-"""Inspect an exported synthetic clip for a unique target colour, without any shot metadata."""
+"""Inspect RGB clips, optionally excluding known non-spherical metal surfaces."""
 
 import argparse
 from collections import deque
@@ -10,6 +10,7 @@ import torch
 from observer import COLORS, SphereObserver, load_observer, rgb
 from direct import RESOLUTIONS, progress
 from looks import LOOKS, apply_grade
+from reflector_guard import load_guard
 
 SHAPES = {(h, w, 3) for w, h in RESOLUTIONS.values()}
 
@@ -97,12 +98,22 @@ def colour_support(model, video):
 
 
 @torch.inference_mode()
-def sphere_scores(model, video):
+def sphere_scores(model, video, exclude=None, *, edge_margin=False):
     """Count positive frames and pool sustained evidence for a small sphere."""
     device = next(model.parameters()).device
     frames = torch.tensor(np.asarray(video), dtype=torch.float32, device=device) / 255
     inputs = model.prepare(frames)
     area = max(1, round(24 * (frames.shape[1] / 256) ** 2))
+    if exclude is not None:
+        exclude = torch.as_tensor(exclude, device=device)
+        if edge_margin:
+            # Decoding and upsampling can spill bright highlights just beyond
+            # the silhouette. Reserve this margin only for the colour vote.
+            r = max(1, round(frames.shape[1] / 128))
+            exclude = torch.nn.functional.max_pool2d(
+                exclude.float(), 2 * r + 1, stride=1, padding=r
+            ).bool()
+        exclude = exclude.flatten(1)
     scores = []
     for cue in COLORS:
         colour = frames.new_tensor(rgb(cue))
@@ -112,6 +123,8 @@ def sphere_scores(model, video):
                 for b in inputs.split(4)
             ]
         ).flatten(1)
+        if exclude is not None:
+            logits = logits.masked_fill(exclude, -1e4)
         top = logits.topk(max(24, area), dim=1).values
         scores.append(
             torch.stack(
@@ -205,7 +218,10 @@ def inspect(
     verifier=None,
     grade=None,
     median_evidence=False,
+    reflector_guard=False,
 ):
+    if reflector_guard and not tracking_pass:
+        raise ValueError("Use --reflector-guard with --tracking-pass")
     if median_evidence and not verifier:
         raise ValueError("Use --median-evidence with --verifier")
     if verifier and not tracking_pass:
@@ -229,6 +245,7 @@ def inspect(
         if len(sample) < 3:
             raise ValueError("A pass requires at least three frames")
         analysis = compensate(np.asarray(sample), grade, device)
+        exclude = load_guard(clip, analysis.shape[:3]) if reflector_guard else None
         pass_masks = (
             moving_pixels(analysis)
             if fixed_pass
@@ -236,14 +253,20 @@ def inspect(
         )
         for i in range(0, len(sample), 8):
             pass_masks[i : i + 8] &= estimate(model, analysis[i : i + 8], color)
+        if exclude is not None:
+            pass_masks &= ~exclude
         if verifier:
             judge = load_observer(verifier, device)
             if not isinstance(judge, SphereObserver):
                 raise ValueError("Expected a sphere observer for colour verification")
             judge.inference_height = model.inference_height
-            if median_evidence:
-                counts, _, scores = sphere_scores(judge, analysis)
-                selected = strongest(scores)
+            if median_evidence or reflector_guard:
+                counts, _, scores = sphere_scores(
+                    judge, analysis, exclude, edge_margin=reflector_guard
+                )
+                selected = (
+                    strongest(scores) if median_evidence else select_colour(counts, len(sample))
+                )
             else:
                 counts = colour_support(judge, analysis)
                 selected = select_colour(counts, len(sample))
@@ -288,6 +311,8 @@ def inspect(
             if frames:
                 flush()
     report = dict(color=color, fps=fps, frames=rows, fixed_pass=fixed_pass)
+    if reflector_guard:
+        report["excluded_surface"] = "non_spherical_metal"
     if grade:
         report["analysis_grade"] = grade
     if tracking_pass:
@@ -314,6 +339,11 @@ if __name__ == "__main__":
     parser.add_argument("color", choices=COLORS)
     parser.add_argument("out", type=Path)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--reflector-guard",
+        action="store_true",
+        help="Exclude non-spherical metal using the native .reflectors.npz sidecar",
+    )
     parser.add_argument(
         "--grade",
         choices=LOOKS["grades"],

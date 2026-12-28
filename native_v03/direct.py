@@ -15,6 +15,7 @@ from looks import apply_grade, resolve
 from motion import Ball, IMPACT_FRAMES, simulate, staged_collision
 from rebound import load_controller, predict, solve
 from surface import valid_fit
+from reflector_guard import non_spherical_metal, save_guard
 
 PALETTE = json.loads(
     (Path(__file__).resolve().parents[1] / "native_v02" / "primaries.json").read_text()
@@ -534,10 +535,13 @@ def export(
     subject_text, _ = resolve(" ".join(prompt.lower().strip().rstrip(".").split()))
     discoveries = {w: DISCOVERIES[w] for w in subject_text.split() if w in DISCOVERIES}
     if buffers:
+        labels = torch.stack(instances)
+        if object_reflections:
+            save_guard(out, non_spherical_metal(labels, plan.objects))
         np.savez_compressed(
             out.with_suffix(".npz"),
             range_world=torch.stack(ranges).cpu().numpy(),
-            instance_id=torch.stack(instances).cpu().numpy(),
+            instance_id=labels.cpu().numpy(),
         )
     out.with_suffix(".json").write_text(
         json.dumps(

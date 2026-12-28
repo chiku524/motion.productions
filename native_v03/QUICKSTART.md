@@ -150,3 +150,14 @@ prototype with no general language or photoreal generation capability.
 Use plain metal with an opaque companion. Named rough finishes and glass
 are unsupported here. The buffer labels identify the visible metal surface
 even where its reflection shows the ball.
+
+## Track a sphere around reflective metal
+
+    python native_v03/observe.py output/native-v03/observer-sphere-plus/observer.pt output/native-v03/guard-cli/take.mp4 green tracked-green --tracking-pass --reflector-guard --verifier output/native-v03/observer-foils/observer.pt --median-evidence --device cpu
+
+For a new shot use take.py with both --object-reflections and --buffers.
+Keep take.reflectors.npz alongside the original video. The optional guard
+excludes visible non-spherical metal from sphere estimates. It uses renderer
+information, so omit the flag for an independent RGB comparison. It cannot
+remove reflections inside a metal sphere. Check the masks video before
+relying on a colour decision, especially under backlighting.

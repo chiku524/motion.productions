@@ -17,6 +17,7 @@ from grain import load_texture
 from learn import load_field
 from rebound import load_controller
 from reflection import load_reflection
+from reflector_guard import load_guard
 from verify_kit import ROOT, WEIGHTS, verify
 
 MODELS = {
@@ -62,6 +63,15 @@ def check(clip, plan, resolution, buffers):
                 or ids.max() > len(plan.objects)
             ):
                 raise ValueError("Invalid instance or range buffers")
+            if meta.get("object_reflections"):
+                guard = load_guard(clip, ids.shape)
+                mirrors = [
+                    o.identity
+                    for o in plan.objects
+                    if o.material == "metal" and o.shape != "sphere"
+                ]
+                if not np.array_equal(guard, np.isin(ids, mirrors)):
+                    raise ValueError("Reflector mask differs from the visible metal")
             for labels, z in zip(ids, depth, strict=True):
                 hit = z[labels != 0]
                 if not np.isfinite(hit).all() or (hit <= 0).any():
