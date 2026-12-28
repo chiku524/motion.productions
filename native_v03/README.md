@@ -88,3 +88,80 @@ On 32 frames per panel at 16 fps the measured colour centroids tracked the
 planned centres with 0.52 px mean and 0.78 px maximum error across 192
 observations, with no masks touching the image border. This measures visible
 tracking on these colours. Six numerical tests cover physics independently.
+
+## Perspective shots
+
+From native_v03, using the trained piecewise field above:
+
+```sh
+python check_camera.py ../output/native-v03/edges2/geometry.pt
+python check_direct.py
+python direct.py ../output/native-v03/edges2/geometry.pt demo.mp4 "A red rubber ball passes behind a cyan cube under light from the right."
+python camera_demo.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/camera
+python shot_suite.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/directed
+python compare_motion.py ../output/native-v02/native-v02.pt ../output/native-v03/edges2/geometry.pt ../output/native-v03/matched
+```
+
+Use NumPy alongside the dependencies above. These tools run locally and write
+MP4s, shot plans and evaluation data to the chosen destinations. Use new paths
+to retain previous results. direct.py outputs 32 frames at 256 × 256 and 16 fps.
+The JSON sidecar records the camera, light, stable instance IDs, motion plan and
+visible pixel counts before encoding. Zero visible pixels can indicate occlusion.
+
+The grammar takes one noun phrase and action, optional lighting and optional
+camera direction. Articles are optional. Use one of the 16 registry colours
+from native_v02/primaries.json, an optional material and sphere (or ball),
+cube, cylinder or cone. The material can precede or follow the colour. Use
+rubber (matte), plastic (glossy, default), wood (wooden), metal (metallic)
+or glass. Wood uses a coloured stain. Glass is a single-object preview with
+approximate studio transmission, not a refractive scene simulation.
+
+* Actions: stands still, moves left/right, bounces left/right, passes behind,
+  passes in front of, collides with. The last three need another noun phrase.
+  Bounces and collisions use spheres only. Passes move the first object to the
+  right across a stationary second subject. Physics and movement are scripted.
+* Light: under light from the left, right or centre.
+* Camera: with a fixed camera, with a tracking camera, with an orbit camera,
+  with a pan left/right camera, with a truck left/right camera, or with a
+  dolly in/out camera. Tracking requires movement. Orbit requires a static
+  subject. Two-body clips allow fixed or tracking cameras only.
+
+Examples:
+
+- A pink metal cylinder stands still with a dolly in camera.
+- A red sphere bounces right with a tracking camera.
+- An orange wooden cube stands still with an orbit camera.
+
+The camera casts pinhole rays with perspective from world coordinates. A convex
+line search and front-root bisection evaluate the fitted field per instance.
+Nearest depth determines visibility. The stage uses a world-space floor and
+approximate contact shadows. Planning selects one lens per take with margin
+from projected bounding boxes. Stable IDs are assigned by the scene plan.
+This demonstrates depth ordering and appearance continuity in synthetic shots,
+not identity recognition from real footage. The parser is deterministic.
+
+### Decoded video checks
+
+Six camera studies showed near/far lateral displacements of 72.91 and 44.82 px
+(maximum deviation from the point approximation 0.42 px), tracking within
+0.51 px of centre, 3.10× dolly area growth and a pan of 111.42 px. The red
+subject disappeared behind the cube for eight frames and returned with a
+0.37% visible area difference. Tests also compare off-axis sphere silhouettes
+and ranges to independent ray geometry and reverse instance submission order.
+
+Twelve additional integration shots passed encoded checks. The tracking bounce
+stayed within 0.58 px of centre. With a fixed camera the red sphere disappeared
+for eight frames behind a cube and stayed visible on the foreground pass.
+With a wider tracking lens the cylinder hid it for six frames. The visibility
+check uses projected area and decoded-vs-buffer agreement because lens choice
+changes apparent size. Some cases only check for movement and correct dimensions.
+These examples were used during development.
+
+On ten common instructions (five actions × two light directions), both v0.2
+and v0.3 passed 10/10 decoded direction, bounce, contact or overlap checks.
+The reel pairs v0.2 on the left with v0.3 on the right. The older output
+is repeated spatially and temporally for playback only. At native settings
+v0.2 exported ten clips in 0.95 s and v0.3 in 12.70 s on the local GPU,
+including encoding and first-call overhead. v0.3 renders eight times the
+pixel samples, uses different staging and adds perspective. This test does
+not establish a general quality or per-pixel speed ranking.

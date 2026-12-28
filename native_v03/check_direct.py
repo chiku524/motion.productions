@@ -1,0 +1,63 @@
+"""Scene parser, plan and visibility regression cases."""
+
+import json
+from pathlib import Path
+import unittest
+from direct import PALETTE, parse, timeline
+
+
+class LanguageChecks(unittest.TestCase):
+    def test_registry(self):
+        src = (
+            Path(__file__).resolve().parents[1]
+            / "json registry exports/motion-registries-2026-02-21.json"
+        )
+        if not src.exists():
+            self.skipTest("Repository snapshot required")
+        colors = json.loads(src.read_text(encoding="utf8"))["registries"]["pure_static"][
+            "primitives"
+        ]["color_primaries"]
+        self.assertEqual(len(colors), 16)
+        for row in colors:
+            obj = parse(f"A {row['name']} rubber sphere moves left").objects[0]
+            self.assertEqual(tuple(round(c * 255) for c in obj.color), tuple(row[k] for k in "rgb"))
+        self.assertEqual(len(PALETTE), 16)
+
+    def test_order(self):
+        a = parse("A glossy red ball passes behind a blue cube under light from the right.")
+        b = parse("red plastic sphere passes behind blue cube under light from the right")
+        self.assertEqual(a, b)
+        self.assertGreater(a.light[0], 0)
+        self.assertEqual(len(a.objects), 2)
+        for _, (one, two) in timeline(a):
+            self.assertEqual((one.identity, two.identity), (1, 2))
+            self.assertLess(one.center[2], two.center[2])
+
+    def test_refuse_unsupported(self):
+        for phrase in (
+            "a red cube bounces left",
+            "a brown cone collides with a blue ball",
+            "red sphere stands still with a tracking camera",
+            "a red ball bounces away",
+            "yellow blue cube moves left",
+            "a clear yellow ball moves right",
+            "a red ball passes behind blue glass cube",
+            "a red ball moves right with an orbit camera",
+        ):
+            with self.assertRaises(ValueError):
+                parse(phrase)
+
+    def test_camera(self):
+        for side in ["left", "right"]:
+            for mode in ["truck", "pan"]:
+                seq = list(timeline(parse(f"orange cone stands still with a {mode} {side} camera")))
+                self.assertEqual(len(seq), 32)
+                start, end = seq[0][0], seq[-1][0]
+                self.assertEqual(start.eye == end.eye, mode == "pan")
+                self.assertEqual(end.target[0] > start.target[0], side == "right")
+        for cam, objects in timeline(parse("a red ball bounces right with a tracking camera")):
+            self.assertEqual(cam.target, objects[0].center)
+
+
+if __name__ == "__main__":
+    unittest.main()
