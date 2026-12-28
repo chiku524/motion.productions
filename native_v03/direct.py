@@ -401,6 +401,8 @@ def export(
     controller=None,
     object_shadows=False,
     texture=None,
+    reflection=None,
+    roughness=None,
 ):
     width, height = RESOLUTIONS[resolution]
     plan = parse(prompt)
@@ -412,6 +414,14 @@ def export(
         shading = WoodResponse(texture, response)
     else:
         shading = response
+    if reflection is not None:
+        from reflection import MetalResponse
+
+        if not any(o.material == "metal" for o in plan.objects):
+            raise ValueError("Use --reflection with a metal object")
+        shading = MetalResponse(reflection, roughness, shading)
+    elif roughness is not None:
+        raise ValueError("Use --roughness with --reflection")
     if object_shadows and quality != "studio":
         raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
@@ -491,6 +501,7 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 **({"neural_wood": True} if texture is not None else {}),
+                **({"metal_roughness": roughness} if reflection is not None else {}),
                 quality=quality,
                 **({"object_shadows": True} if object_shadows else {}),
                 **(
@@ -528,6 +539,8 @@ if __name__ == "__main__":
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
     p.add_argument("--texture", type=Path, help="Optional learned wood grain weights")
+    p.add_argument("--reflection", type=Path, help="Learned rough studio reflection weights")
+    p.add_argument("--roughness", type=float, help="Metal reflection spread, 0.035 to 0.45")
     p.add_argument(
         "--controller", type=Path, help="Optional learned inverse controller for explicit rebounds"
     )
@@ -558,12 +571,19 @@ if __name__ == "__main__":
         from grain import load_texture
 
         texture = load_texture(args.texture, args.device)
+    reflection = None
+    if args.reflection:
+        from reflection import load_reflection
+
+        reflection = load_reflection(args.reflection, args.device)
     export(
         load_field(args.weights, args.device),
         args.prompt,
         args.output,
         response=response,
         texture=texture,
+        reflection=reflection,
+        roughness=args.roughness,
         quality=args.quality,
         object_shadows=args.object_shadows,
         buffers=args.buffers,

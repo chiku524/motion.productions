@@ -125,12 +125,11 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None, joi
 
 
 def shade_surface(obj, world, p, n, d, key, response, hit=None):
-    if (
-        hit is not None
-        and obj.material == "wood"
-        and getattr(response, "texture", None) is not None
+    if hit is not None and (
+        (obj.material == "wood" and getattr(response, "texture", None) is not None)
+        or (obj.material == "metal" and getattr(response, "reflection", None) is not None)
     ):
-        # Only evaluate the texture at surface hits. Secondary rays can miss entirely.
+        # Evaluate detailed materials only at hits. Secondary rays can miss entirely.
         result = torch.zeros_like(world)
         result[hit] = shade_surface(obj, world[hit], p[hit], n[hit], d[hit], key, response)
         return result

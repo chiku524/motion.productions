@@ -1103,3 +1103,46 @@ centred sphere.
 In 576 additional raw frame pairs, removing the obstacles preserved
 the visible sphere's range exactly and RGB within 0.000001. This check
 used the fast solver without shadows and included two double passes.
+
+## Learned rough metal
+
+Use --reflection with --roughness between 0.035 and 0.45. Higher values
+broaden the reflected studio lights on every metal object. The spread is
+a standard deviation on the tangent plane around the mirror ray. It has
+no calibration to real materials. Metal keeps its original sharp finish
+when these options are omitted. With both --response and --reflection,
+the reflection model takes precedence for metal. Wood can still use
+--texture in the same shot.
+
+```sh
+python reflection.py rough
+python check_reflection.py rough/reflection.pt
+python reflection_views.py ../output/native-v03/edges2/geometry.pt rough/reflection.pt metal-tests
+python direct.py ../output/native-v03/edges2/geometry.pt metal.mp4 "a large yellow metal sphere stands still with an orbit camera" --quality studio --reflection rough/reflection.pt --roughness 0.18
+```
+
+Three models trained from scratch for 5,000 updates each on batches of
+2,048 random directions and spreads. Training targets averaged 128 studio
+samples with randomized angular offsets. Use --mode basic or --mode bands
+for the two baselines. The default informed model predicts a correction
+to an approximate blur of the studio lights. Every 500 steps the trainer
+saves optimizer and sampler state. Use --resume with the original settings.
+
+On 8,192 fresh directions compared to 4,096 samples per ray, mean absolute
+RGB errors before tint and clipping were 0.00959 for direct regression,
+0.00673 with Fourier features and 0.00207 for learned correction. The
+approximation alone scored 0.01584. Correction helped most for broad
+reflections and slightly worsened the narrowest range below 0.08.
+Direct integration with 128 samples still scored better at 0.00142.
+The correction model is specific to our fixed studio. It never sees
+nearby objects in reflections. The key highlight is broadened analytically.
+
+In 128 orbit views the correction model had the lowest spatial and
+frame-difference errors of all three learned variants on every shape.
+The held.mp4 panels show sharp, 1,024-sample reference, basic, bands,
+informed and 32× informed error. A separate fast-solver check compared
+384 frames at 256×256, 512×288 and 832×480 against a 512-sample reference.
+Clip mean foreground RGB error ranged from 0.00124 to 0.00234, compared
+with 0.01584 to 0.11418 for leaving the finish sharp. IDs and range stayed
+identical. These comparisons test reproduction of a requested rough finish.
+They do not measure preference or realism.

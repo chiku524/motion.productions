@@ -104,6 +104,11 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
       python native_v03/spin.py output/native-v03/spin-hold/256x256-0.mp4 small
 
+- output/native-v03/reflection-final/256x256.mp4 compares sharp, reference
+  and learned rough metal, followed by 32× absolute error. Try a new take.
+
+      python native_v03/direct.py output/native-v03/edges2/geometry.pt metal.mp4 "a large yellow metal sphere stands still with an orbit camera" --quality studio --reflection output/native-v03/frost-informed/reflection.pt --roughness 0.18 --device cpu
+
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.
