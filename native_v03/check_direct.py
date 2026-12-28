@@ -7,6 +7,21 @@ from direct import PALETTE, parse, timeline
 
 
 class LanguageChecks(unittest.TestCase):
+    def test_sweep(self):
+        for side, other in [("left", "right"), ("right", "left")]:
+            plan = parse(f"red sphere moves right under light moving from {side} to {other}")
+            self.assertEqual(
+                plan.light_at(0), parse(f"red sphere moves right under light from the {side}").light
+            )
+            self.assertEqual(
+                plan.light_at(31),
+                parse(f"red sphere moves right under light from the {other}").light,
+            )
+            with self.assertRaises(IndexError):
+                plan.light_at(32)
+            with self.assertRaises(ValueError):
+                parse(f"red sphere moves right under light moving from {side} to {side}")
+
     def test_registry(self):
         src = (
             Path(__file__).resolve().parents[1]

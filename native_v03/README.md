@@ -388,3 +388,41 @@ times in ms/frame exclude encoding and downsampling.
 Expect the largest gains with stationary opaque objects. The 12 development
 and 16 held-out composition clips, JSON sidecars and four review and metrics
 files reproduced byte for byte on the same machine.
+
+## Changing the light and exporting depth
+
+    python direct.py ../output/native-v03/edges2/geometry.pt lit.mp4 "A cyan sphere bounces left under light moving from right to left with a dolly in camera." --quality studio --response ../output/native-v03/appearance/response.pt --buffers
+    python check_lighting.py ../output/native-v03/edges2/geometry.pt ../output/native-v03/appearance/response.pt light-test1 --seed 66021
+
+A horizontal key light sweeps smoothly between left and right. Reverse the two
+words to reverse the sweep. The JSON records the initial direction and the
+per-frame vectors for moving lights. The renderer normalises these vectors.
+
+With --buffers, lit.npz contains range_world (float32 distance along unit camera
+rays in scene units, positive infinity for sky) and instance_id (uint8, zero for
+floor or sky). Each array has shape (frames, height, width). Glass records its
+first surface. Studio uses a separate centre ray at each output pixel. The
+visible_pixels count in JSON instead measures coverage over the four studio
+subpixels, so counts can differ at edges.
+
+The development set used seed 66000. Repeat the check above with seed 66022
+and a fresh folder for the second evaluation. Of 16 evaluation prompts, 15
+were new. In 512 matched frames, fixed and moving lighting gave identical
+ranges, IDs, camera poses, objects and visibility counts. The brightness
+centroid on the stationary spheres shifted 7.72–7.91 pixels to the right.
+For the 12 sphere shots, back-projecting centre rays into world coordinates
+gave a maximum radial error below 0.000043 scene units. Cosine similarity of
+mean decoded object RGB to requested colour was at least 0.995. This measures
+average hue direction and can miss local artefacts. The review shows fixed
+light, moving light and a range preview side by side.
+
+## Local research archive
+
+From native_v03 in a Git checkout, run the command below with the parent of the
+three training output directories. It packages committed native source from
+HEAD and the named local inference artifacts in bundle.py. Training snapshots
+and unrelated files stay outside the archive. Choose a fresh destination.
+
+    python bundle.py ../output native-kit.zip
+
+See QUICKSTART.md for the standalone CPU replay.

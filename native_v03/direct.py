@@ -9,7 +9,7 @@ import re
 import imageio.v2 as io
 import numpy as np
 import torch
-from camera import Camera, Object, render_sequence
+from camera import Camera, Object, render, render_sequence
 from learn import load_field
 from motion import Ball, simulate
 from surface import valid_fit
@@ -43,7 +43,8 @@ GRAMMAR = re.compile(
     + r" (?:(slowly|quickly) )?"
     + ACTION
     + r"(?: from (?:the )?(left|centre|right) to (?:the )?(left|centre|right))?"
-    + r"(?: under light from the (left|right|centre))?(?: with (?:an? )?(fixed|tracking|orbit|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
+    + r"(?: under light (?:from the (left|right|centre)|moving from (left|right) to (left|right)))?"
+    + r"(?: with (?:an? )?(fixed|tracking|orbit|dolly in|dolly out|pan left|pan right|truck left|truck right) camera)?"
 )
 
 
@@ -56,6 +57,15 @@ class Plan:
     anchors: tuple | None = None
     relations: tuple = ()
     frames: int = 32
+    sweep: bool = False
+
+    def light_at(self, frame):
+        if not 0 <= frame < self.frames:
+            raise IndexError(frame)
+        if not self.sweep:
+            return self.light
+        t = frame / (self.frames - 1)
+        return (self.light[0] * (1 - 2 * t * t * (3 - 2 * t)), *self.light[1:])
 
 
 def subject(i, modifiers, noun, default_radius):
@@ -83,7 +93,11 @@ def parse(prompt):
     match = GRAMMAR.fullmatch(text)
     if not match:
         raise ValueError("Unsupported instruction. See native_v03/README.md for the grammar.")
-    m1, n1, pace, single, pair, m2, n2, second, m3, n3, start, end, side, cam = match.groups()
+    m1, n1, pace, single, pair, m2, n2, second, m3, n3, start, end, side, source, dest, cam = (
+        match.groups()
+    )
+    if source and source == dest:
+        raise ValueError("A light sweep requires opposite sides")
     action = pair or single
     passing = action.startswith("passes")
     moving = action.startswith("moves")
@@ -132,7 +146,7 @@ def parse(prompt):
         raise ValueError("Orbits require a stationary subject")
     if pair and cam not in (None, "fixed", "tracking"):
         raise ValueError("Two-object shots support a fixed or tracking camera")
-    light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or "left"], 0.75, 0.65)
+    light = ({"left": -0.8, "right": 0.8, "centre": 0.0}[side or source or "left"], 0.75, 0.65)
     return Plan(
         action,
         tuple(objects),
@@ -141,6 +155,7 @@ def parse(prompt):
         (start, end) if start else None,
         relations,
         CONTROLS["frames"][pace or "normal"],
+        bool(source),
     )
 
 
@@ -240,7 +255,7 @@ def timeline(plan):
         yield replace(cam, fov=lens), objects
 
 
-def export(model, prompt, out, *, response=None, quality="baseline"):
+def export(model, prompt, out, *, response=None, quality="baseline", buffers=False):
     plan = parse(prompt)
     if quality not in ("baseline", "fast", "studio"):
         raise ValueError("Expected baseline, fast or studio")
@@ -257,16 +272,31 @@ def export(model, prompt, out, *, response=None, quality="baseline"):
     metadata = []
     shots = list(timeline(plan))
     counts = []
-    outputs = render_sequence(
-        model,
-        shots,
+    ranges, instances = [], []
+    options = dict(
         size=256 * factor,
-        light=plan.light,
         response=response,
         fast=quality != "baseline",
         shadows=quality == "studio",
     )
-    for (cam, objects), (rgb, ids, _) in zip(shots, outputs, strict=True):
+    if plan.sweep:
+        # Fixed geometry still changes colour and shadow under a travelling key.
+        outputs = (
+            render(model, cam, objects, light=plan.light_at(i), **options)
+            for i, (cam, objects) in enumerate(shots)
+        )
+    else:
+        outputs = render_sequence(model, shots, light=plan.light, **options)
+    for i, ((cam, objects), (rgb, ids, depth)) in enumerate(zip(shots, outputs, strict=True)):
+        if buffers:
+            if factor > 1:
+                # Pixel centres are between the four studio subrays. Trace them
+                # explicitly so foreground and background depths never average.
+                _, labels, depth = render(model, cam, objects, 256, plan.light_at(i), fast=True)
+            else:
+                labels = ids
+            ranges.append(depth)
+            instances.append(labels.byte())
         if factor > 1:
             rgb = rgb.view(256, factor, 256, factor, 3).mean((1, 3))
         frames.append(rgb)
@@ -275,6 +305,7 @@ def export(model, prompt, out, *, response=None, quality="baseline"):
             dict(
                 camera=asdict(cam),
                 objects=[asdict(o) for o in objects],
+                **({"light": plan.light_at(i)} if plan.sweep else {}),
             )
         )
     out.parent.mkdir(exist_ok=True, parents=True)
@@ -282,6 +313,12 @@ def export(model, prompt, out, *, response=None, quality="baseline"):
     for row, sizes in zip(metadata, torch.stack(counts).tolist(), strict=True):
         row["visible_pixels"] = [round(n / factor**2) for n in sizes]
     io.mimwrite(out, video, fps=16, codec="libx264", quality=9)
+    if buffers:
+        np.savez_compressed(
+            out.with_suffix(".npz"),
+            range_world=torch.stack(ranges).cpu().numpy(),
+            instance_id=torch.stack(instances).cpu().numpy(),
+        )
     out.with_suffix(".json").write_text(
         json.dumps(
             dict(
@@ -303,6 +340,11 @@ if __name__ == "__main__":
     p.add_argument("prompt")
     p.add_argument("--response", type=Path, help="Optional learned opaque material weights")
     p.add_argument("--quality", choices=("baseline", "fast", "studio"), default="baseline")
+    p.add_argument(
+        "--buffers",
+        action="store_true",
+        help="Export centre-ray range and instance ID arrays beside the video",
+    )
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = p.parse_args()
     if args.output.suffix.lower() != ".mp4":
@@ -319,4 +361,5 @@ if __name__ == "__main__":
         args.output,
         response=response,
         quality=args.quality,
+        buffers=args.buffers,
     )
