@@ -52,8 +52,13 @@ class Object:
     yaw: float = 0.0
     pitch: float = 0.0
     roll: float | None = None
+    roughness: float | None = None
 
     def __post_init__(self):
+        if self.roughness is not None and (
+            self.material != "metal" or not 0.035 <= self.roughness <= 0.45
+        ):
+            raise ValueError("Roughness requires a metal surface and a spread from 0.035 to 0.45")
         if self.roll is not None and (self.shape != "sphere" or not math.isfinite(self.roll)):
             raise ValueError("Only spheres support a finite rolling angle")
         if self.identity <= 0 or self.shape not in SHAPES or self.radius <= 0:
@@ -125,6 +130,9 @@ def studio_floor(eye, direction, objects, model=None, key=None, static=None, joi
 
 
 def shade_surface(obj, world, p, n, d, key, response, hit=None):
+    if isinstance(response, dict):
+        # Resolve the hit object's finish, also for shadows and secondary rays.
+        response = response[obj.identity]
     if hit is not None and (
         (obj.material == "wood" and getattr(response, "texture", None) is not None)
         or (obj.material == "metal" and getattr(response, "reflection", None) is not None)

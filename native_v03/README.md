@@ -1146,3 +1146,27 @@ Clip mean foreground RGB error ranged from 0.00124 to 0.00234, compared
 with 0.01584 to 0.11418 for leaving the finish sharp. IDs and range stayed
 identical. These comparisons test reproduction of a requested rough finish.
 They do not measure preference or realism.
+
+## One finish per metal object
+
+With --reflection, choose polished, satin or rough on each metal object
+independently. An unqualified metal keeps its usual shading. The words
+resolve to 0.08, 0.21 and 0.42 in controls.json. On a horizontal sweep of
+the studio light at y = 0.32, the learned peak-to-trough RGB contrast
+fell from 0.845 through 0.507 to 0.179. The values are creative presets.
+To set one spread globally instead, omit the finish words and supply
+--roughness. Mixing these two modes raises an error.
+
+```sh
+python direct.py ../output/native-v03/edges2/geometry.pt pair.mp4 "a large polished yellow metal sphere stands behind a satin blue metal cylinder with a truck right camera" --quality studio --reflection rough/reflection.pt
+python finish_edits.py ../output/native-v03/edges2/geometry.pt rough/reflection.pt wood/texture.pt edits
+```
+
+Five scripted scenes, three finishes and three sizes produced 45 takes
+of 32 frames each. Changing one word preserved IDs and range exactly
+and changed zero raw pixels outside the edited surface. Mean absolute
+RGB change on that surface ranged from 0.0276 to 0.0686 between adjacent
+presets. The test uses one ray per pixel with shadows, seed 71948 for
+registry colours and opaque objects only. Glass can show changes to a
+surface behind it. In a separate studio glass shot, satin produced a
+byte-identical MP4 to the numeric 0.21 setting.

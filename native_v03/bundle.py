@@ -22,6 +22,8 @@ for name in (
     "frost-informed/test.json",
     "frost-bands/test.json",
     "reflection-final/results.json",
+    "finish-edit/edits.json",
+    "finish-edit/256x256.mp4",
     "reflection-final/256x256.mp4",
     "frost-informed/mixed.mp4",
     "wood-uniform/face.json",

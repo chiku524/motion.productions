@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import torch
 
-from direct import export
+from direct import export, parse, metal_finishes
 from materials import shader
 from reflection import MetalResponse, evaluate, fit, load_reflection
 
@@ -16,6 +16,29 @@ weights = None
 
 
 class ReflectionChecks(unittest.TestCase):
+    def test_named(self):
+        plan = parse(
+            "a large polished blue metal sphere passes behind a satin red metallic cube and a rough green metal cone"
+        )
+        self.assertEqual([o.roughness for o in plan.objects], [0.08, 0.21, 0.42])
+        with self.assertRaisesRegex(ValueError, "reflection"):
+            metal_finishes(plan.objects, None, None, None)
+        with self.assertRaisesRegex(ValueError, "global"):
+            metal_finishes(plan.objects, object(), 0.11, None)
+        for text in (
+            "large polished green glass ball",
+            "satin red sphere",
+            "satin rough red metal cube",
+        ):
+            with self.assertRaises(ValueError):
+                parse(text + " stands still")
+
+    def test_untouched_metal(self):
+        plan = parse("a rough yellow metal sphere collides with a red metal sphere")
+        mapped = metal_finishes(plan.objects, object(), None, None)
+        self.assertEqual(mapped[1].roughness, 0.42)
+        self.assertIsNone(mapped[2])
+
     def test_domain(self):
         for invalid in (None, 0.034, 0.451, float("nan")):
             with self.assertRaises(ValueError):

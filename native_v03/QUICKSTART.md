@@ -109,6 +109,10 @@ Use fresh output names. Omit both CPU options for automatic device selection.
 
       python native_v03/direct.py output/native-v03/edges2/geometry.pt metal.mp4 "a large yellow metal sphere stands still with an orbit camera" --quality studio --reflection output/native-v03/frost-informed/reflection.pt --roughness 0.18 --device cpu
 
+- output/native-v03/finish-edit/256x256.mp4 shows a one-word finish edit
+  from polished to satin to rough. Keep --reflection and omit --roughness
+  to specify each finish in the prompt, for example “a polished red metal
+  ball collides with a rough blue metal ball”.
 - native_v03/README.md covers training, measurements and limitations. Commands there
   use native_v03 as the working directory. Earlier research stages may require
   regenerating their intermediate checkpoints.

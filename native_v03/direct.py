@@ -33,7 +33,7 @@ FINISH = {
     "glass": "glass",
 }
 CONTROLS = json.loads(Path(__file__).with_name("controls.json").read_text())
-NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,2}) (sphere|ball|cube|cylinder|cone)"
+NOUN = r"(?:an? )?([a-z]+(?: [a-z]+){0,3}) (sphere|ball|cube|cylinder|cone)"
 ACTION = (
     r"(?:((?:stands still|bounces left|bounces right|moves left|moves right|moves|rolls left|rolls right|rolls))"
     r"|((?:passes|rolls) (?:behind|in front of)|collides with|stands (?:directly )?(?:behind|in front of)) "
@@ -99,18 +99,26 @@ def subject(i, modifiers, noun, default_radius):
     colors = [w for w in words if w in COLORS]
     finishes = [w for w in words if w in FINISH]
     sizes = [w for w in words if w in CONTROLS["radius"]]
+    spreads = [CONTROLS["metal_roughness"][w] for w in words if w in CONTROLS["metal_roughness"]]
     if (
         len(colors) != 1
         or len(finishes) > 1
         or len(sizes) > 1
-        or len(sizes) + len(finishes) + 1 != len(words)
+        or len(spreads) > 1
+        or len(sizes) + len(finishes) + len(spreads) + 1 != len(words)
     ):
         raise ValueError(f"Use one registry colour and at most one size and finish: {modifiers}")
     material = FINISH[finishes[0]] if finishes else "plastic"
     shape = "sphere" if noun == "ball" else noun
     radius = CONTROLS["radius"][sizes[0]] if sizes else default_radius
     return Object(
-        i, shape, (0, radius, 0), radius, tuple(c / 255 for c in COLORS[colors[0]]), material
+        i,
+        shape,
+        (0, radius, 0),
+        radius,
+        tuple(c / 255 for c in COLORS[colors[0]]),
+        material,
+        roughness=spreads[0] if spreads else None,
     )
 
 
@@ -389,6 +397,28 @@ def single_view(plan, controller=None):
 RESOLUTIONS = {"256x256": (256, 256), "512x288": (512, 288), "832x480": (832, 480)}
 
 
+def metal_finishes(objects, reflection, roughness, shading):
+    named = any(o.roughness is not None for o in objects)
+    if reflection is None:
+        if named or roughness is not None:
+            raise ValueError("Metal roughness requires --reflection")
+        return shading
+    from reflection import MetalResponse
+
+    if not any(o.material == "metal" for o in objects):
+        raise ValueError("Use --reflection with a metal object")
+    if not named:
+        return MetalResponse(reflection, roughness, shading)
+    if roughness is not None:
+        raise ValueError("Choose named metal finishes or global --roughness")
+    return {
+        o.identity: MetalResponse(reflection, o.roughness, shading)
+        if o.roughness is not None
+        else shading
+        for o in objects
+    }
+
+
 def export(
     model,
     prompt,
@@ -414,14 +444,7 @@ def export(
         shading = WoodResponse(texture, response)
     else:
         shading = response
-    if reflection is not None:
-        from reflection import MetalResponse
-
-        if not any(o.material == "metal" for o in plan.objects):
-            raise ValueError("Use --reflection with a metal object")
-        shading = MetalResponse(reflection, roughness, shading)
-    elif roughness is not None:
-        raise ValueError("Use --roughness with --reflection")
+    shading = metal_finishes(plan.objects, reflection, roughness, shading)
     if object_shadows and quality != "studio":
         raise ValueError("Use --quality studio with --object-shadows")
     if quality not in ("baseline", "fast", "studio"):
@@ -501,7 +524,7 @@ def export(
                 light=plan.light,
                 neural_response=response is not None,
                 **({"neural_wood": True} if texture is not None else {}),
-                **({"metal_roughness": roughness} if reflection is not None else {}),
+                **({"metal_roughness": roughness} if roughness is not None else {}),
                 quality=quality,
                 **({"object_shadows": True} if object_shadows else {}),
                 **(
