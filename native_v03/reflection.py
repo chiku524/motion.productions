@@ -9,7 +9,7 @@ from torch import nn
 from torch.nn.functional import normalize
 from materials import studio, shader
 from appearance import dot
-from environments import MAPS
+from environments import MAPS, fill_sunset
 
 PROBES = ("softbox", "sunset", "overcast")
 
@@ -71,10 +71,14 @@ class SelectedMap(nn.Module):
         super().__init__()
         self.model = model
         self.environment_name = name
-        self.offset = 3 * PROBES.index(name)
+        self.offset = None if name == "sunset-fill" else 3 * PROBES.index(name)
 
     def forward(self, ray, w):
-        return self.model(ray, w)[..., self.offset : self.offset + 3]
+        rgb = self.model(ray, w)
+        if self.offset is None:
+            _, warm, cloudy = rgb.split(3, -1)
+            return fill_sunset(warm, cloudy)
+        return rgb[..., self.offset : self.offset + 3]
 
 
 class MetalResponse:

@@ -308,3 +308,11 @@ the rough reflection weights for the requested environment. Nearby
 object reflections still require sharp metal. See the three-way
 comparison in output/native-v03/maps-held/256x256/comparison.mp4.
 The order is dense reference, basic network and selected network.
+
+## Preserve dark metal detail at sunset
+
+    python native_v03/take.py "A medium polished orange metal cube moves left with a three-quarter right camera" warm --environment sunset-fill --buffers
+
+Use sunset-fill to lift dark reflections and soften strong highlights.
+Use sunset for deeper shadows. This affects reflective materials only.
+See output/native-v03/fill-final/256x256/pairs.mp4 for matched examples.

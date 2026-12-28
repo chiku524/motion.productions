@@ -31,7 +31,22 @@ def strip_light(ray):
     return fill + softbox(ray) * 0.65
 
 
-MAPS = {"studio": studio, "softbox": strip_light, "sunset": sunset, "overcast": cloudy_sky}
+def fill_sunset(warm, cloudy):
+    # Linear radiance mixing commutes with averaging over a rough reflection.
+    return 0.55 * warm + 0.20 * cloudy + 0.12
+
+
+def sunset_fill(ray):
+    return fill_sunset(sunset(ray), cloudy_sky(ray))
+
+
+MAPS = {
+    "studio": studio,
+    "softbox": strip_light,
+    "sunset": sunset,
+    "overcast": cloudy_sky,
+    "sunset-fill": sunset_fill,
+}
 
 
 def validate_environment(objects, name):

@@ -2212,3 +2212,34 @@ Across all nine combinations RGB MAE fell from 1.435 to 0.767 and
 temporal MAE from 1.486 to 0.788. The sunset cube still showed very
 dark side faces in the reference and both fits. Studio collision video,
 scene metadata and buffers reproduced the preceding kit byte for byte.
+
+## Sunset reflection fill
+
+    python check_environment.py weights fill-final --fill --resolution 256x256 512x288 832x480
+    python check_environment.py weights fill-independent --hold --resolution 256x256 512x288 832x480
+
+The optional sunset-fill environment mixes 55% of the sunset probe
+with 20% of the cloudy probe and adds 0.12 neutral radiance. Averaging
+over the roughness kernel commutes with this affine transform. The same
+mix works on the predicted RGB triples without training another network.
+The original sunset setting remains available.
+
+We compared 32-frame shots with identical poses and buffers, measuring
+the fraction of visible subject pixels below 16 in decoded Rec.709
+weighted RGB and the fraction reaching 250 in any colour channel.
+Values below are averages of frame percentages. They are diagnostic
+thresholds, not measurements of physical exposure.
+
+At 832×480 the initial blend raised bright-channel coverage on the
+satin white sphere from 15.47% to 24.06%. Reducing the sky contributions
+brought it to 6.96%. On the sharp yellow cone the final mix reduced
+the same measure from 22.30% to 13.57%. The polished orange cube
+dropped from 71.36% dark pixels to zero. All four development shots
+showed under 1% dark pixels with fill at all three resolutions.
+
+Three further shots at each size tested the selected mix without
+retuning. At 832×480, the cyan cylinder went from 53.49% dark pixels
+to zero. A tracked collision went from 30.74% to 11.73% with bright
+channels dropping from 6.06% to 0.95%. The green cone showed neither
+extreme with either setting. The fill reduces contrast and can mute
+the sky colour. It does not guarantee shadow detail on every subject.

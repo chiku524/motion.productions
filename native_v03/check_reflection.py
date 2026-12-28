@@ -20,7 +20,7 @@ class ReflectionChecks(unittest.TestCase):
     def test_environment(self):
         if map_weights is None:
             self.skipTest("Supply multi-map weights")
-        for name in PROBES:
+        for name in (*PROBES, "sunset-fill"):
             model = load_environment(map_weights, "cpu", name)
             self.assertEqual(model.environment_name, name)
             metrics = evaluate(model, "cpu", seed=80917, count=2048, samples=1024)
