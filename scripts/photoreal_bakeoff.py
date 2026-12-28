@@ -148,11 +148,13 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
     from src.photoreal.quality import assess, load_detector, retry_prompt, selection_key
     from src.photoreal.verification import load_scene_checker
     from src.photoreal.scene_control import grade_scene
+    from src.photoreal.motion import frame_video, source_width, steady_exposure
 
     detector = None
     checker = None
     mode = getattr(args, "scene_check", "auto")
-    if plan.environment and mode != "off":
+    check_profile = plan.motion == "follow" and plan.action == "walk" and plan.direction
+    if (plan.environment or check_profile) and mode != "off":
         checker = load_scene_checker(mode == "required")
     decision.update(
         balance_night=plan.balance_night, environment=plan.environment, action=plan.action, direction=plan.direction
@@ -169,10 +171,11 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
     def generate(seed, prompt, exclusions, depth, frames, steps, preview):
         nonlocal total, peak
         runner.cand = initial if depth else candidate
+        width = source_width(args.width, plan.motion)
         raw, stats = runner.render(
             prompt,
             control if depth else guide,
-            width=args.width,
+            width=width,
             height=args.height,
             num_frames=frames,
             steps=steps,
@@ -180,8 +183,9 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
             exclusions=exclusions,
             progress=progress,
         )
-        if raw.shape != (frames, args.height, args.width, 3):
+        if raw.shape != (frames, args.height, width, 3):
             raise ValueError(f"Unexpected render dimensions {raw.shape}")
+        raw, framing = frame_video(raw, args.width, plan, detector)
         total += stats["render_seconds"]
         peak = max(peak, stats["peak_vram_gb"])
         matched = grade_scene(
@@ -192,6 +196,10 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
             fidelity=args.fidelity,
             balance_night=plan.balance_night,
         )
+        if plan.motion and args.fidelity == 0 and (args.match is None or args.match > 0):
+            adjusted = steady_exposure(matched, plan.structure_prompt)
+            framing["steady_exposure"] = adjusted is not matched
+            matched = adjusted
         quality = assess(matched, plan, detector, checker)
         record = dict(
             decision,
@@ -203,6 +211,7 @@ def render_auto(runner, candidate, plan, decision, guide, control, directory, ar
             mode=runner.cand.mode,
             depth_scale=depth,
             preview=preview,
+            framing=framing,
             quality=quality,
             **stats,
         )
@@ -295,6 +304,10 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cond-scale", type=float, default=None,
                     help="override VACE conditioning scale for layout/depth candidates")
+    ap.add_argument("--no-motion-control", action="store_true",
+                    help="disable automatic shot staging, overscan, framing and temporal correction")
+    ap.add_argument("--vehicle-path", action=argparse.BooleanOptionalAction, default=True,
+                    help="use dedicated depth conditioning for a single crossing taxi")
     ap.add_argument("--no-subject", action="store_true",
                     help="structure guide controls environment + camera only; subject comes from the prompt")
     ap.add_argument("--no-palette-words", action="store_true",
@@ -398,7 +411,9 @@ def main() -> int:
                 lighting_preset=meta.get("lighting"), palette_colors=meta.get("palette"),
                 setting=meta.get("setting"))
             words = (args.palette_words or palette_words_for_fidelity(args.fidelity)) and not args.no_palette_words
-            plan = plan_scene(meta["user_prompt"], spec, palette_words=words) if auto else None
+            plan = plan_scene(meta["user_prompt"], spec, palette_words=words,
+                              motion_control=not args.no_motion_control,
+                              vehicle_control=args.vehicle_path and not args.no_subject) if auto else None
             prompt = plan.prompt if plan else build_model_prompt(meta["user_prompt"], spec, palette_words=words)
             guide = read_video(d / "guide.mp4")
             if len(guide) < num_frames:
@@ -411,9 +426,14 @@ def main() -> int:
                 runner.cand = replace(cand, mode="depth", kwargs={"conditioning_scale": scale}) if use_depth else cand
                 if use_depth:
                     spec.camera_motion = plan.camera
-                    control = render_structure_guide(plan.structure_prompt, spec, width=args.width,
-                                                     height=args.height, num_frames=num_frames, fps=args.fps,
-                                                     draw_subject=False)
+                    if plan.motion == "cross":
+                        from src.photoreal.vehicle_path import vehicle_path
+
+                        control = vehicle_path(args.width, args.height, num_frames, plan.direction)
+                    else:
+                        control = render_structure_guide(plan.structure_prompt, spec, width=args.width,
+                                                         height=args.height, num_frames=num_frames, fps=args.fps,
+                                                         draw_subject=False)
                     write_video(d / "structure_auto.mp4", control, args.fps)
                 else:
                     control = guide

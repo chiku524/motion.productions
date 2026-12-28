@@ -135,6 +135,7 @@ def stabilize(frames, tracks, background_exclusions, video=None):
         bridged=bridged,
         to_first_pixels=transforms,
         horizontal_span=float(np.ptp(offsets[:, 0])),
+        horizontal_travel=float(offsets[-1, 0]),
         vertical_span=float(np.ptp(offsets[:, 1])),
         scale_change=max(abs(math.hypot(*m[0, :2]) - 1) for m in matrices),
     )

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .motion import check_profile, exposure_residual, path_evidence
 from .verification import SETTINGS, track_evidence, vehicle_boxes
 
 
@@ -181,7 +182,7 @@ def assess(video, plan, detector=None, scene_checker=None):
         reasons["blank_frames"] = 70
     if not np.any(np.diff(sample, axis=0)):
         reasons["frozen"] = 55
-    counts = evidence = tracking = environment = None
+    counts = evidence = tracking = environment = path = None
     if plan.environment:
         if scene_checker is None:
             reasons["environment_unchecked"] = 0
@@ -206,6 +207,26 @@ def assess(video, plan, detector=None, scene_checker=None):
             if tracking["camera"].get("consistent") is False:
                 # A weak camera cue warrants review without discarding a good action.
                 reasons["camera_motion_unconfirmed"] = 0
+            path = path_evidence(tracking, plan)
+            if (
+                plan.motion == "follow"
+                and plan.action == "walk"
+                and plan.direction
+                and tracking["action_verified"]
+            ):
+                if scene_checker is None:
+                    reasons["side_view_unchecked"] = 0
+                else:
+                    profile = check_profile(samples, tracking, scene_checker)
+                    tracking["profile"] = profile
+                    if not profile["verified"]:
+                        tracking["action_verified"] = False
+                        reasons["side_view_unconfirmed"] = 0
+            if path:
+                if path["framed"] is False:
+                    reasons["path_unconfirmed"] = 10
+                if path["max_velocity_change"] > 0.19:
+                    reasons["trajectory_jump"] = 12
             if not tracking["verified"] and evidence["verified"]:
                 reasons["track_interrupted"] = 12
             if tracking["action_verified"] is False:
@@ -232,6 +253,8 @@ def assess(video, plan, detector=None, scene_checker=None):
         exact_count=plan.exact_count,
         count_evidence=evidence,
         tracking=tracking,
+        path=path,
+        luma_residual=float(np.mean(np.abs(exposure_residual(video)))),
         vehicle_color=plan.vehicle_color,
         environment=environment,
         detector=getattr(detector, "backend", None) if counts is not None else None,
@@ -265,6 +288,22 @@ def retry_prompt(plan, flags):
         )
         if plan.direction:
             cues.append(f"moving steadily toward the {plan.direction}")
+    if "path_unconfirmed" in flags:
+        cues.append(
+            "full view of the route, subject travels between opposite edges of the frame"
+            if plan.motion == "cross"
+            else "subject stays in the middle third of the image"
+        )
+    if "trajectory_jump" in flags:
+        cues.append("continuous motion at a steady pace without sudden changes of position")
+    if "side_view_unconfirmed" in flags:
+        cues.append(
+            "strict side profile, parallel to the picture plane, pavement and storefronts passing behind"
+        )
+        negatives.extend(["rear view", "front view"])
+    if "action_unconfirmed" in flags and plan.motion.startswith("pan_") and plan.action == "parked":
+        cues.append("locked wheels and unchanged orientation, only the camera moves")
+        negatives.extend(["turning vehicles", "driving away"])
     if "underexposed" in flags:
         cues.append("visible subject and surroundings, soft reflected fill light, open shadows")
         negatives.append("featureless black shadows")

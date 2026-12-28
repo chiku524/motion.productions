@@ -92,8 +92,9 @@ palette drift.
 * Automatic rendering saves the actual prompt, additional exclusions, camera, route, strength
   and exposure in `plan.json`. The shared `prompt.json` describes the original guide and baseline.
 * The default is text only. Confined alleys use perspective at 0.30 and forest paths or
-  walks use trunks at 0.25. Crossings, pans, snow and waterfalls skip depth.
-  These guides omit subject silhouettes and are saved as
+  walks use trunks at 0.25. A single taxi crossing a street can use a dedicated
+  vehicle path at 0.45. Other crossings, pans, snow and waterfalls skip depth.
+  Only the taxi guide includes a subject. Depth inputs are saved as
   `structure_auto.mp4`. Close-ups, aerial views, running subjects and underwater scenes
   bypass depth. Use `--cond-scale 0` to disable depth or a positive value to override its
   strength on eligible scenes.
@@ -104,6 +105,39 @@ palette drift.
   `plan.json` and regrades the compressed raw video, so small encoding differences are expected.
 * Palette drift now accumulates in float64. Recompute older measurements before comparing long
   clips. Lower drift means closer average guide colour and says little about motion or realism.
+
+### Motion control
+
+The automatic candidate applies these controls to supported English requests.
+Use `--no-motion-control` to compare with the earlier staging and framing.
+
+* A lateral taxi or cab crossing a street uses a stationary depth background and
+  a moving sedan profile. The tyre contact line stays at 76% of frame height.
+  The centre travels from 21% to 79% of frame width, reversed for right-to-left
+  requests. Use `--no-vehicle-path` or `--no-subject` to omit this subject guide.
+  The route assumes a single side-on car on a level road. It cannot ensure traffic
+  density, wheel rotation or realism.
+* A pan past standing people or parked cars renders an extra 64 pixels at 832
+  output width. A smooth horizontal crop accelerates and decelerates through
+  the shot. Unspecified pans go right. This digital pan adds no parallax.
+* A single walking or crossing subject in a tracking shot gets the same overscan.
+  The largest persistent track sets a smoothed viewport with room ahead of
+  the subject. Missing detections fall back to a central crop. The camera cannot
+  recover a subject that leaves the wider source. Both graded and raw exports
+  are framed at the requested dimensions. See `framing.left_pixels` in each attempt.
+* At zero palette fidelity, small global brightness fluctuations can receive
+  a bounded correction of up to three code values. This preserves black and white
+  and never blends adjacent frames. Abrupt cuts, explicit flashing cues and
+  disabled grading bypass correction. `quality.luma_residual` measures mean
+  absolute deviation from a five-frame smoothed brightness curve.
+* The verifier checks screen travel separately from background-relative motion.
+  Crossings need 30% net screen displacement through the central region, with
+  matching direction. Tracking aims to keep the subject in the middle half of
+  the picture for 75% of samples. Large jumps in track velocity can trigger a retry.
+  For parked cars in pans, a large loss of correlation between early and late
+  vehicle patches can flag a turn. For directional walking shots, the local scene
+  model checks subject crops for side versus front or rear views. Neither test
+  guarantees identity or orientation. See `quality.path` and `quality.tracking`.
 
 ### Automatic checks and bounded retries
 
@@ -194,6 +228,40 @@ step. Full palette fidelity and disabled grading retain their previous behaviour
   The vocabulary is limited and the first recognized setting takes priority.
   See `quality.environment` in `plan.json`. Failed checks can trigger a bounded
   retry with additional scene cues. Review flags are separate from render success.
+
+### Motion control validation (2026-12-28)
+
+Compared the selected exports from `c3be2cf` and the updated renderer using
+the same guide files, seeds 137 and 911, 832×480 output, 81 frames at 16 fps,
+30 steps and the original Wan 2.1 VACE 1.3B without adapters. The prompts were
+a yellow taxi crossing a busy city street, a slow pan past two parked cars
+at a diner at night and a tracking shot of a woman walking left to right.
+Each version used nine attempts including three retries. Ten additional trial
+renders informed the settings. These six development cases were reused during
+tuning. They do not estimate general success rates.
+
+| Selected outputs rescored with the same final checks | Previous | Updated |
+|---|---:|---:|
+| All checks clear | 1/6 | 5/6 |
+| Subject action confirmed | 6/6 | 6/6 |
+| Taxi meets crossing path | 0/2 | 2/2 |
+| Requested pan detected with cars parked | 0/2 | 2/2 |
+| Walker stays within framing target | 1/2 | 2/2 |
+| Median global luma residual | 0.122 | 0.055 |
+| Total generation time including retries | 192 min | 211 min |
+
+The previous checks had cleared 4/6. The new checks add framing requirements.
+Detection splits can shorten measured travel. Compare actual clips when reviewing
+those results. Both guided taxis crossed 56–57% of the frame with less than 0.2%
+net horizontal background travel. Depth 0.45 retained more shadow detail than
+0.65, but the street was sparsely populated. Both diner pans covered about 7.7%.
+Both walking shots needed a retry. The striped wall at seed 138 still triggered
+a banding warning. First-attempt action confirmations fell from 4/6 to 3/6.
+
+The change in global brightness stability includes differences in generated scenes.
+Regrading the same compressed raw files with correction off and on changed only
+the two walks, from 0.224 to 0.215 and 0.220 to 0.185. This measure cannot
+establish consistency of faces, limbs or textures.
 
 ### Camera and trajectory replay (2026-12-27)
 
