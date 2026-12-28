@@ -27,6 +27,17 @@ Remove "pausing from frame 13 to 20" to see the continuous version.
 For six matched comparisons, open output/native-v03/pause-validation/256x256/compare.mp4.
 Continuous travel is on the left and the pause is on the right.
 
+## Estimate timing from video alone
+
+    python native_v03/inspect_timing.py output/native-v03/semantic-mixed/shapes.pt output/native-v03/timing-validation/256x256/1-1/take.mp4 --device cpu
+
+This cylinder travels right with a smooth start and pauses on frames
+12 through 19. Try the same command with held-roll/take.mp4. Use one
+fully visible subject crossing horizontally with a fixed camera.
+The result reports direction, easing and the estimated pause. A null
+timing means insufficient evidence. A null pause inside a timing result
+means the fit favours uninterrupted travel.
+
 ## Verify the kit
 
     python native_v03/verify_kit.py --tests --replay smoke

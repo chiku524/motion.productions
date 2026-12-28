@@ -2398,3 +2398,35 @@ change between decoded frames during the requested interval fell from
 0.627, 0.350 and 0.357 to below 0.001 at each size on the 0–255 scale.
 The comparisons use the same weights on both sides. This is a scripted
 trajectory control. It does not teach the observer to infer a pause.
+
+## Timing from a decoded clip
+
+    python check_timing.py ../../output/native-v03 new-timing --resolution 256x256 512x288 832x480
+    python check_timing.py ../../output/native-v03 new-boundaries --boundaries --resolution 256x256 512x288 832x480
+
+The estimator uses the existing mixed-material observer on RGB. It
+fits horizontal foreground centroids to a library of native travel
+curves with free offset and scale. The shot plan is used only to score
+the result. A pause must reduce RMS error by 0.45 pixels at 256 rows,
+scaled by height. Unstable area, separated subjects, excessive vertical
+travel and poor fits can return null. Use one visible subject and a
+fixed camera. A camera move can mimic subject motion and overlapping
+silhouettes can look like one object.
+
+Eight new pairs of uninterrupted and paused 32-frame takes were
+repeated at three sizes. All 48 fits recovered direction, easing and
+the exact pause interval or its absence. On the paused cases, mean
+horizontal RMS error in pixels dropped from 9.33 to 0.15 at 256x256,
+10.68 to 0.20 at 512x288 and 17.80 to 0.31 at 832x480 relative to the
+best continuous fit. Four additional pairs of 24- or 64-frame takes
+tested two-frame and half-clip holds. All 24 fits matched. These are
+controlled examples drawn from the same timing grammar, with repeated
+scenes across sizes. They do not establish accuracy on natural video.
+
+One tracking shot with two subjects initially yielded a false pause.
+After adding a split-silhouette check, all 72 original estimates were
+unchanged. The estimator declined all 24 multi-subject clips from
+check_pause.py. It still reported apparent leftward travel in three
+uninterrupted truck shots, so a fixed camera remains a prerequisite.
+In timing-validation compare.mp4, orange marks fitted horizontal
+position and a teal strip marks frames classified as paused.

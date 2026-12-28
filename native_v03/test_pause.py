@@ -6,9 +6,31 @@ import unittest
 import numpy as np
 from direct import parse, shutter_samples, timeline, unframed
 from take import check_plan
+from inspect_timing import fit
 
 
 class PauseTests(unittest.TestCase):
+    def test_timing_fit(self):
+        for pace in ("quickly ", "", "slowly "):
+            for hold in ("", " pausing from frame 10 to 16"):
+                plan = parse(f"A red ball {pace}rolls left with a smooth stop{hold}")
+                masks = np.zeros((plan.frames, 256, 256), dtype=bool)
+                for i in range(plan.frames):
+                    x = round(210 - 180 * plan.travel(i))
+                    masks[i, 100:125, x : x + 18] = True
+                estimate = fit(masks)
+                self.assertEqual(estimate["pause_frames"], plan.pause)
+                self.assertEqual(estimate["direction"], "left")
+                self.assertEqual(estimate["easing"], "stop")
+                paired = masks.copy()
+                paired[:, 100:120, :16] = True
+                self.assertIsNone(fit(paired))
+                masks[8] = False
+                self.assertIsNone(fit(masks))
+        self.assertIsNone(fit(np.ones((32, 96, 96), dtype=bool)))
+        with self.assertRaises(ValueError):
+            fit(np.ones((33, 96, 96), dtype=bool))
+
     def test_range(self):
         for pace, frames in [("quickly ", 24), ("", 32), ("slowly ", 64)]:
             for a, b in [(2, 3), (frames - 2, frames - 1), (6, 5 + frames // 2)]:

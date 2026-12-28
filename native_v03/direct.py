@@ -80,6 +80,27 @@ def progress(t, easing):
     raise ValueError(easing)
 
 
+def travel_progress(frame, frames, easing, pause=None):
+    """Integrate a smooth speed ramp on either side of a subject hold."""
+    last = frames - 1
+    if pause is None:
+        return progress(frame / last, easing)
+    first, final = pause
+    # Cover the full half-frame shutter, including both end exposures.
+    left, right = first - 1.25, final - 0.75
+    ramp = min(3.0, left, last - right)
+
+    def distance(delta):
+        if delta >= ramp:
+            return delta - ramp / 2
+        x = max(0, delta) / ramp
+        return ramp * x**3 * (1 - 0.5 * x)
+
+    before = distance(left)
+    elapsed = before - distance(left - frame) + distance(frame - right)
+    return progress(elapsed / (before + distance(last - right)), easing)
+
+
 @dataclass(frozen=True)
 class Plan:
     action: str
@@ -102,24 +123,7 @@ class Plan:
     pause: tuple[int, int] | None = None
 
     def travel(self, frame):
-        """Integrate a smooth speed ramp on either side of a subject hold."""
-        last = self.frames - 1
-        if self.pause is None:
-            return progress(frame / last, self.easing)
-        first, final = self.pause
-        # Cover the full half-frame shutter, including both end exposures.
-        left, right = first - 1.25, final - 0.75
-        ramp = min(3.0, left, last - right)
-
-        def distance(delta):
-            if delta >= ramp:
-                return delta - ramp / 2
-            x = max(0, delta) / ramp
-            return ramp * x**3 * (1 - 0.5 * x)
-
-        before = distance(left)
-        elapsed = before - distance(left - frame) + distance(frame - right)
-        return progress(elapsed / (before + distance(last - right)), self.easing)
+        return travel_progress(frame, self.frames, self.easing, self.pause)
 
     def stage_settings(self, floor=None, environment=None):
         """Resolve explicit options once, rejecting contradictory directions."""
