@@ -1,0 +1,224 @@
+"""Bounded local discovery priorities. A retry is never itself evidence of a registry hit."""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+
+from . import keyspace as K
+
+logger = logging.getLogger(__name__)
+LIMIT = 256
+MAX_TRIES = 3
+TTL = 7 * 86400
+
+
+def _run(operation, default=None):
+    directory = os.getenv("DISCOVERY_FEEDBACK_DIR")
+    if not directory:
+        return default
+    try:
+        root = Path(directory)
+        root.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(root / "priorities.sqlite3", timeout=1)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS priorities (
+                role TEXT, target TEXT, demand INTEGER, attempts INTEGER, ready INTEGER,
+                updated INTEGER, outcome TEXT, PRIMARY KEY(role,target))""")
+            now = int(time.time())
+            db.execute("DELETE FROM priorities WHERE updated < ?", (now - TTL,))
+            return operation(db, now)
+    except Exception as exc:
+        logger.warning("Local discovery feedback unavailable (%s)", type(exc).__name__)
+        return default
+
+
+def _fingerprint(prompt):
+    return hashlib.sha256(" ".join(prompt.lower().split()).encode()).hexdigest()
+
+
+def _targets(prompt, plan, report):
+    from ..analysis.verification import _requirements
+    from .color_cells import rgb_to_id
+
+    checks = report["checks"]
+    failed = {k for k, v in checks.items() if v["status"] == "fail"}
+    wants, _ = _requirements(prompt, plan.bindings)
+    if failed & {"solid_rgb", "ball_hue_shape"} and "rgb" in wants:
+        yield "explorer", str(rgb_to_id(*wants["rgb"]))
+    if "sound_cell" in failed:
+        bins = wants["acoustics"]
+        yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
+    temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
+    if failed & temporal and wants.get("ball"):
+        # Only constrained fields are stored; no raw brief, user identifiers or media.
+        yield "balanced", json.dumps({
+            "direction": wants.get("direction", "right"), "count": wants.get("bounce") or 2,
+            "impact": bool(wants.get("impacts") or wants.get("quieter")),
+            "quieter": bool(wants.get("quieter")),
+        }, sort_keys=True)
+    if "unmeasured_prompt" in checks or any("ambiguous" in w.lower() for w in plan.warnings):
+        yield "interpret", _fingerprint(prompt)
+        from .origins import NARRATIVE_ORIGINS
+        # A synthetic interpretation probe may use only public primitive values.
+        for entry in plan.bindings:
+            target = entry.get("target")
+            if entry["domain"] not in ("semantic", "interpretation") or target not in ("setting", "theme"):
+                continue
+            value = entry.get("value")
+            if value in NARRATIVE_ORIGINS[target + "s"]:
+                yield "semantic", json.dumps([target, value])
+
+
+def capture(prompt, plan, report):
+    if not plan or report.get("status") not in ("fail", "unsupported"):
+        return
+
+    def write(db, now):
+        for role, target in _targets(prompt, plan, report):
+            db.execute("""INSERT INTO priorities VALUES (?,?,1,0,0,?,'pending')
+                ON CONFLICT(role,target) DO UPDATE SET
+                demand=MIN(100,demand+1), updated=excluded.updated,
+                attempts=CASE WHEN outcome='hit' OR (attempts>=? AND ready<=excluded.updated)
+                              THEN 0 ELSE attempts END,
+                outcome=CASE WHEN outcome='hit' OR (attempts>=? AND ready<=excluded.updated)
+                             THEN 'pending' ELSE outcome END""", (role, target, now, MAX_TRIES, MAX_TRIES))
+        db.execute("""DELETE FROM priorities WHERE rowid IN
+            (SELECT rowid FROM priorities ORDER BY outcome='hit', attempts>=?, updated DESC, demand DESC
+             LIMIT -1 OFFSET ?)""", (MAX_TRIES, LIMIT))
+    _run(write)
+
+
+def claim(role):
+    """One atomic, expiring reservation. Count crashes against the retry budget."""
+    def pick(db, now):
+        row = db.execute("""SELECT * FROM priorities WHERE role=? AND attempts<? AND ready<=?
+            AND outcome!='hit' ORDER BY demand*1.0/(attempts+1) DESC, updated, target LIMIT 1""",
+                         (role, MAX_TRIES, now)).fetchone()
+        if not row:
+            return None
+        cooldown = 86400 if row["attempts"] + 1 >= MAX_TRIES else 600
+        db.execute("""UPDATE priorities SET attempts=attempts+1, ready=?, outcome='testing'
+                   WHERE role=? AND target=?""", (now + cooldown, role, row["target"]))
+        return row["target"]
+    return _run(pick)
+
+
+def finish(role, target, hit):
+    def settle(db, now):
+        db.execute("""UPDATE priorities SET outcome=?, ready=MAX(ready,?) WHERE role=? AND target=?
+                   AND outcome='testing'""", ("hit" if hit else "miss", now + 600, role, target))
+    _run(settle)
+
+
+def priorities():
+    return _run(lambda db, _: [dict(row) for row in db.execute(
+        "SELECT * FROM priorities ORDER BY role,demand DESC,updated DESC")], [])
+
+
+def prioritize_language(items, prompt_of):
+    """Reorder only existing queue work. Never send extra prompts to the API."""
+    weights = {row["target"]: row["demand"] for row in priorities()
+               if row["role"] == "interpret" and row["outcome"] != "hit"}
+    if not weights:
+        return items
+    return sorted(items, key=lambda item: -weights.get(_fingerprint(prompt_of(item) or ""), 0))
+
+
+def language_processed(prompt):
+    """Retire a priority only after its existing queue item was processed."""
+    def settle(db, now):
+        db.execute("UPDATE priorities SET outcome='hit', ready=? WHERE role='interpret' AND target=?",
+                   (now + 600, _fingerprint(prompt)))
+    _run(settle)
+
+
+def sound_targets(cells, limit, config=None):
+    if not os.getenv("DISCOVERY_FEEDBACK_DIR") or limit < 1:
+        return cells, None
+    target = claim("sound")
+    if target is None:
+        # Keep most capacity for unexplored cells, reserving one for an
+        # independent observation of a weak cell instead of replaying verified ones.
+        from .sound_v2 import _load, UNREACHABLE_AFTER
+        from .evidence import OBSERVED
+        weak = [(int(row.get("attempts", 0)), int(row["ordinal"]))
+                for row in _load(config)["entries"]
+                if row.get("evidence_tier") == OBSERVED and row.get("count", 0) > 0
+                and row.get("attempts", 0) < UNREACHABLE_AFTER]
+        if not weak or (limit == 1 and cells):
+            return cells, None
+        ordinal = min(weak)[1]
+    else:
+        ordinal = int(target)
+    return ([ordinal] + [c for c in cells if c != ordinal])[:limit], target
+
+
+def sound_result(target, segments):
+    if target is None:
+        return
+    key = K.sound_v2_ordinal_to_key(int(target))
+    finish("sound", target, any((s.get("v2_key") or K.sound_v2_from_segment(s)) == key for s in segments))
+
+
+def semantic_probe(generated, avoid):
+    if not generated:
+        return generated, None
+    target = claim("semantic")
+    if target is None:
+        return generated, None
+    field, value = json.loads(target)
+    label = value.replace("_", " ")
+    for subject in ("A ball", "A moving circle", "A bright sphere"):
+        phrase = f"{subject} in a {label} setting" if field == "setting" else f"{subject} with a theme of {label}"
+        if phrase not in avoid and phrase not in generated:
+            return [phrase, *generated[1:]], (phrase, target)
+    finish("semantic", target, False)
+    return generated, None
+
+
+def semantic_result(probe, prompt, instruction):
+    if probe and prompt == probe[0]:
+        field, value = json.loads(probe[1])
+        finish("semantic", probe[1], getattr(instruction, field, None) == value)
+
+
+def balanced_probe(cycle):
+    """Run a small isolated temporal probe, outside publication and registry writes."""
+    if cycle % 8 or os.getenv("D1_BUDGET_NAME") != "balanced":
+        return
+    target = claim("balanced")
+    if target is None:
+        return
+    try:
+        import tempfile
+        from ..pipeline import generate_full_video
+        from ..procedural.generator import ProceduralVideoGenerator
+
+        fields = json.loads(target)
+        counts = {1: "once", 2: "twice", 3: "three times"}
+        prompt = f"A red ball bounces {counts[fields['count']]} to the {fields['direction']}"
+        if fields["impact"]:
+            prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
+        with tempfile.TemporaryDirectory(prefix="motion-probe-") as root:
+            cfg = {"generation_mode": "production", "feedback_probe": True,
+                   "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
+                   "render": {"engine": "procedural"}}
+            generator = ProceduralVideoGenerator(config=cfg)
+            generator.prepare(prompt, 2, seed=cycle)
+            generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")
+            result = generator.last_verification or {}
+            finish("balanced", target, result.get("status") == "pass")
+            logger.info("Balanced temporal probe %s", result.get("status"))
+    except Exception:
+        logger.exception("Skipped local temporal probe")
+
+
+if __name__ == "__main__":
+    print(json.dumps(priorities(), indent=2))

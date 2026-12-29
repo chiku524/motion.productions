@@ -585,6 +585,8 @@ def run() -> None:
             except Exception as e:
                 logger.debug("write buffer flush skipped: %s", e)
         run_color_survey_step(args.api_base)  # exact-colour cells; opt-in, local, never published
+        from src.knowledge.feedback import balanced_probe
+        balanced_probe(state["run_count"])
         coverage = _load_coverage(args.api_base) if args.api_base else None
         workflow_type = (os.environ.get("LOOP_WORKFLOW_TYPE") or "main").strip().lower() or "main"
         # extraction_focus: frame (per-frame / pure static only) | window (per-window blends only) | unset = all

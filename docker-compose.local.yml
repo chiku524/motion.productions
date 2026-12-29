@@ -46,6 +46,8 @@ x-d1-budget: &d1-budget
   LOOP_CREATIVE_COLORS: ${LOOP_CREATIVE_COLORS:-1}
   LOOP_CROSS_AXIS: ${LOOP_CROSS_AXIS:-1}
   CROSS_AXIS_DIR: /app/knowledge/cross_axis
+  # Local feedback from delivered clips. Empty disables all feedback scheduling.
+  DISCOVERY_FEEDBACK_DIR: ${DISCOVERY_FEEDBACK_DIR-/app/knowledge/feedback}
   # Gap-steered prompts: 70% of clips aim at uncovered colour families / never-made axis pairs, 30% stay random.
   LOOP_GAP_STEER: ${LOOP_GAP_STEER:-1}
   LOOP_GAP_STEER_P: ${LOOP_GAP_STEER_P:-0.7}

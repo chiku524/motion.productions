@@ -226,6 +226,7 @@ def run_survey_clip(
     st: SurveySettings | None = None,
     tmp_dir: Path | str | None = None,
     cells: np.ndarray | None = None,
+    feedback_target: str | None = None,
 ) -> SurveyResult | None:
     """Render, encode, decode and verify one survey clip; record the outcome in the store. None if no cells are left."""
     st = st or SurveySettings.from_env()
@@ -258,6 +259,9 @@ def run_survey_clip(
     # ``profile.tol`` is only the flatness tolerance of the tile and never a licence to call a +/-4 colour exact
     # (a lossy fallback used to mark such targets verified, inflating coverage with colours that were never seen).
     ok_target = q & (err == 0)
+    if feedback_target is not None and int(target_ids.flat[0]) == int(feedback_target):
+        from .feedback import finish
+        finish("explorer", feedback_target, bool(ok_target.flat[0]))
     seen_off = q & (err > 0)                       # decoded colour differs from target: a real observation of ITS colour
     # A lossy codec cannot reproduce targets, so its misses say nothing about the cell: do not count attempts/quarantine.
     failed_mask = (v & ~ok_target) if profile.tol == 0 else np.zeros_like(v)
@@ -345,8 +349,14 @@ def run_survey_iteration(api_base: str = "", clips: int | None = None, sync: boo
         store = ColorCellStore()
         queue = ColorWorkQueue(store, stream="survey")
         last: SurveyResult | None = None
-        for _ in range(n):
-            res = run_survey_clip(store, queue, st)
+        from . import feedback
+        for index in range(n):
+            target = feedback.claim("explorer") if index == 0 and os.getenv("D1_BUDGET_NAME") == "explorer" else None
+            if target is None:
+                res = run_survey_clip(store, queue, st)
+            else:
+                cells = np.append(np.array([int(target)], dtype=np.int64), queue.next_cells(st.slots - 1))
+                res = run_survey_clip(store, queue, st, cells=cells, feedback_target=target)
             if res is None:
                 summary["exhausted"] = True
                 break

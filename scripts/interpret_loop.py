@@ -74,6 +74,7 @@ def run() -> None:
     from src.interpretation.linguistic import extract_linguistic_mappings
     from src.interpretation.linguistic_client import fetch_linguistic_registry, post_linguistic_growth
     from src.knowledge.lookup import get_knowledge_for_creation
+    from src.knowledge.feedback import language_processed, prioritize_language, semantic_probe, semantic_result
     from src.workflow_utils import setup_graceful_shutdown, start_health_server, request_shutdown
 
     from src.knowledge.remote_sync import buffers_enabled
@@ -122,7 +123,7 @@ def run() -> None:
                 time.sleep(idle)
         try:
             # 1) Process queue: GET pending → interpret → PATCH result
-            items = queue_poller.poll()
+            items = prioritize_language(queue_poller.poll(), lambda item: item.get("prompt"))
             linguistic_registry = (
                 _cached_fetch("linguistic", cache, CACHE_TTL_SECONDS, fetch_linguistic_registry, api_base)
                 if api_base else {}
@@ -152,6 +153,7 @@ def run() -> None:
                         data={"instruction": payload},
                         timeout=15,
                     )
+                    language_processed(prompt)
                     print(f"[{cycle}] interpreted: {prompt[:50]}…")
                 except APIError as e:
                     logger.warning("PATCH /api/interpret/%s failed: %s", uid, e)
@@ -167,6 +169,7 @@ def run() -> None:
                     )
                     raw = [p.strip() for p in backfill.get("prompts", []) if p and isinstance(p, str)]
                     prompts = filter_gibberish_prompts(raw, strict=True)
+                    prompts = prioritize_language(prompts, str)
                     if use_buffers:
                         prompts = [p for p in prompts if not outbox.seen(p)]  # already decided locally: no re-work, no row
                     if prompts:
@@ -199,6 +202,7 @@ def run() -> None:
                                 for e in extracted:
                                     e["variant_type"] = e.get("variant_type", "synonym")
                                 backfill_extracted.extend(extracted)
+                                language_processed(prompt)
                             except Exception as e:
                                 logger.warning("Backfill interpret failed for %s: %s", prompt[:40], e)
                         if use_buffers:
@@ -255,6 +259,7 @@ def run() -> None:
                     raw_generated = generate_interpretation_prompt_batch(
                         5, avoid=avoid, knowledge=knowledge
                     )
+                    raw_generated, probe = semantic_probe(raw_generated, avoid)
                     generated = filter_gibberish_prompts(raw_generated, strict=True)
                     all_extracted: list[dict] = []
                     for prompt in generated:
@@ -265,6 +270,7 @@ def run() -> None:
                                 linguistic_registry=linguistic_registry,
                                 knowledge=knowledge or None,
                             )
+                            semantic_result(probe, prompt, instruction)
                             payload = instruction.to_api_dict() if hasattr(instruction, "to_api_dict") else instruction.to_dict()
                             if use_buffers:
                                 if outbox.record(prompt, payload, source="generate") == "dropped":

@@ -217,6 +217,7 @@ def run() -> None:
             # Sound v2 survey: aim this clip at unseen sound.L1 cells. The registry still only records what the
             # extractor measures from the decoded WAV; the synth just aims (closed loop, deterministic by seed).
             v2_cells: list[int] = []
+            feedback_target = None
             if random.random() < _v2_survey_rate():
                 try:
                     from src.knowledge.mission_targets import fetch_mission, pick_target_sound_v2_cells
@@ -224,6 +225,8 @@ def run() -> None:
                     mission = fetch_mission(api_base) if api_base else None
                     per_clip = max(1, min(DEFAULT_V2_CELLS_PER_CLIP, int(duration * SOUND_LOOP_FPS) // 2))
                     v2_cells = pick_target_sound_v2_cells(per_clip, config=config, mission=mission)
+                    from src.knowledge import feedback
+                    v2_cells, feedback_target = feedback.sound_targets(v2_cells, per_clip, config)
                 except Exception as e:
                     logger.warning("v2 cell pick failed: %s", e)
                     v2_cells = []
@@ -252,6 +255,8 @@ def run() -> None:
                 fps=SOUND_LOOP_FPS,
                 duration_seconds=clip_duration,
             )
+            if feedback_target is not None:
+                feedback.sound_result(feedback_target, segments)
             added, novel_list = grow_static_sound_from_audio_segments(
                 segments,
                 prompt=source_prompt,

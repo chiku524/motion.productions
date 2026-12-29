@@ -112,6 +112,15 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
             return
         if not _authorized(self):
             self._send_json(401, {"error": "Unauthorized"})
+            # On Windows closing a socket with unread POST bytes can reset it
+            # before the 401 reaches the caller. Never parse or process this body.
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= 16384:
+                    self.connection.settimeout(.25)
+                    self.rfile.read(length)
+            except (OSError, ValueError):
+                pass
             return
         length = int(self.headers.get("Content-Length") or "0")
         if length > 1024 * 1024:
