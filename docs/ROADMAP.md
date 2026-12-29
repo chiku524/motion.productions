@@ -17,7 +17,7 @@ Video generation software that can utilize any aspect within the movie industry 
 | Milestone | Available on main | Remaining scope |
 | --- | --- | --- |
 | P2.1–2.2 | [Four-registry resolution and descriptive names](REGISTRY_LOOKUP.md) | Scale the cold index and expand language coverage. |
-| P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including registry-colored pairs and rain or snow settings | Separate subjects from similarly colored scenery and expand semantic measurement beyond precipitation. |
+| P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including registry-colored pairs, subject contrast and weather settings | Handle equal-chroma backgrounds and expand semantic measurement beyond precipitation. |
 | P2.4 | [Desktop discovery priorities, two-ball probes and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
 | P3 | [Directed groups](COMPOSITION.md) with shared timing, interactions, quoted subject names and orbital paths | General actors, complex occlusions, arbitrary paths and more interactions. |
 | P4 | [Analytic studio](STUDIO.md) for spheres and boxes with one-bounce sphere reflections | Detailed geometry, environments, broader light transport, character motion and general photoreal video. |

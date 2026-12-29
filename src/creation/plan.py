@@ -88,6 +88,12 @@ _FIELDS = {
 def _parser_text(visual, matches):
     """Keep words inside a registry label out of the free-form entity parser."""
     for hit in sorted(matches, key=lambda m: -len(m["text"])):
+        if hit["domain"] == "color" and hit["confidence"]:
+            # A subject adjective should not select the whole scene's palette.
+            # The builder binds its RGB from the original, unmodified brief.
+            visual = re.sub(r"(?<!\w)" + re.escape(hit["text"]) +
+                            r"(?=\s+(?:ball|circle|sphere|box|cube|block|square)\b)",
+                            " ", visual, flags=re.I)
         if hit.get("source") == "origin" and hit.get("key") == hit["text"].lower():
             continue
         if hit["domain"] == "color":

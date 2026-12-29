@@ -44,7 +44,13 @@ The verifier recognizes rain and snow directly or through a semantic or interpre
 
 The detector samples a central crop up to 480×320 at native resolution. It finds narrow rain streaks or compact snowflakes using local contrast. It compares downward motion at plausible speeds against upward and stationary matches. At least 60% of adjacent frame pairs in **each** roughly one-second window must show falling particles. The observed score is the lowest window fraction. The check requires at least six frames, a height of 120–1,080 pixels and 12–60 fps.
 
-Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation. A separate test with a red ball in each setting detected the weather but failed to isolate the ball from similarly colored scenery. This remains a subject-tracking limitation.
+Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
+
+## Subject contrast
+
+Color words immediately before a primitive subject control its layer. They no longer select a palette for the whole scene. In rain and snow the renderer preserves the directed subject's opacity to limit background tint. If a broad patch of scenery defeats the single-ball detector, it looks for a smaller disk whose median chroma exceeds that of nearby matching scenery by a factor of 1.6. The original shape and size checks still apply.
+
+In 512×288 tests with seed 42, red balls in rain and snow improved from zero to 24 detections in 24 frames each. The blue ball against cool snow also passed all 24 frames. The verifier rejected an incorrect red target in that clip and detected neither red nor blue balls in the two weather-only controls. Equally saturated subjects and backgrounds, multiple identical actors and occlusions can still confuse this check.
 
 ## Registry colors in two-subject checks
 

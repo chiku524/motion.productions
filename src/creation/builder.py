@@ -753,6 +753,10 @@ def build_spec_from_instruction(
         instance["studio_background"] = True
     if subject_colors:
         instance["subject_colors"] = subject_colors
+        if setting in ("rain", "snow"):
+            for layer in scene_layers or []:
+                if layer["id"] in subject_colors:
+                    layer["directed_color"] = True
     if discovery:
         instance["discovery_values"] = discovery_values
     if solid is not None:

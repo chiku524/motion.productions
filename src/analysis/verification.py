@@ -265,6 +265,30 @@ def _ball(frame, pixels):
             (left, top, width, height))
 
 
+def _single_ball(frame, hue):
+    """Separate a saturated disk from broad, weaker scenery of the same hue."""
+    x, y = _hue_pixels(frame, hue)
+    point = _ball(frame, (x, y))
+    if point or x.size < frame.shape[0] * frame.shape[1] * .06:
+        return point
+    strength = np.ptp(frame[y, x], axis=1)
+    cutoff = .34 * np.percentile(strength, 99)
+    strong = strength >= cutoff
+    if strong.sum() >= x.size / 2:
+        return None
+    candidate = _ball(frame, (x[strong], y[strong]))
+    if not candidate:
+        return None
+    # Require a distinct boundary against the surrounding matching pixels.
+    cx, cy, (_, _, width, height) = candidate
+    distance = np.hypot((x - cx*frame.shape[1]) / width, (y - cy*frame.shape[0]) / height)
+    inside = strength[(distance < .45) & strong]
+    outside = strength[(distance > .65) & (distance < 1)]
+    if inside.size and outside.size and np.median(inside) > 1.6 * np.median(outside):
+        return candidate
+    return None
+
+
 def _contacts(centers):
     """Detect a downward excursion followed by a rebound, with 4% height hysteresis."""
     hits = []
@@ -326,7 +350,7 @@ def _video(path, wants):
             frame = native[::step, ::step].astype(np.int16)
             if wants.get("solid") and "rgb" in wants:
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
-            point = _ball(frame, _hue_pixels(frame, hue)) if track else None
+            point = _single_ball(frame, hue) if track else None
             box = point[2] if point else None
             pair_boxes = []
             if hues:

@@ -134,7 +134,9 @@ def _apply_weather_overlay(
             y1 = min(h, y0 + length)
             alpha = float(alphas[i])
             x1 = min(w, x + thickness)
-            out[y0:y1, x:x1, :] = out[y0:y1, x:x1, :] * (1 - alpha) + 200.0 * alpha
+            streak = out[y0:y1, x:x1, :]
+            # Keep narrow rain streaks visible against bright, overcast skies.
+            streak[:] = streak * (1 - alpha) + 248.0 * alpha
         yy = np.linspace(0, 1, h, dtype=np.float32)[:, None]
         wet = np.clip((yy - 0.7) / 0.3, 0, 1)
         out = out * (1.0 - 0.12 * wet[..., None])
@@ -690,6 +692,11 @@ def _render_layers_rgba(
         cr, cg, cb = float(color[0]), float(color[1]), float(color[2])
         radius = 0.12 * scale
         edge = 0.03
+        if layer.get("directed_color"):
+            # Atmospheric layers already grade the subject. Preserve the authored
+            # opacity so the backdrop doesn't bleed through the solid interior.
+            edge = 1.25 / width
+            opacity = float(pose["opacity"])
         if layer.get("width_radius"):
             edge = 1.25 / width
             radius = layer["width_radius"] * scale

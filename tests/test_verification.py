@@ -190,6 +190,37 @@ def test_setting_alias_requires_decoded_falling_motion(tmp_path, domain, label, 
         assert verify_output(modified, weather, 1)["checks"][key]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("color,weather", [("red", "rain"), ("red", "snow"), ("blue", "snow")])
+def test_subject_color_does_not_tint_weather(tmp_path, color, weather):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 512, "height": 288, "fps": 24}}
+    prompt = f"A {color} ball in the {weather}."
+    gen = ProceduralVideoGenerator(config=cfg)
+    plan = gen.prepare(prompt, 1, seed=42)
+    assert plan.spec.palette_name == ("ocean" if weather == "rain" else "mono")
+    generate_full_video(prompt, 1, generator=gen, config=cfg, output_path=tmp_path / "weather-ball.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report["checks"]
+    assert report["checks"]["ball_hue_shape"]["observed"] == 24
+    assert report["checks"]["falling_" + weather]["status"] == "pass"
+
+
+def test_isolate_disk_from_same_hue_scenery_without_accepting_a_solid_or_stripe():
+    from src.analysis.verification import _single_ball
+
+    image = np.full((144, 256, 3), [60, 60, 100], dtype=np.int16)
+    hue = np.array([0., 0., 1.])
+    assert _single_ball(image, hue) is None
+    image[:, 130:138] = (0, 0, 230)
+    assert _single_ball(image, hue) is None
+    image[:, 130:138] = (60, 60, 100)
+    y, x = np.indices(image.shape[:2])
+    image[(y-57)**2 + (x-183)**2 < 18**2] = (0, 0, 230)
+    center = _single_ball(image, hue)
+    assert center[:2] == pytest.approx((183/256, 57/144), abs=.01)
+
+
 def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):
     from src.analysis import verification
     # This is a routing test. It must also run in a Python-only installation.
