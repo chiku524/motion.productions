@@ -11,11 +11,12 @@ from ..creation.scene_graph import sample_layer_at
 # Orthographic camera pitched down 14 degrees from horizontal.
 SIN = .2419219
 COS = .9702957
-_MATERIAL = re.compile(r"\b(matte|glossy|polished|metallic|metal|satin|ceramic|rubber)\b", re.I)
+_MATERIAL = re.compile(r"\b(matte|glossy|polished|metallic|metal|mirror|satin|ceramic|rubber)\b", re.I)
 _LIGHT = re.compile(r"\b(?:(?:warm|cool|soft|hard) )?light(?:ing)? from (?:the )?(left|right)\b", re.I)
 _ROUGHNESS = re.compile(r"\broughness\s*(?:=|of)?\s*(0(?:\.\d+)?|1(?:\.0+)?)(?!\d|\.\d)", re.I)
 _FINISH = {"glossy": .16, "polished": .10, "metal": .22, "metallic": .22,
-           "matte": .82, "rubber": .68, "satin": .44, "ceramic": .29}
+           "matte": .82, "rubber": .68, "satin": .44, "ceramic": .29, "mirror": .06}
+_METALS = {"metallic", "metal", "mirror"}
 
 
 def geometry_prompt(prompt):
@@ -50,7 +51,7 @@ def prepare(plan):
     recipe = {
         "backend": "analytic-studio.v1", "material": finish,
         "roughness": float(override[1]) if override else roughness,
-        "metalness": .94 if finish in ("metallic", "metal") else .02,
+        "metalness": .94 if finish in _METALS else .02,
         "keySide": light[1].lower() if light else "left",
         "lighting": bind.get("lighting") or spec.lighting_preset,
         "warmth": 1 if re.search(r"\bwarm\b", plan.prompt, re.I) else
@@ -67,11 +68,16 @@ def prepare(plan):
         if local:
             name = local[0].lower()
             recipe["surfaces"][binding["target"]] = {
-                "material": name, "metalness": .94 if name in ("metal", "metallic") else .02,
+                "material": name, "metalness": .94 if name in _METALS else .02,
                 "roughness": float(override[1]) if override else _FINISH[name],
             }
     if len(layers) > 1 and recipe["surfaces"]:
         recipe.update(material="ceramic", metalness=.02, roughness=float(override[1]) if override else .29)
+    spheres = [layer["id"] for layer in layers if layer["kind"] == "circle"]
+    recipe["reflectors"] = [
+        uid for uid in spheres if len(spheres) > 1
+        and recipe["surfaces"].get(uid, recipe)["roughness"] < .28
+    ]
     for key, match in (("roughness", override), ("material", material), ("keySide", light)):
         if match and (key != "material" or not recipe["surfaces"]):
             plan.bindings.append(dict(domain="appearance", key=key, value=recipe[key],
@@ -145,7 +151,37 @@ def _geometry(u, v, kind, radius):
     return normals[..., 0], normals[..., 1], normals[..., 2], alpha
 
 
-def _shade(nx, ny, nz, color, recipe, side, warmth, phase):
+def _reflected_spheres(normals, ray, neighbors, light, key, rough, environment):
+    """Trace one specular bounce in camera space, in units of the source radius."""
+    nx, ny, nz = normals
+    rx, ry, rz = ray
+    nearest = np.full_like(nz, np.inf)
+    radiance = np.repeat(environment[..., None], 3, axis=-1)
+    for x, y, z, radius, albedo, opacity in neighbors:
+        # The primary hit on the unit sphere is also its normal.
+        dx, dy, dz = x - nx, y - ny, z - nz
+        along = dx * rx + dy * ry + dz * rz
+        discriminant = radius**2 - (dx*dx + dy*dy + dz*dz - along*along)
+        distance = along - np.sqrt(np.maximum(0., discriminant))
+        hit = (nz > 0) & (discriminant > 0) & (distance > 1e-4) & (distance < nearest)
+        if not hit.any():
+            continue
+        t = distance[hit]
+        nearest[hit] = t
+        hx = (t * rx[hit] - dx[hit]) / radius
+        hy = (t * ry[hit] - dy[hit]) / radius
+        hz = (t * rz[hit] - dz[hit]) / radius
+        direct = np.maximum(0., hx * light[0] + hy * light[1] + hz * light[2])
+        reflected = (.22 + .12 * hy + .77 * direct)[:, None] * albedo * key
+        # Attenuate distant reflections and soften grazing hits as roughness increases.
+        cone = rough**2 * t / radius
+        weight = opacity * np.clip(discriminant[hit] / radius**2 / (.06 + cone), 0, 1) / (1 + 5 * cone)
+        sky = environment[hit, None]
+        radiance[hit] = sky + (reflected - sky) * weight[:, None]
+    return radiance
+
+
+def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors=()):
     """GGX key light, broad sky and ground fill, and reflected area lights."""
     rough = max(.06, recipe["roughness"])
     metal = recipe["metalness"]
@@ -175,7 +211,9 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase):
     strip = np.exp(-((rx + side*.76)**2 / (.002 + blur**2) + (ry - .32)**2 * 3))
     env = (.045 + .31 * (ry+1) + (panel * 3.1 + strip * 1.85) * (1-rough)**2)
     fresnel = f0 + (1-f0) * (1 - nv[..., None])**5
-    result += env[..., None] * fresnel * np.clip(2.1 * (ny + 1.03), .04, 1.)[..., None]
+    incoming = (_reflected_spheres((nx, ny, nz), (rx, ry, rz), neighbors, light, key, rough, env)
+                if neighbors else env[..., None])
+    result += incoming * fresnel * np.clip(2.1 * (ny + 1.03), .04, 1.)[..., None]
     # Surface texture rotates with the object rather than flickering with frame time.
     grain = np.sin((nx*np.cos(phase) + ny*np.sin(phase))*241 + nz*109) * np.sin(ny*357 - nz*71)
     return result * (1 + rough * .025 * grain[..., None])
@@ -211,7 +249,16 @@ def render_studio(spec, t, width, height, seed):
         nx, ny, nz, alpha = _geometry(u, v, layer["kind"], radius)
         phase = (x - (layer["keyframes"][0]["x"] + shift) * width) / radius
         finish = {**recipe, **recipe["surfaces"].get(layer["id"], {})}
-        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase)
+        neighbors = []
+        if layer["id"] in recipe.get("reflectors", ()):
+            for other, ox, oy, size, tint, visibility in objects:
+                if other is layer or other["kind"] != "circle" or visibility <= 0 or size <= 0:
+                    continue
+                # The authored layer order gives relative depth. Separate adjacent
+                # planes by a diameter so a pass cannot intersect the other sphere.
+                depth = (other.get("z", 1) - layer.get("z", 1)) * (size + radius)
+                neighbors.append(((ox-x)/radius, (y-oy)/radius, depth/radius, size/radius, tint, visibility))
+        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase, neighbors)
         area = frame[top:bottom, left:right]
         area += (surface - area) * (opacity * alpha[..., None])
     # Compress highlights in linear light, followed by display gamma.

@@ -20,7 +20,7 @@ Video generation software that can utilize any aspect within the movie industry 
 | P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) | Broader actor and semantic measurement, including held-out complex scenes. |
 | P2.4 | [Desktop discovery priorities, two-ball probes and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
 | P3 | [Directed groups](COMPOSITION.md) with shared timing, interactions, quoted subject names and orbital paths | General actors, complex occlusions, arbitrary paths and more interactions. |
-| P4 | [Analytic studio](STUDIO.md) for spheres and boxes | Detailed geometry, environments, physically based transport, character motion and general photoreal video. |
+| P4 | [Analytic studio](STUDIO.md) for spheres and boxes with one-bounce sphere reflections | Detailed geometry, environments, broader light transport, character motion and general photoreal video. |
 
 Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.
 

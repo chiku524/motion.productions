@@ -1,6 +1,7 @@
 """Analytic studio tests check physical controls and the actual encoded file."""
 import shutil
 
+import imageio.v2 as io
 import numpy as np
 import pytest
 
@@ -57,6 +58,50 @@ def test_fallback_is_explicit_and_not_used_for_discovery(config):
     assert any("grading" in warning for warning in forest.warnings)
     discovery = compile_scene_plan("A red ball.", 2, config={**config, "generation_mode": "discovery"})
     assert discovery.preview()["studio"] is None
+
+
+def test_reflected_ray_uses_nearest_forward_hit_regardless_of_order():
+    from src.photoreal.studio import _reflected_spheres
+
+    zero = np.zeros((1, 1), np.float32)
+    one = np.ones_like(zero)
+    normal = (zero, zero, one)
+    near = (0, 0, 4, 1, np.array([1, 0, 0]), 1)
+    far = (0, 0, 8, 1, np.array([0, 1, 0]), 1)
+    behind = (0, 0, -3, 1, np.array([0, 0, 1]), 1)
+    for neighbors in ([near, far, behind], [behind, far, near]):
+        light = _reflected_spheres(normal, normal, neighbors, (0, 0, -1), np.ones(3), .06, zero)
+        red, green, blue = light[0, 0]
+        assert red > .8 and green == blue == 0
+
+
+def test_matte_and_numeric_surface_controls(config):
+    for finish in ("matte", "mirror"):
+        plan = compile_scene_plan(f"A red ball orbits a {finish} white ball.", 2, config=config, seed=42)
+        central = render(plan)[80:112, 144:176].astype(int)
+        red = central[..., 0] - central[..., 1]
+        assert (red > 40).any() == (finish == "mirror")
+    rough = compile_scene_plan("A red ball orbits a mirror white ball. Roughness 0.7.", 2, config=config)
+    assert rough.preview()["studio"]["reflectors"] == []
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path):
+    config["output"].update(width=768, height=432, fps=12)
+    generator = ProceduralVideoGenerator(config=config)
+    prompt = "A red ball orbits a mirror white ball once clockwise. Fixed camera."
+    plan = generator.prepare(prompt, 2, seed=42)
+    assert plan.preview()["studio"]["reflectors"] == ["actor1"]
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "mirror.mp4")
+    frames = io.mimread(path, format="ffmpeg")
+    assert len(frames) == 24
+    for i, (dx, dy) in zip((0, 6, 12, 18), [(1, 0), (0, 1), (-1, 0), (0, -1)]):
+        # Only look inside the central sphere. The moving object is outside this disk.
+        center = frames[i][172:260, 340:428].astype(int)
+        yy, xx = np.indices(center.shape[:2]) - 44
+        mask = (xx**2 + yy**2 < 42**2) & (center[..., 0] - center[..., 1] > 40)
+        assert mask.sum() > 10
+        assert (xx[mask] * dx + yy[mask] * dy).mean() > 23
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs muxer")
