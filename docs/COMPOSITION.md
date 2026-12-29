@@ -1,6 +1,17 @@
 # Directed groups
 
-The production Python planner builds a shared timeline for two to six individually colored balls, circles, spheres, boxes, cubes, squares or blocks. Name each color immediately before its subject. A registry color ID and shape identify an actor across clauses. An unqualified later action can continue the most recent actor. The planner warns about ambiguous duplicates and unsupported timing. It does not distinguish identical unnamed copies.
+The production Python planner builds a shared timeline for two to six individually colored balls, circles, spheres, boxes, cubes, squares or blocks. Name each color immediately before its subject. A registry color ID and shape identify an unnamed actor across clauses. An unqualified later action can continue the most recent actor. The planner warns about ambiguous duplicates and unsupported timing.
+
+## Referring to individual subjects
+
+Give each copy a unique name in double quotes after `named` or `called`. Declare it once and repeat the quoted name in later actions. Names start with an English letter and contain up to 32 letters, digits, underscores or hyphens. Matching ignores case. These names belong to the current scene. They do not create registry entries or on-screen text.
+
+* `A red ball named "Pip" and a red ball called "Dot". "Pip" moves right, then "Dot" moves left, then "Pip" moves left.` The two red balls have separate motion tracks. The preview shows their names alongside the layer IDs.
+* `A red ball named "Pip" and a blue ball named "Dot". "Dot" hits "Pip" with an impact sound.` The second subject initiates the collision. A two-second studio test tracked both subjects for all 48 frames. It detected contact at frame 23 and the sound within 0.44 frames.
+
+The independent verifier resolves a two-ball introduction with distinct primitive hues followed by one reference to each name. Same-hue identity and longer chains remain unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
+
+## Other directions
 
 * “A red ball moves right, then at 1.5 seconds a blue ball moves right.” The second actor waits in its own lane. Without a time, then splits the interval evenly.
 * “An orange ball bounces twice while a purple cube slides left.” Each actor has separate keyframes. Multiple bounce contacts share the sound timeline.

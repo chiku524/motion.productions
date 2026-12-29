@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from .scene_graph import LayerKeyframe, SceneLayer
 
 _OBJECT = re.compile(r"\b(ball|circle|sphere|cube|box|square|block)\b", re.I)
+_LABEL = re.compile(r'["“]([A-Za-z][A-Za-z0-9_-]{0,31})["”]')
+_NAMING = re.compile(r"\s+(?:named|called)\s+", re.I)
 _RELATION = re.compile(
     r"\b(hits?|strikes?|collides? with|bumps? into|passes? behind|passes? in front of|"
     r"follows?|left of|right of|above|below)\b", re.I)
@@ -22,6 +24,7 @@ class Actor:
     key: str
     kind: str
     binding: dict
+    label: str | None = None
     x: float = .5
     y: float = .55
 
@@ -32,20 +35,50 @@ class Actor:
 
 def _actors(prompt, matches):
     actors, mentions = {}, []
-    for noun in _OBJECT.finditer(prompt):
+    named = {}
+    declarations = set()
+    # Preserve source offsets while excluding quoted identifiers from the grammar.
+    masked = _LABEL.sub(lambda m: " " * len(m[0]), prompt)
+    nouns = list(_OBJECT.finditer(masked))
+    for noun in nouns:
         candidates = [m for m in matches if m["domain"] == "color" and m["span"][1] <= noun.start()
                       and not prompt[m["span"][1]:noun.start()].strip()]
         if not candidates or not candidates[0]["confidence"]:
             continue
         hit = candidates[0]
         kind = "circle" if noun[0].lower() in ("ball", "circle", "sphere") else "rect"
-        identity = (hit["id"], kind)
+        naming = _NAMING.match(prompt, noun.end())
+        label = _LABEL.match(prompt, naming.end()) if naming else None
+        if naming and not label and len(nouns) > 1:
+            raise ValueError("Use a double-quoted, single-word name for each named subject.")
+        name = label[1] if label else None
+        identity = (hit["id"], kind, name)
+        if label:
+            if name.casefold() in named:
+                raise ValueError("Give each subject a unique quoted name and declare it only once.")
+            declarations.add(label.start())
         if identity not in actors:
             key = f"actor{len(actors)}"
             binding = {**hit, "name": hit["text"], "rgb": hit["recipe"]["rgb"], "target": key, "locked": True}
-            actors[identity] = Actor(key, kind, binding)
-        mentions.append((hit["span"][0], noun.end(), actors[identity]))
-    return list(actors.values()), mentions
+            actors[identity] = Actor(key, kind, binding, name)
+        actor = actors[identity]
+        if label:
+            named[name.casefold()] = (label.end(), actor)
+        mentions.append((hit["span"][0], label.end() if label else noun.end(), actor))
+    if len(mentions) != len(nouns):
+        return list(actors.values()), [], masked
+    if named:
+        if any((color, kind, None) in actors for color, kind, label in actors if label):
+            raise ValueError("Use distinct quoted names for every copy of the same color and shape.")
+        for label in _LABEL.finditer(prompt):
+            if label.start() in declarations:
+                continue
+            found = named.get(label[1].casefold())
+            if not found or found[0] > label.start():
+                raise ValueError("Declare each quoted subject name before referring to it.")
+            mentions.append((label.start(), label.end(), found[1]))
+        mentions.sort(key=lambda row: row[0])
+    return list(actors.values()), mentions, masked
 
 
 def _intervals(prompt, duration):
@@ -90,12 +123,16 @@ def _jump(layer, start, end, x, dest, count, events):
 def compose(plan):
     """Return False for ordinary single-subject or unsupported briefs."""
     prompt, duration = plan.prompt, plan.duration
-    actors, mentions = _actors(prompt, plan.resolutions)
+    try:
+        actors, mentions, prompt = _actors(prompt, plan.resolutions)
+    except ValueError as exc:
+        plan.warnings.append(str(exc))
+        return False
     if len(actors) < 2:
         if len(mentions) >= 2 and re.search(r"\band (?:a|another) ", prompt, re.I):
-            plan.warnings.append("Repeated identical subjects need distinct colors for independent control.")
+            plan.warnings.append("Repeated identical subjects need distinct quoted names or colors.")
         return False
-    if len(actors) > 6 or len(mentions) != len(_OBJECT.findall(prompt)):
+    if len(actors) > 6 or not mentions:
         plan.warnings.append("Directed groups require two to six individually colored primitives.")
         return False
     intervals = _intervals(prompt, duration)
@@ -106,9 +143,13 @@ def compose(plan):
         actor.x = .19 + .62 * i / (len(actors) - 1)
         # Pre-position later actors before their turn. They must hold still
         # through earlier beats rather than jump to their start point.
-        idx = next(j for j, row in enumerate(mentions) if row[2] is actor)
-        stop = mentions[idx + 1][0] if idx + 1 < len(mentions) else len(prompt)
-        clause = prompt[mentions[idx][1]:stop]
+        for idx, (_, after, subject) in enumerate(mentions):
+            if subject is not actor:
+                continue
+            stop = mentions[idx + 1][0] if idx + 1 < len(mentions) else len(prompt)
+            clause = prompt[after:stop]
+            if not actor.label or _MOVE.search(clause) or _BOUNCE.search(clause) or _RELATION.search(clause):
+                break
         move = _MOVE.search(clause)
         if move and move[1].lower() in ("left", "right"):
             actor.x = .15 if move[1].lower() == "right" else .85
@@ -222,6 +263,9 @@ def compose(plan):
                 _put(layer, end, actor.x, actor.y)
     spec, inst = plan.spec, plan.instruction
     spec.scene_layers = [{**layer.to_dict(), "width_radius": _RADIUS, "linear": True} for layer in layers.values()]
+    for actor, layer in zip(actors, spec.scene_layers):
+        if actor.label:
+            layer["label"] = actor.label
     spec.instance.update(actions=actions, color_bindings=[a.binding for a in actors],
                          subject_colors={a.key: a.binding["rgb"] for a in actors}, studio_background=not spec.setting)
     spec.composition_balance, spec.composition_symmetry = "balanced", "slight"
@@ -235,7 +279,8 @@ def compose(plan):
     spec.pure_colors = None
     if not spec.setting:
         spec.palette_colors = [(44, 44, 44), (168, 168, 168)]
-    inst.entities = [dict(id=a.key, kind=a.kind, label=a.binding["name"], prop_color=a.binding["rgb"]) for a in actors]
+    inst.entities = [dict(id=a.key, kind=a.kind, label=a.label or a.binding["name"],
+                          prop_color=a.binding["rgb"]) for a in actors]
     inst.sfx_events = spec.sfx_events = sorted(events, key=lambda e: e["t_sec"])
     if events and inst.audio_presence != "silence":
         spec.audio_presence = inst.audio_presence = "events"

@@ -199,9 +199,9 @@
       function showPlan(plan) {
         $("overview").textContent = [plan.engine, plan.durationSeconds + " s",
           plan.shots.length + (plan.shots.length === 1 ? " shot" : " shots")].join(" · ");
-        const subjects = plan.subjects.map(s => s.kind + " (" + s.id + ")");
+        const subjects = plan.subjects.map(s => (s.label || s.kind) + " (" + s.id + ")");
         $("subjects").textContent = subjects.length ? subjects.join(", ") : plan.composition;
-        const actors = new Map(plan.subjects.map(s => [s.id, s.kind]));
+        const actors = new Map(plan.subjects.map(s => [s.id, s.label ? s.kind + " " + s.label : s.kind]));
         for (const binding of plan.bindings) {
           if (binding.domain === "color" && actors.has(binding.target)) {
             actors.set(binding.target, binding.name + " " + actors.get(binding.target));

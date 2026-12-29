@@ -41,6 +41,8 @@ class ScenePlan:
         layers = []
         for layer in spec.scene_layers or []:
             layers.append({k: layer.get(k) for k in ("id", "kind", "color", "keyframes", "bounce", "z", "width_radius")})
+            if layer.get("label"):
+                layers[-1]["label"] = layer["label"]
         return {
             "version": VERSION, "id": self.plan_id, "prompt": self.prompt,
             "durationSeconds": self.duration, "seed": self.seed, "engine": spec.render_engine,

@@ -109,6 +109,61 @@ def test_verify_two_motion_windows_from_media(config, tmp_path, link):
             assert result["checks"]["motion_timing"]["status"] == "fail"
 
 
+def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):
+    prompt = ('A red ball named "Pip" and a red ball called "Dot". '
+              '"Pip" moves right, then "Dot" moves left, then "pip" moves left.')
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 3, seed=42)
+    preview = plan.preview()
+    assert [s["label"] for s in preview["subjects"]] == ["Pip", "Dot"]
+    assert [a["subject"] for a in preview["actions"]] == ["actor0", "actor1", "actor0"]
+    assert not plan.spec.text_overlay
+    path = gen.generate_clip(prompt, tmp_path / "actors.mp4", 3)
+    frames = np.asarray(io.mimread(path, format="ffmpeg"), dtype=int)
+    assert len(frames) == 72
+    upper, lower = np.split(frames[..., 0] > frames[..., 2] + 60, 2, axis=1)
+    for lane, expected in [(upper, [.15, .85, .85, .15]), (lower, [.85, .85, .15, .15])]:
+        x = [np.where(lane[i])[1].mean() / frames.shape[2] for i in [0, 24, 48, 71]]
+        assert x == pytest.approx(expected, abs=.045)
+
+
+def test_named_materials_stay_attached_to_identical_subjects(config):
+    config["render"]["engine"] = "photoreal"
+    prompt = ('A matte red ball named "One" and a polished red ball named "Two". '
+              '"Two" hits "One".')
+    plan = compile_scene_plan(prompt, 2, config=config, seed=42)
+    data = plan.preview()
+    assert data["actions"][0]["subject"] == "actor1"
+    assert data["actions"][0]["object"] == "actor0"
+    assert data["studio"]["surfaces"]["actor0"]["material"] == "matte"
+    assert data["studio"]["surfaces"]["actor1"]["material"] == "polished"
+
+
+@pytest.mark.parametrize("prompt", [
+    'A red ball named "Dot" and a blue ball called "dot" move left.',
+    'A red ball named "Dot" and a blue ball named "Pip". "Unknown" moves right.',
+    'A red ball named "Dot" and a red ball move left.',
+])
+def test_ambiguous_references_warn_instead_of_choosing_a_subject(config, prompt):
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert not plan.preview()["actions"]
+    assert any("quoted" in w for w in plan.warnings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_named_collision_independent_of_planner_ids(config, tmp_path):
+    intro = 'A red ball named "Pip" and a blue ball called "Dot". '
+    prompt = intro + '"Dot" hits "Pip" with an impact sound.'
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "named.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    wrong = verify_output(path, intro + '"Pip" hits "Dot".', 2)
+    assert wrong["checks"]["motion_transfer"]["status"] == "fail"
+    same = verify_output(path, prompt.replace("blue", "red"), 2)
+    assert same["status"] == "unsupported"
+
+
 def test_named_subjects_bounce_independently(config):
     config["registry_mappings"] = [{"domain": "color", "key": "sea", "name": "Ocean Crest",
                                     "r": 10, "g": 130, "b": 180}]

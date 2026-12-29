@@ -29,11 +29,29 @@ def _distinct_hues(colors):
     return np.max(np.abs(a - b)) > 2 * .31
 
 
+def _resolve_pair(text):
+    """Resolve a two-ball introduction directly from the brief, without planner identities."""
+    actor = (rf'(?:a |the )?((?:{"|".join(COLORS)}) (?:ball|sphere|circle)) '
+             r'(?:named|called) ["“]([a-z][a-z0-9_-]{0,31})["”]')
+    intro = re.match(rf"\s*{actor} and {actor}\s*[.:]\s*", text)
+    if not intro or intro[2] == intro[4]:
+        return text
+    names = {intro[2]: intro[1], intro[4]: intro[3]}
+    actions = text[intro.end():]
+    refs = re.findall(r'["“]([\w-]+)["”]', actions)
+    if len(refs) != 2 or set(refs) != set(names):
+        return text
+    return re.sub(r'["“]([\w-]+)["”]', lambda m: names[m[1]], actions)
+
+
 def _requirements(prompt, bindings):
     """Extract explicit requirements independently. Only registry values come from the plan."""
-    text = prompt.lower()
+    text = _resolve_pair(prompt.lower())
     wants = {}
     unsupported = []
+    if re.search(r'\b(?:ball|circle|sphere|box|cube|square|block)\s+(?:named|called)\s+["“]', text):
+        unsupported.append("named_subjects")
+        text = re.sub(r'["“][\w-]+["”]', " ", text)
 
     def take(pattern):
         nonlocal text
@@ -126,6 +144,9 @@ def _requirements(prompt, bindings):
     residue = re.sub(r"\b(?:a|an|the|and|with|that|it|is|keep|make|show|please|producing)\b", " ", text)
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
+    if "named_subjects" in unsupported:
+        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera"):
+            wants.pop(key, None)
     return wants, unsupported
 
 
