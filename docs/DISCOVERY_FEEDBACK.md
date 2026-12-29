@@ -23,6 +23,10 @@ When a decoded delivery misses requested rain or snow, the interpret worker test
 
 An offline check scored a rain clip against the snow alias Winter Veil. The lowest one-second window scored zero. Both local probes passed and both follow-ups stayed pending until a matching snow clip scored 100%. That one delivery closed both follow-ups. The private alias was absent from the synthetic prompts.
 
+## Starfield probes
+
+A failed starfield check schedules two independent tests within the existing desktop budgets. The interpret worker checks that the literal space setting resolves. The balanced worker renders “Space. Fixed camera.” and requires both persistent stars and a stable background in the decoded clip. Only the primitive setting and probe type enter these queues. A later production delivery still needs to demonstrate the original composition with its foreground subjects.
+
 ## Sound survey timing
 
 For two successive named cells, each failed phase targets its own cell in the existing survey queue. A timing failure alone schedules no cell retry. A single-cell survey cannot demonstrate that the mixer changed sounds at the requested time.

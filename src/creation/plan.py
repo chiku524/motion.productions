@@ -107,7 +107,8 @@ def _parser_text(visual, matches):
             visual = re.sub(r"(?<!\w)" + re.escape(hit["text"]) +
                             r"(?=\s+(?:ball|circle|sphere|box|cube|block|square)\b)",
                             " ", visual, flags=re.I)
-        if hit.get("source") == "origin" and hit.get("key") == hit["text"].lower():
+        phrase_setting = hit["target"] == "setting" and " " in hit["text"]
+        if hit.get("source") == "origin" and hit.get("key") == hit["text"].lower() and not phrase_setting:
             continue
         if hit["domain"] == "color":
             if " " not in hit["text"] and not hit["text"].startswith("color:"):
@@ -299,6 +300,13 @@ def compile_scene_plan(
             instruction.entities = [e for e in instruction.entities or []
                                     if e.get("kind") != "composed" or e.get("label") not in adjectives]
         _apply_language(instruction, [m for m in matches if m["text"].lower() in visual.lower()], warnings)
+        # A setting alias such as "Deep Orbit" must not introduce an actor
+        # relationship. Keep source offsets intact for color and name bindings.
+        for hit in matches:
+            if (hit["target"] == "setting" and hit["confidence"] and " " in hit["text"]
+                    and hit["recipe"]["value"] == instruction.setting):
+                start, end = hit["span"]
+                motion_prompt = motion_prompt[:start] + " " * (end - start) + motion_prompt[end:]
         instruction.duration_seconds = duration
         travel = _TRAVEL.search(motion_prompt)
         if travel and len(_TRAVEL.findall(motion_prompt)) == 1:

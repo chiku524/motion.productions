@@ -238,8 +238,8 @@ def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
-@pytest.mark.parametrize("setting", ["rain", "snow"])
-def test_weather_registry_primitives_resolve_in_both_language_domains(setting):
+@pytest.mark.parametrize("setting", ["rain", "snow", "space"])
+def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan
     from src.knowledge.completion_targets import SETTING_PRIMITIVES
 
@@ -251,13 +251,14 @@ def test_weather_registry_primitives_resolve_in_both_language_domains(setting):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("weather", ["rain", "snow"])
-def test_weather_failure_separates_language_and_delivery(monkeypatch, weather):
+@pytest.mark.parametrize("weather", ["rain", "snow", "space"])
+def test_setting_failure_separates_language_and_delivery(monkeypatch, weather):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     bindings = [{"domain": "interpretation", "target": "setting", "text": "Private Vale", "value": weather}]
-    record("Private Vale.", "falling_" + weather, bindings)
+    check = "starfield" if weather == "space" else "falling_" + weather
+    record("Private Vale.", check, bindings)
     rows = feedback.priorities()
     assert {r["role"] for r in rows} == {"balanced", "semantic"}
     assert "private" not in str(rows).lower()
@@ -269,7 +270,7 @@ def test_weather_failure_separates_language_and_delivery(monkeypatch, weather):
     assert {row["outcome"] for row in feedback.priorities()} == {"hit"}
     assert len(feedback.delivery_outcomes()) == 2
     assert all(row["awaiting"] == 1 for row in feedback.delivery_outcomes())
-    record("Private Vale.", "falling_" + weather, bindings, "pass")
+    record("Private Vale.", check, bindings, "pass")
     assert all(row["passed"] == 1 for row in feedback.delivery_outcomes())
 
 

@@ -56,11 +56,11 @@ def _apply_camera_transform(
 
 
 def _world_to_screen(
-    wx: float, wy: float, zoom: float, pan_x: float, pan_y: float, rotate: float
-) -> tuple[float, float]:
-    """Inverse of `_apply_camera_transform` for a single world point."""
-    x_c = (float(wx) - 0.5 - float(pan_x)) * float(zoom)
-    y_c = (float(wy) - 0.5 - float(pan_y)) * float(zoom)
+    wx: float | np.ndarray, wy: float | np.ndarray, zoom: float, pan_x: float, pan_y: float, rotate: float
+) -> tuple[float | np.ndarray, float | np.ndarray]:
+    """Inverse of `_apply_camera_transform` for one or many world points."""
+    x_c = (wx - 0.5 - float(pan_x)) * float(zoom)
+    y_c = (wy - 0.5 - float(pan_y)) * float(zoom)
     if abs(rotate) > 1e-9:
         c, s = float(np.cos(-rotate)), float(np.sin(-rotate))
         x_c, y_c = x_c * c - y_c * s, x_c * s + y_c * c
@@ -156,6 +156,37 @@ def _apply_weather_overlay(
             x0, x1 = max(0, x - r), min(w, x + r + 1)
             out[y0:y1, x0:x1, :] = np.clip(out[y0:y1, x0:x1, :] * 0.55 + 240.0 * 0.45, 0, 255)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _space_background(xx, yy, seed, zoom, pan_x, pan_y, rotate):
+    """Project a seeded field of warm and cool point sources behind the scene."""
+    height, width = xx.shape
+    rng = np.random.default_rng([int(seed) % (2**32), 0x57A2])
+    slope, offset = rng.uniform(-.7, .7), rng.uniform(.25, .75)
+    band = np.exp(-18 * (yy - offset - slope * (xx - .5))**2)
+    glow = band * (1 + .28 * np.sin(14*xx + 3*np.sin(8*yy)))
+    sky = np.array([3, 5, 12], dtype=np.float32) + glow[..., None] * np.array([8, 10, 17], dtype=np.float32)
+    count = int(np.clip(width * height / 320, 180, 1600))
+    scale = max(1., max(width, height) / 640)
+    radius = int(np.ceil(3 * scale))
+    wx, wy, power, warmth = rng.random((4 * count, 4)).T
+    u, v = _world_to_screen(2*wx - .5, 2*wy - .5, zoom, pan_x, pan_y, rotate)
+    visible = (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1)
+    x, y = u[visible] * (width-1), v[visible] * (height-1)
+    power, warmth = power[visible], warmth[visible]
+    sigma = scale * (.48 + .45 * power)
+    color = np.column_stack((.8 + .2*warmth, np.full_like(warmth, .94), 1 - .18*warmth))
+    dy, dx = np.mgrid[-radius:radius+1, -radius:radius+1]
+    # Accumulate only the small footprints, in bounded batches even for 4K.
+    for start in range(0, len(x), 128):
+        batch = slice(start, start+128)
+        ix = np.rint(x[batch, None]).astype(int) + dx.ravel()
+        iy = np.rint(y[batch, None]).astype(int) + dy.ravel()
+        distance = (ix - x[batch, None])**2 + (iy - y[batch, None])**2
+        light = (45 + 215 * power[batch, None]**2) * np.exp(-distance / (2 * sigma[batch, None]**2))
+        keep = (ix >= 0) & (iy >= 0) & (ix < width) & (iy < height)
+        np.add.at(sky, (iy[keep], ix[keep]), (light[..., None] * color[batch, None])[keep])
+    return np.minimum(sky, 255)
 
 
 def _apply_setting_backdrop(
@@ -1202,7 +1233,10 @@ def render_frame(
         f_zoom, f_pan_x, f_pan_y, f_rot = field_camera_params(camera_motion, t_motion, seed)
         xx, yy = _apply_camera_transform(xx, yy, f_zoom, f_pan_x, f_pan_y, f_rot)
 
-    if creation_mode == "pure_per_frame" and pure_colors:
+    space = setting == "space" and creation_mode == "blended"
+    if space:
+        background = _space_background(xx, yy, seed, zoom, pan_x, pan_y, rotate)
+    elif creation_mode == "pure_per_frame" and pure_colors:
         ml = float(getattr(spec, "motion_level", None) or 1.0)
         sync_raw = getattr(spec, "motion_sync", None)
         sync = 1.0 if sync_raw is None else float(sync_raw)
@@ -1238,8 +1272,9 @@ def render_frame(
         if setting:
             r, g, b = _apply_setting_backdrop(r, g, b, yy, str(setting), intensity, instance=instance)
 
-    r, g, b = _apply_background_texture(r, g, b, xx, yy, texture, intensity)
-    background = np.stack([r, g, b], axis=-1).astype(np.float32)
+    if not space:
+        r, g, b = _apply_background_texture(r, g, b, xx, yy, texture, intensity)
+        background = np.stack([r, g, b], axis=-1).astype(np.float32)
 
     shape_overlay = getattr(spec, "shape_overlay", "none") or "none"
     overlay_palette = pure_colors if (creation_mode == "pure_per_frame" and pure_colors) else palette
@@ -1251,6 +1286,9 @@ def render_frame(
     if render_engine in ("enhanced", "photoreal", "realistic"):
         film_look = True
         depth_parallax = True
+    if space:
+        # A distant starfield has negligible parallax and no atmospheric planes.
+        depth_parallax = False
 
     script_beats_early = getattr(spec, "script_beats", None)
     if script_beats_early:
@@ -1474,6 +1512,10 @@ def render_frame(
                 focus=focus,
                 pan_dx=float(px2 - pan_x),
                 pan_dy=float(py2 - pan_y),
+                enable_haze=not space,
+                enable_dof=not space,
+                enable_grain=not space,
+                enable_ca=not space,
             )
         except ImportError:
             pass

@@ -142,8 +142,13 @@ def resolve(prompt, catalogs):
         if domain == "color" and start and prompt[start - 1] == "#" and end - start == 6:
             start -= 1
         match = {"domain": domain, "target": target, "span": [start, end], "text": prompt[start:end]}
+        # Semantic aliases also index their value. Adding "Deep Orbit" for
+        # space should not make literal "space" ambiguous when recipes agree.
+        equivalent_setting = (domain == "semantic" and target == "setting"
+                              and len({e["recipe"]["value"] for e in entries.values()}) == 1)
         reserved = [e for e in entries.values() if e["source"] == "origin"
-                    and domain in ("color", "sound") and e["key"] == normalize(match["text"])]
+                    and (domain in ("color", "sound") or equivalent_setting)
+                    and e["key"] == normalize(match["text"])]
         if reserved:
             entries = {e["id"]: e for e in reserved}
         if len(entries) != 1:

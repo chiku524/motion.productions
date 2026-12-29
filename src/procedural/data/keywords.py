@@ -513,6 +513,8 @@ KEYWORD_TO_SETTING: dict[str, str] = {
     "desert": "desert",
     "mountain": "mountain",
     "space": "space",
+    "starfield": "space",
+    "outer space": "space",
     "studio": "studio",
     "indoor": "interior",
     "indoors": "interior",

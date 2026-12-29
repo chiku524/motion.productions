@@ -105,6 +105,9 @@ def _targets(prompt, plan, report):
     for i, bins in enumerate(wants.get("sound_pair", [])):
         if f"sound_phase_{i+1}" in failed:
             yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
+    if "starfield" in failed and wants.get("starfield"):
+        yield "balanced", json.dumps({"starfield": True})
+        yield "semantic", json.dumps(["setting", "space"])
     weather = wants.get("weather")
     weather_miss = weather and "falling_" + weather in failed
     if weather and (weather_miss or "ball_hue_shape" in failed):
@@ -303,6 +306,8 @@ def semantic_result(probe, prompt, instruction):
 
 
 def _probe_prompt(fields):
+    if fields.get("starfield"):
+        return "Space. Fixed camera."
     if "travel" in fields:
         shape = "box" if fields["box"] else "ball"
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
@@ -344,6 +349,8 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if fields.get("starfield"):
+        return all(checks.get(k, {}).get("status") == "pass" for k in ("starfield", "fixed_background"))
     if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         motion = "waypoints" if "path" in fields else "direction"
@@ -391,7 +398,7 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            motion = "path" if "path" in fields else "travel" if "travel" in fields else "bounce"
+            motion = next((k for k in ("path", "travel", "starfield") if k in fields), "bounce")
             kind = fields.get("group") or fields.get("weather") or motion
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:

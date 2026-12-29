@@ -274,6 +274,66 @@ def test_same_chroma_rejects_hollow_ring_and_stripe():
             assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
 
 
+@pytest.mark.parametrize("prompt", ["Outer space.", "A starfield.", "Space."])
+def test_starfield_has_no_spurious_foreground_and_replays_seed(prompt):
+    from src.creation.plan import compile_scene_plan
+    from src.procedural.renderer import render_frame
+    from src.analysis.starfield import star_centers
+
+    shot = compile_scene_plan(prompt, 1, config={"render": {"engine": "procedural"}}, seed=42)
+    assert shot.spec.setting == "space" and not shot.spec.scene_layers
+    first, repeat, other = [render_frame(shot.spec, 0, 256, 144, seed=s) for s in (42, 42, 7)]
+    assert star_centers(first) is not None
+    assert np.array_equal(first, repeat)
+    assert not np.array_equal(first, other)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("domain", ["semantic", "interpretation"])
+def test_decoded_starfield_alias_preserves_independent_motion(tmp_path, domain):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24},
+           "registry_mappings": [dict(domain=domain, target="setting", key="deep orbit",
+                                      name="Deep Orbit", value="space")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    literal = gen.prepare("Space.", 1, seed=42)
+    assert literal.spec.setting == "space"
+    assert not any("ambiguous" in w for w in literal.warnings)
+    prompt = "A red ball moves right in Deep Orbit. Fixed camera."
+    plan = gen.prepare(prompt, 1, seed=42)
+    assert plan.spec.setting == "space"
+    assert len(plan.spec.scene_layers) == 1
+    path = generate_full_video(prompt, 1, generator=gen, config=cfg, output_path=tmp_path / "stars.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["starfield"]["observed"] >= .9
+    assert report["checks"]["ball_hue_shape"]["observed"] == 24
+    assert verify_output(path, "Snow.", 1)["status"] == "fail"
+    assert verify_output(path, "Space and rain.", 1)["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("mode", ["steady", "flicker", "cluster", "dropout", "blank"])
+def test_starfield_requires_distributed_persistent_lights_in_each_window(tmp_path, mode):
+    # Independent synthetic point sources with no access to rendering code.
+    rng = np.random.default_rng(123)
+    frames = []
+    for i in range(48):
+        if i == 0 or mode == "flicker":
+            field = np.full((144, 256, 3), 8, dtype=np.uint8)
+            limit = (65, 120) if mode == "cluster" else (140, 252)
+            for y, x in rng.integers(5, limit, size=(70, 2)):
+                field[y-1:y+2, x-1:x+2] = 65
+                field[y, x] = rng.integers(120, 250)
+        frames.append(np.zeros_like(field) if mode == "blank" or (mode == "dropout" and i >= 24) else field)
+    path = tmp_path / "lights.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "256x144", "-framerate", "24", "-i", "-", "-f", "lavfi", "-i",
+                    "anullsrc=r=44100:cl=mono", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(path)], input=np.asarray(frames).tobytes(), check=True)
+    report = verify_output(path, "Space.", 2)
+    assert report["checks"]["starfield"]["status"] == ("pass" if mode == "steady" else "fail"), report
+
+
 def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):
     from src.analysis import verification
     # This is a routing test. It must also run in a Python-only installation.

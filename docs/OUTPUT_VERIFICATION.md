@@ -46,6 +46,16 @@ The detector samples a central crop up to 480×320 at native resolution. It find
 
 Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
 
+## Space settings
+
+Try “A red ball moves right in space. Fixed camera.” The production Python renderer uses a seeded field of point lights for blended scenes with the space setting. Star positions follow the camera transform. The renderer omits atmospheric haze, synthetic depth planes, defocus, grain and chromatic aberration in this setting. Pure color fields and solid frames keep their own rendering paths.
+
+The verifier accepts “space”, “outer space”, “starfield” and semantic or interpretation aliases bound to the space setting. It measures the decoded video independently of the render seed. On a grid with a maximum side of 640 pixels, at least 80% of the image must be dark. The check looks for at least 16 isolated lights with varied brightness, visible halos and darker surroundings across at least ten of sixteen image regions.
+
+At least 65% of the larger peak count must match within one grid pixel. A fixed camera uses the first frame as reference. Otherwise the verifier compares neighboring frames. At least 60% of comparisons must pass in every roughly one-second window. The check needs at least six frames and both dimensions at least 120 pixels. Rapid camera moves or large foreground subjects can cause misses. Other patterns of persistent lights can resemble stars. This measures a visible starfield, without establishing a physical location or astronomical accuracy.
+
+In a two-second 512×288 render with the local interpretation alias Deep Orbit, all 47 comparisons passed. The red ball appeared in all 48 frames and moved right by 67.7% of the frame width. A 720p outer space clip passed all 23 comparisons. All 33 local non-space clips scored zero when rescored for stars. Independent H.264 fixtures rejected a blank sky, lights confined to one corner, randomized flicker and a missing second half.
+
 ## Subject contrast
 
 Color words immediately before a primitive subject control its layer. They no longer select a palette for the whole scene. In rain and snow the renderer preserves the directed subject's opacity to limit background tint. If a broad patch of scenery defeats the single-ball detector, it looks for a smaller disk whose median chroma exceeds that of nearby matching scenery by a factor of 1.6. The original shape and size checks still apply.
