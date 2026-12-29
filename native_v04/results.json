@@ -1,0 +1,134 @@
+{
+  "refined": {
+    "clips": 102,
+    "summary": {
+      "v03": {
+        "events": 111,
+        "returns": 67,
+        "first": 23,
+        "false": 44,
+        "scored_hidden": 1075,
+        "target_events": 111,
+        "target_returns": 58,
+        "visible": 2124,
+        "hidden": 1075,
+        "target_false": 44,
+        "iou": 0.5907
+      },
+      "stationary": {
+        "events": 111,
+        "returns": 73,
+        "first": 31,
+        "false": 47,
+        "scored_hidden": 1075,
+        "target_events": 111,
+        "target_returns": 63,
+        "visible": 2124,
+        "hidden": 1075,
+        "target_false": 47,
+        "iou": 0.5978
+      },
+      "v04": {
+        "events": 111,
+        "returns": 90,
+        "first": 45,
+        "false": 45,
+        "scored_hidden": 1075,
+        "target_events": 111,
+        "target_returns": 110,
+        "visible": 2124,
+        "hidden": 1075,
+        "target_false": 1,
+        "iou": 0.7341
+      }
+    }
+  },
+  "final": {
+    "clips": 36,
+    "summary": {
+      "v03": {
+        "events": 36,
+        "returns": 24,
+        "first": 18,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 11,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 146,
+        "iou": 0.3897
+      },
+      "stationary": {
+        "events": 36,
+        "returns": 24,
+        "first": 18,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 11,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 146,
+        "iou": 0.3898
+      },
+      "v04": {
+        "events": 36,
+        "returns": 28,
+        "first": 23,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 35,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 0,
+        "iou": 0.7551
+      }
+    }
+  },
+  "raw": {
+    "clips": 36,
+    "summary": {
+      "v03": {
+        "events": 36,
+        "returns": 24,
+        "first": 18,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 11,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 146,
+        "iou": 0.3897
+      },
+      "stationary": {
+        "events": 36,
+        "returns": 24,
+        "first": 18,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 11,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 146,
+        "iou": 0.3898
+      },
+      "v04": {
+        "events": 36,
+        "returns": 27,
+        "first": 22,
+        "false": 40,
+        "scored_hidden": 240,
+        "target_events": 36,
+        "target_returns": 35,
+        "visible": 790,
+        "hidden": 346,
+        "target_false": 0,
+        "iou": 0.7605
+      }
+    }
+  }
+}
