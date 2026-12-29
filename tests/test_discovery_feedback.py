@@ -201,6 +201,54 @@ def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.parametrize("setting", ["rain", "snow"])
+def test_weather_registry_primitives_resolve_in_both_language_domains(setting):
+    from src.creation.plan import compile_scene_plan
+    from src.knowledge.completion_targets import SETTING_PRIMITIVES
+
+    plan = compile_scene_plan(f"A ball in a {setting} setting.", 2, config={}, seed=42)
+    assert setting in SETTING_PRIMITIVES
+    assert plan.spec.setting == setting
+    assert {b["domain"] for b in plan.bindings if b.get("target") == "setting"
+            and b.get("value") == setting} == {"semantic", "interpretation"}
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("weather", ["rain", "snow"])
+def test_weather_failure_separates_language_and_delivery(monkeypatch, weather):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    bindings = [{"domain": "interpretation", "target": "setting", "text": "Private Vale", "value": weather}]
+    record("Private Vale.", "falling_" + weather, bindings)
+    rows = feedback.priorities()
+    assert {r["role"] for r in rows} == {"balanced", "semantic"}
+    assert "private" not in str(rows).lower()
+    batch, probe = feedback.semantic_probe(["old"], set())
+    plan = compile_scene_plan(batch[0], 2, config={}, seed=42)
+    feedback.semantic_result(probe, batch[0], plan.instruction)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+    feedback.balanced_probe(8)
+    assert {row["outcome"] for row in feedback.priorities()} == {"hit"}
+    assert len(feedback.delivery_outcomes()) == 2
+    assert all(row["awaiting"] == 1 for row in feedback.delivery_outcomes())
+    record("Private Vale.", "falling_" + weather, bindings, "pass")
+    assert all(row["passed"] == 1 for row in feedback.delivery_outcomes())
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_contrast_failure_preserves_weather_and_color_only(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    record("A blue ball in the snow.", "ball_hue_shape")
+    rows = {r["role"]: r for r in feedback.priorities()}
+    assert set(rows) == {"balanced", "explorer"}
+    fields = json.loads(rows["balanced"]["target"])
+    assert fields == {"weather": "snow", "colors": ["blue"]}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": {"falling_snow": {"status": "pass"}}})
+    feedback.balanced_probe(8)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

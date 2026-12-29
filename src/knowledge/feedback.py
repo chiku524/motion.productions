@@ -57,17 +57,20 @@ _GROUP_CHECKS = {
 }
 
 
-def _group_target(wants, failed, duration):
-    """Reduce a measured group failure to primitive parameters for the two-second slot."""
+def _probe_color(rgb):
+    """Keep registry RGB values without retaining private aliases."""
     from ..analysis.verification import COLORS
 
+    names = {color: name for name, color in COLORS.items()}
+    return names.get(tuple(rgb)) or "#%02x%02x%02x" % tuple(map(round, rgb))
+
+
+def _group_target(wants, failed, duration):
+    """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
     if not kind or wants.get("mirror") or not failed & _GROUP_CHECKS[kind]:
         return None
-    names = {rgb: name for name, rgb in COLORS.items()}
-    # Custom colors travel as numeric values only. Never persist a user's alias.
-    fields = {"group": kind, "colors": [names.get(c) or "#%02x%02x%02x" % tuple(map(round, c))
-                                        for c in wants[kind]]}
+    fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
     if kind == "tracks":
         fields.update(directions=wants["directions"], parallel=wants["parallel"])
         if wants["boundary"] is not None:
@@ -97,6 +100,13 @@ def _targets(prompt, plan, report):
     if "sound_cell" in failed:
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
+    weather = wants.get("weather")
+    weather_miss = weather and "falling_" + weather in failed
+    if weather and (weather_miss or "ball_hue_shape" in failed):
+        colors = [_probe_color(wants["rgb"])] if wants.get("ball") and "rgb" in wants else []
+        yield "balanced", json.dumps({"weather": weather, "colors": colors}, sort_keys=True)
+        if weather_miss:
+            yield "semantic", json.dumps(["setting", weather])
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     group = _group_target(wants, failed, plan.duration)
     if group:
@@ -275,6 +285,9 @@ def semantic_result(probe, prompt, instruction):
 
 
 def _probe_prompt(fields):
+    if "weather" in fields:
+        subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
+        return subject + fields["weather"] + "."
     kind = fields.get("group")
     if kind is None:
         # Existing desktop queues store single-ball targets without a group.
@@ -304,13 +317,18 @@ def _probe_prompt(fields):
 def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
+    checks = result.get("checks", {})
+    if "weather" in fields:
+        required = {"falling_" + fields["weather"]}
+        if fields["colors"]:
+            required.add("ball_hue_shape")
+        return all(checks.get(name, {}).get("status") == "pass" for name in required)
     kind = fields.get("group")
     if kind is None:
         return True
     required = _GROUP_CHECKS[kind]
     if kind == "collision" and not fields["impact"]:
         required = required - {"audible_impacts", "impact_sync"}
-    checks = result.get("checks", {})
     return all(checks.get(name, {}).get("status") == "pass" for name in required)
 
 
@@ -343,7 +361,8 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            logger.info("Balanced %s probe %s", fields.get("group", "bounce"), "hit" if hit else "miss")
+            logger.info("Balanced %s probe %s", fields.get("group") or fields.get("weather", "bounce"),
+                        "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")
 

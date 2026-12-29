@@ -6,7 +6,7 @@ The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer l
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
 | Sound | One slot per v2 survey can target a failed sound cell. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
-| Balanced | At most once every eight loop iterations run one two-second 256×144 motion and audio probe using one or two primitive balls. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
+| Balanced | At most once every eight loop iterations run one two-second 256×144 motion, weather or audio probe. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
 | Interpret | Prioritize pending or backfill prompts matching a local fingerprint. Substitute one controlled setting or theme test into an existing generated language batch. | Retire processed priorities and check the resulting instruction against the selected primitive. |
 
 A probe hit means the focused test succeeded. It does not certify the original video, fix an encoder, verify narrative fidelity or directly promote a registry entry. An unattainable cell can still fail. The normal color queue, underfilled-family weighting, unseen sound survey, cross-axis pairing, novelty gates, discovery/production split and D1 write limits remain active.
@@ -15,9 +15,17 @@ Each target is deduplicated and ranked by request frequency discounted by attemp
 
 Inspect locally with `docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback`. Rows mark the demand, attempts, next eligible time and latest outcome. The queue does not replay user content. To test without a fleet, run `python -m pytest tests/test_discovery_feedback.py`.
 
+## Weather feedback
+
+Rain and snow are named setting primitives in both the narrative and linguistic catalogs. Worker coverage now has 27 narrative settings and 20 backdrop settings as targets. These counts describe the vocabulary. Existing D1 rows are unchanged by the code update.
+
+When a decoded delivery misses requested rain or snow, the interpret worker tests whether a synthetic phrase resolves to that setting. The balanced worker separately renders and verifies falling streaks or flakes across the clip. A failed colored-ball check in weather can also trigger a contextual test using the same RGB value and weather. The contextual test must pass both motion and subject visibility. The explorer's exact-color test remains separate.
+
+An offline check scored a rain clip against the snow alias Winter Veil. The lowest one-second window scored zero. Both local probes passed and both follow-ups stayed pending until a matching snow clip scored 100%. That one delivery closed both follow-ups. The private alias was absent from the synthetic prompts.
+
 ## Two-ball probes
 
-The balanced worker shares its existing slot between bounce tests and four kinds of failed group checks.
+The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.

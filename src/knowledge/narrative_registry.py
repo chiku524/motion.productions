@@ -197,7 +197,7 @@ def extract_narrative_from_spec(
     # here; rely on the prompt theme_keywords scan below (and instruction.theme above) instead.
     if prompt:
         words = [w.lower() for w in prompt.split() if len(w) >= 2]
-        setting_keywords = {"forest", "city", "night", "day", "outdoor", "indoor", "sea", "ocean", "dusk", "dawn", "golden", "abstract", "desert", "mountain", "street", "room", "sky", "water", "snow", "beach", "studio"}
+        setting_keywords = {"forest", "city", "night", "day", "outdoor", "indoor", "sea", "ocean", "dusk", "dawn", "golden", "abstract", "desert", "mountain", "street", "room", "sky", "water", "snow", "rain", "beach", "studio"}
         genre_keywords = {"documentary", "drama", "horror", "comedy", "sci-fi", "fantasy", "abstract", "music", "vlog", "art", "cinematic", "minimal", "experimental"}
         mood_keywords = {"calm", "tense", "peaceful", "chaotic", "moody", "uplifting", "dark", "bright", "melancholic", "energetic", "chill", "dramatic", "soft", "intense", "dreamy", "harsh"}
         # "urban" intentionally excluded — it is already a settings primitive (place); keeping

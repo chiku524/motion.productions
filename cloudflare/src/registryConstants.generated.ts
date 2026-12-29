@@ -7,9 +7,9 @@ export const STATIC_SOUND_NUM_PRIMITIVES = 10;
 
 export const ENTITY_ESTIMATED_CELLS = 182;
 
-export const SETTING_ESTIMATED_CELLS = 19;
+export const SETTING_ESTIMATED_CELLS = 20;
 
-export const SETTING_PRIMITIVES = ["city", "neon", "ocean", "beach", "underwater", "forest", "night", "noir", "golden_hour", "day", "desert", "mountain", "space", "studio", "interior", "exterior", "rain", "moody", "abstract"] as const;
+export const SETTING_PRIMITIVES = ["city", "neon", "ocean", "beach", "underwater", "forest", "night", "noir", "golden_hour", "day", "desert", "mountain", "space", "studio", "interior", "exterior", "rain", "moody", "abstract", "snow"] as const;
 
 export const SOUND_ORIGIN_PRIMARIES = ["silence", "rumble", "hum", "tone", "hiss", "rustle", "thump", "click", "whoosh", "drip"] as const;
 
@@ -18,7 +18,7 @@ export const NARRATIVE_ORIGIN_SIZES: Record<string, number> = {
   "mood": 20,
   "style": 11,
   "plots": 4,
-  "settings": 25,
+  "settings": 27,
   "themes": 17,
   "scene_type": 17
 };
@@ -222,6 +222,7 @@ export const DYNAMIC_CANONICAL = {
     "exterior",
     "rain",
     "moody",
-    "abstract"
+    "abstract",
+    "snow"
   ]
 } as const;

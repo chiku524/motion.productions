@@ -76,7 +76,7 @@ GAG_ESTIMATED_CELLS = len(GAG_VALUES) - 1  # non-none gags
 SETTING_PRIMITIVES = [
     "city", "neon", "ocean", "beach", "underwater", "forest", "night", "noir",
     "golden_hour", "day", "desert", "mountain", "space", "studio", "interior",
-    "exterior", "rain", "moody", "abstract",
+    "exterior", "rain", "moody", "abstract", "snow",
 ]
 SETTING_ESTIMATED_CELLS = len(SETTING_PRIMITIVES)
 # Canonical lists for Worker/UI (keep in sync via gen_registry_constants_ts.py)

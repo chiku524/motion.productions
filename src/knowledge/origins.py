@@ -155,7 +155,7 @@ NARRATIVE_ORIGINS = {
         "general", "urban", "nature", "interior", "exterior", "studio",
         "outdoor", "abstract", "city", "forest", "night", "day", "ocean",
         "indoor", "neutral", "golden_hour", "noir", "documentary", "moody",
-        "neon", "desert", "mountain", "beach", "space", "underwater",
+        "neon", "desert", "mountain", "beach", "space", "underwater", "rain", "snow",
     ],
     # Themes = what the video is about (subject/idea/motif) — story concepts only.
     # Do NOT add settings (city, forest, ocean, night, urban), lighting/color-grade
