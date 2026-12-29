@@ -65,7 +65,9 @@ def _group_target(wants, failed, duration):
     if not kind or wants.get("mirror") or not failed & _GROUP_CHECKS[kind]:
         return None
     names = {rgb: name for name, rgb in COLORS.items()}
-    fields = {"group": kind, "colors": [names[c] for c in wants[kind]]}
+    # Custom colors travel as numeric values only. Never persist a user's alias.
+    fields = {"group": kind, "colors": [names.get(c) or "#%02x%02x%02x" % tuple(map(round, c))
+                                        for c in wants[kind]]}
     if kind == "tracks":
         fields.update(directions=wants["directions"], parallel=wants["parallel"])
         if wants["boundary"] is not None:
@@ -330,6 +332,11 @@ def balanced_probe(cycle):
             cfg = {"generation_mode": "production", "feedback_probe": True,
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
                    "render": {"engine": "procedural"}}
+            for color in fields.get("colors", []):
+                if color.startswith("#"):
+                    r, g, b = bytes.fromhex(color[1:])
+                    cfg.setdefault("registry_mappings", []).append(
+                        dict(domain="color", key="probe-" + color[1:], r=r, g=g, b=b))
             generator = ProceduralVideoGenerator(config=cfg)
             generator.prepare(prompt, 2, seed=cycle)
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")

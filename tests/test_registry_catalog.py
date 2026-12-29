@@ -130,6 +130,37 @@ def test_long_color_alias_and_unknown_capability(config):
         assert all(b["domain"] != "semantic" for b in result.bindings)
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+def test_registry_pair_follows_prompt_roles_across_color_formats(config, tmp_path):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=320, height=192, fps=24)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [
+        dict(ROWS["color"], domain="color"),
+        dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18),
+    ]
+    prompt = 'A Deep Ocean Blue ball named "Dot" and a Bright Ember ball named "Pip". "Pip" hits "Dot".'
+    generator = ProceduralVideoGenerator(config=config)
+    shot = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "pair.mp4")
+    report = generator.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["motion_transfer"]["status"] == "pass"
+    reverse = 'A Deep Ocean Blue ball hits a Bright Ember ball.'
+    assert verify_output(path, reverse, 2, bindings=shot.bindings)["checks"]["motion_transfer"]["status"] == "fail"
+    numeric = "A #F03012 ball hits a RGB 14 70 121 ball."
+    wrong = [{"domain": "color", "name": "#F03012", "rgb": [0, 255, 0]}]
+    assert verify_output(path, numeric, 2, bindings=wrong)["status"] == "pass"
+    assert verify_output(path, numeric.replace("#F03012", "#00ff00"), 2)["status"] == "fail"
+    conflict = [*shot.bindings, {"domain": "color", "name": "Bright Ember", "rgb": [0, 255, 0]}]
+    assert verify_output(path, reverse, 2, bindings=conflict)["status"] == "unsupported"
+    assert verify_output(path, numeric.replace("121", "999"), 2)["status"] == "unsupported"
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
 def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     from src.pipeline import generate_full_video

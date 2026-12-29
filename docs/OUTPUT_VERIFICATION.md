@@ -38,9 +38,15 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
+## Registry colors in two-subject checks
+
+Timing, collision, depth order and orbital checks accept registry color names in addition to primitive colors. Pass the original plan to the verification CLI for named colors. The verifier uses the bound RGB values to identify the expected hues and reads actor roles from the prompt. It ignores the planned positions and action order. Literal primitive names, six-digit hex values and `RGB 14 70 121` use their own values even if a binding disagrees. Conflicting values for a named color and out-of-range RGB channels are unsupported.
+
+In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Ember (#F03012), the second named ball struck the first. Both subjects were visible in all 48 frames. Contact occurred at frame 23 and the impact sound was 0.44 frames away. Rescoring the same collision with the roles reversed failed the transfer check. These checks distinguish hue and motion. Only the solid-frame check measures literal RGB coverage.
+
 ## Two-subject timing
 
-For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its primitive hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
+For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
 
 * For “then”, measure departure and arrival from the first and last positions using a 1% width threshold. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
 * For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% of the frame width.

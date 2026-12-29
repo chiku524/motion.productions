@@ -30,9 +30,50 @@ def _distinct_hues(colors):
     return np.max(np.abs(a - b)) > 2 * .31
 
 
-def _resolve_pair(text):
+def _color_terms(text, bindings):
+    """Protect multiword aliases from the motion grammar. Literal RGB takes precedence."""
+    terms = dict(COLORS)
+    aliases = {}
+    for binding in bindings:
+        if binding.get("domain") != "color":
+            continue
+        name = binding.get("name", "").lower()
+        rgb = binding.get("rgb")
+        if name and name not in COLORS and name in text and rgb and len(rgb) == 3:
+            aliases.setdefault(name, set()).add(tuple(rgb))
+    names = sorted(aliases, key=len, reverse=True)
+    issues = set()
+    patterns = [r"#[a-f0-9]{6}", r"rgb(?:\s+\d{1,3}){3}", *map(re.escape, names)]
+    prefix = "registrycolor"
+    while prefix in text:
+        prefix += "x"
+
+    def replace(match):
+        label = match[0]
+        if re.fullmatch(r"#[a-f0-9]{6}", label):
+            rgb = tuple(bytes.fromhex(label[1:]))
+        elif re.fullmatch(r"rgb(?:\s+\d{1,3}){3}", label):
+            rgb = tuple(map(int, label.split()[1:]))
+        else:
+            choices = aliases[label]
+            if len(choices) != 1:
+                issues.add("ambiguous_color")
+                return "ambiguouscolor"
+            rgb = next(iter(choices))
+        if not all(isinstance(c, (int, float)) and 0 <= c <= 255 for c in rgb):
+            issues.add("invalid_rgb")
+            return "invalidcolor"
+        key = f"{prefix}{len(terms)}"
+        terms[key] = rgb
+        return key
+
+    text = re.sub(r"(?<!\w)(?:" + "|".join(patterns) + r")(?!\w)", replace, text)
+    return text, terms, sorted(issues)
+
+
+def _resolve_pair(text, palette):
     """Resolve a two-ball introduction directly from the brief, without planner identities."""
-    actor = (rf'(?:a |the )?((?:{"|".join(COLORS)}) (?:ball|sphere|circle)) '
+    actor = (rf'(?:a |the )?((?:{palette}) (?:ball|sphere|circle)) '
              r'(?:named|called) ["“]([a-z][a-z0-9_-]{0,31})["”]')
     intro = re.match(rf"\s*{actor} and {actor}\s*[.:]\s*", text)
     if not intro or intro[2] == intro[4]:
@@ -47,12 +88,9 @@ def _resolve_pair(text):
 
 def _requirements(prompt, bindings):
     """Extract explicit requirements independently. Only registry values come from the plan."""
-    text = _resolve_pair(prompt.lower())
+    text = prompt.lower()
     wants = {}
     unsupported = []
-    if re.search(r'\b(?:ball|circle|sphere|box|cube|square|block)\s+(?:named|called)\s+["“]', text):
-        unsupported.append("named_subjects")
-        text = re.sub(r'["“][\w-]+["”]', " ", text)
 
     def take(pattern):
         nonlocal text
@@ -68,6 +106,15 @@ def _requirements(prompt, bindings):
             text = text.replace(sound["text"].lower(), " ", 1)
         else:
             unsupported.append("named_sound")
+    text, terms, issues = _color_terms(text, bindings)
+    if issues:
+        # Never treat the only remaining recognizable color as the missing actor.
+        return wants, unsupported + issues
+    palette = "|".join(terms)
+    text = _resolve_pair(text, palette)
+    if re.search(r'\b(?:ball|circle|sphere|box|cube|square|block)\s+(?:named|called)\s+["“]', text):
+        unsupported.append("named_subjects")
+        text = re.sub(r'["“][\w-]+["”]', " ", text)
     if take(r"no (?:audio|sound|music or sound)|silent|silence|without (?:any )?(?:sound|audio)|muted audio"):
         wants["silence"] = True
     if take(r"(?:keep (?:the )?)?camera (?:is |stays |remains )?(?:still|locked|fixed|static|stationary)|"
@@ -75,13 +122,12 @@ def _requirements(prompt, bindings):
         wants["camera"] = True
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
-    palette = "|".join(COLORS)
     actor = (rf"({palette})\s+(?:ball|sphere|circle)\s+(?:moves?|slides?|rolls?)\s+"
              r"(?:to (?:the )?)?(left|right)")
     tracks = take(rf"{actor}\s*,?\s+(?:(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
                   rf"|(while|as))\s+(?:(?:a|the) )?{actor}")
     if tracks:
-        colors = [COLORS[tracks[1]], COLORS[tracks[5]]]
+        colors = [terms[tracks[1]], terms[tracks[5]]]
         if not _distinct_hues(colors):
             unsupported.append("indistinct_subjects")
         else:
@@ -100,7 +146,7 @@ def _requirements(prompt, bindings):
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
     elif orbit:
-        colors = [COLORS[orbit[1]], COLORS[orbit[4]]]
+        colors = [terms[orbit[1]], terms[orbit[4]]]
         mirror = orbit[3] and orbit[4] == "white" and np.ptp(colors[0]) >= 32
         count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
         token = count[0].split()[0] if count else "once"
@@ -118,14 +164,14 @@ def _requirements(prompt, bindings):
         else:
             unsupported.append("indistinct_subjects")
     elif crossing:
-        colors = [COLORS[crossing[1]], COLORS[crossing[3]]]
+        colors = [terms[crossing[1]], terms[crossing[3]]]
         if _distinct_hues(colors):
             wants["crossing"] = colors
             wants["front"] = 1 if crossing[2] == "behind" else 0
         else:
             unsupported.append("indistinct_subjects")
     elif collision:
-        wants["collision"] = [COLORS[collision[1]], COLORS[collision[2]]]
+        wants["collision"] = [terms[collision[1]], terms[collision[2]]]
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
@@ -143,18 +189,9 @@ def _requirements(prompt, bindings):
         wants["solid"] = True
     if take(r"ball|circle"):
         wants["ball"] = True
-    # Use literal primitive colors even if a broken planner chose a different RGB.
-    for binding in bindings:
-        if binding["domain"] != "color":
-            continue
-        name = binding["name"].lower()
-        if name not in COLORS and take(re.escape(name)):
-            wants["rgb"] = binding["rgb"]
-            break
-    if "rgb" not in wants:
-        color = take("|".join(COLORS))
-        if color:
-            wants["rgb"] = COLORS[color[0]]
+    color = take(palette)
+    if color:
+        wants["rgb"] = list(terms[color[0]])
     if "rgb" in wants and "ball" not in wants and "solid" not in wants:
         unsupported.append("color_target")
     if "ball" not in wants and any(k in wants for k in ("direction", "bounce")):

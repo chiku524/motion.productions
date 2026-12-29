@@ -189,6 +189,18 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    record("A Private Ocean ball moves right while a red ball moves left.", "motion_timing", [
+        {"domain": "color", "name": "Private Ocean", "rgb": [14, 70, 121]}])
+    row, = feedback.priorities()
+    assert json.loads(row["target"])["colors"] == ["#0e4679", "red"]
+    assert "private" not in str(row).lower()
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

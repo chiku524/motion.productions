@@ -24,7 +24,7 @@ The balanced worker shares its existing slot between bounce tests and four kinds
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
 * For orbits, recreate the requested turn count and direction around a stationary center. Check center drift, radius variation and angular travel on the decoded file.
 
-The worker builds a new procedural test from those parameters. Camera placement, setting, material, unrelated text and engine-specific characteristics are outside its scope. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
+The worker builds a new procedural test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Camera placement, setting, material, unrelated text and engine-specific characteristics are outside its scope. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
 In an offline test a studio clip showing a red ball behind a blue ball failed a request for the opposite order. The small probe passed and the outcome stayed pending. A subsequent matching studio render showed full cover at frame 24, retained at least 98.9% of the foreground hue area and closed the case as a pass.
 
