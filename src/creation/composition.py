@@ -219,12 +219,12 @@ def compose(plan, motion_prompt=None):
         plan.warnings.append(str(exc))
         return False
     path_request = _PATH_START.search(prompt)
-    # Explicit horizontal travel uses the same fixed frame and linear track
+    # Explicit travel uses the same fixed frame and linear track
     # as a directed pair, without an inferred tracking camera or extra props.
     travel = None
     if len(mentions) == 1:
         travel = _MOVE.match(prompt[mentions[0][1]:].lstrip())
-    single_move = (travel and travel[1].lower() in ("left", "right")
+    single_move = (travel
                    and re.match(r"(?:moves?|slides?|rolls?)\b", travel[0], re.I)
                    and not _RELATION.search(prompt) and not _BOUNCE.search(prompt))
     if len(actors) < 2 and not (path_request and actors) and not single_move:
@@ -264,6 +264,9 @@ def compose(plan, motion_prompt=None):
         if move and move[1].lower() in ("left", "right"):
             actor.x = .15 if move[1].lower() == "right" else .85
             actor.y = .5 if len(actors) == 1 else .24 + .52 * i / (len(actors) - 1)
+        elif move:
+            actor.x = .5 if len(actors) == 1 else actor.x
+            actor.y = .8 if move[1].lower() == "up" else .2
         if _BOUNCE.search(clause):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}

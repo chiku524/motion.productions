@@ -33,7 +33,7 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 
 * Count decoded frames against requested duration times media FPS. Check decoded audio length within 50 ms or one frame, whichever is larger.
 * Read every frame on a spatial grid with maximum side 320 samples. Record the stride. Require at least 99% of samples in every solid frame within eight RGB levels per channel. Stillness requires maximum adjacent-frame mean channel change below one.
-* Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require horizontal displacement of at least 10% of frame width. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
+* Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require displacement of at least 10% of frame width for left or right and 10% of frame height for up or down. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
 * For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Require all five to match together on more than half the frames both overall and in each roughly one-second window. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
@@ -74,10 +74,10 @@ In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Embe
 
 ## Two-subject timing
 
-For two separately colored balls or boxes with explicit horizontal travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
+For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
 
-* For “then”, measure departure and arrival from the first and last positions using a 1% width threshold. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
-* For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% of the frame width.
+* For “then”, measure departure and arrival from the first and last positions using a 1% threshold along the requested axis. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
+* For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% along the requested axes.
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
 
@@ -85,11 +85,13 @@ In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both
 
 > A red cube named "Pip" and a blue ball named "Dot". "Dot" moves left, then at 0.45s "Pip" moves right, then "Dot" slides right, then at 1.6s "Pip" moves left.
 
-Use two distinct hues and three to six sequential horizontal moves. Introduce both subjects first and quote the moving subject on each beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+Use two distinct hues and three to six sequential moves left, right, up or down. Introduce both subjects first and quote the moving subject on each beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
 
-The verifier fits the starting position and signed travel distance for each move from decoded centers. Each actor moves linearly during its own beats and holds during the other actor's beats. Direction checks follow declaration order and require at least 10% of the width per move in the requested direction. Maximum horizontal fit error and total vertical drift must each stay within 3.5% of the corresponding dimension. Smaller timing differences can pass. This check cannot establish identity through occlusion or verify variable speed.
+The verifier fits the starting position and signed travel distance for each move from decoded centers. Each actor moves linearly during its own beats and holds during the other actor's beats. Direction checks follow declaration order and require at least 10% of the relevant dimension per move in the requested direction. Fit each axis separately and require maximum error within 3.5% of the corresponding dimension. On an unused axis the total drift must stay within the same limit. Smaller timing differences can pass. This check cannot establish identity through occlusion or verify variable speed.
 
 A two-second 720p studio test tracked a Bright Ember cube and Deep Ocean Blue ball through all 48 frames and six moves. The largest normalized errors were 0.0014 and 0.0012. Moving the fourth requested cut from 1.4 to 1.22 seconds raised them to 0.2162 and 0.2063 on the same file. Reversing only the ball's middle instruction failed its direction check.
+
+In a 720p studio test a Bright Ember ball moved down, a Deep Ocean Blue cube moved up, then the ball moved right and the cube moved left. Both appeared in all 48 frames. Maximum errors were 0.0005 and 0.0011. Rescoring the upward move as downward failed direction alone. Changing it to leftward also failed timing with 0.60 vertical drift. In a separate procedural clip the cube moved down while the ball moved up, with concurrent travel of 54.4% of frame height. Crossing tracks can obscure a subject and fail visibility.
 
 ## Percentage paths
 

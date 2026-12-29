@@ -74,6 +74,7 @@ def _color_terms(text, bindings):
 
 
 _SHAPE = r"ball|sphere|circle|box|cube|square|block"
+_TRAVEL = {"left": (0, -1), "right": (0, 1), "up": (1, -1), "down": (1, 1)}
 
 
 def _pair_boxes(match):
@@ -92,7 +93,7 @@ def _resolve_pair(text, palette, terms, wants, unsupported):
     refs = re.findall(r'["“]([\w-]+)["”]', actions)
     if 3 <= len(refs) <= 6 and set(refs) == set(names):
         beat = (r'["“]([\w-]+)["”]\s+(?:moves?|slides?|rolls?)\s+'
-                r'(?:to (?:the )?)?(left|right)\b')
+                r'(?:to (?:the )?)?(left|right|up|down)\b')
         moves = list(re.finditer(beat, actions))
         links = [re.fullmatch(r"\s*,?\s+(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?\s+",
                               actions[a.end():b.start()]) for a, b in zip(moves, moves[1:])]
@@ -222,7 +223,7 @@ def _requirements(prompt, bindings):
     paths = re.search(rf"\b{first}\s+(?P<path1>{route}){link}{second}\s+(?P<path2>{route})", text)
     if paths:
         text = text[:paths.start()] + " " + text[paths.end():]
-    tracks = take(rf"{first}{move}(?P<dir1>left|right){link}{second}{move}(?P<dir2>left|right)")
+    tracks = take(rf"{first}{move}(?P<dir1>left|right|up|down){link}{second}{move}(?P<dir2>left|right|up|down)")
     pair = paths or tracks
     if pair:
         colors = [terms[pair["hue1"]], terms[pair["hue2"]]]
@@ -293,10 +294,10 @@ def _requirements(prompt, bindings):
         else:
             wants.update(requested)
     direction = take(r"(?:(?:moves?|slides?|rolls?) )?(?:from )?(?:left to right|right to left)|"
-                     r"(?:moves?|slides?|rolls?) (?:to (?:the )?)?(?:right|left)|"
+                     r"(?:moves?|slides?|rolls?) (?:to (?:the )?)?(?:right|left|up|down)|"
                      r"to (?:the )?(?:right|left)|rightward|leftward")
     if direction:
-        wants["direction"] = "right" if direction[0].removesuffix("ward").endswith("right") else "left"
+        wants["direction"] = direction[0].removesuffix("ward").split()[-1]
     bounce = take(r"bounc(?:e|es|ing)(?: (once|twice|(?:one|two|three|[123]) times?))?")
     if bounce:
         wants["bounce"] = COUNTS.get((bounce[1] or "").split(" ")[0])
@@ -639,12 +640,20 @@ def _sequence_tracks(paired, fps, duration, wants, check):
         active = [i for i, (who, _) in enumerate(wants["beats"]) if who == actor]
         # Each column rises only during its own beat. A constant offset lets
         # the file choose the starting position independently of the planner.
-        design = np.column_stack([np.ones(len(frames)), *(ramps[i] for i in active)])
-        fit = np.linalg.lstsq(design, xy[:, 0], rcond=None)[0]
+        distances, residuals = {}, []
+        for axis in (0, 1):
+            steps = [i for i in active if _TRAVEL[wants["beats"][i][1]][0] == axis]
+            if not steps:
+                residuals.append(np.ptp(xy[:, axis]))
+                continue
+            design = np.column_stack([np.ones(len(frames)), *(ramps[i] for i in steps)])
+            fit = np.linalg.lstsq(design, xy[:, axis], rcond=None)[0]
+            distances.update(zip(steps, fit[1:]))
+            residuals.append(np.max(np.abs(design @ fit - xy[:, axis])))
         directions = [wants["beats"][i][1] for i in active]
-        ok = all(dx * (1 if d == "right" else -1) >= .1 for dx, d in zip(fit[1:], directions))
-        check(f"direction_{actor+1}", ok, fit[1:].round(4).tolist(), directions)
-        errors.append(max(np.max(np.abs(design @ fit - xy[:, 0])), np.ptp(xy[:, 1])))
+        ok = all(distances[i] * _TRAVEL[d][1] >= .1 for i, d in zip(active, directions))
+        check(f"direction_{actor+1}", ok, [round(float(distances[i]), 4) for i in active], directions)
+        errors.append(max(residuals))
     check("motion_timing", max(errors) <= .035, [round(float(e), 4) for e in errors],
           {"handoffFrames": times[1:-1].round(3).tolist(), "maxError": .035})
 
@@ -658,9 +667,10 @@ def _tracks(paired, frames, fps, duration, wants, check):
         return _sequence_tracks(paired, fps, duration, wants, check)
     windows, advances = [], []
     for index, direction in enumerate(wants["directions"]):
-        x = np.array([pair[index][0] for pair, _ in paired])
+        axis, sign = _TRAVEL[direction]
+        x = np.array([pair[index][axis] for pair, _ in paired])
         dx = x[-1] - x[0]
-        progress = (x - x[0]) * (1 if direction == "right" else -1)
+        progress = (x - x[0]) * sign
         # Permit subpixel fluctuations but reject sustained movement backwards.
         furthest = np.maximum.accumulate(progress)
         advances.append(np.diff(furthest))
@@ -678,7 +688,7 @@ def _tracks(paired, frames, fps, duration, wants, check):
     if wants["parallel"]:
         # Both must actually travel in a common interval, not just span it.
         joint = np.minimum(*advances).sum()
-        check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8% width")
+        check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8% per axis")
     else:
         tolerance = max(1.5, .025 * frames)
         matched = (len(windows) == 2 and windows[0][0] < windows[0][1] <= windows[1][0] < windows[1][1]
@@ -973,9 +983,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         if "path" in wants:
             _check_path("waypoints", wants, centers, frames, fps, 0., duration, check)
         if "direction" in wants:
-            dx = centers[-1][0] - centers[0][0] if visible else 0
-            sign = 1 if wants["direction"] == "right" else -1
-            check("direction", sign * dx >= .10 if visible else None, round(dx, 3), wants["direction"])
+            axis, sign = _TRAVEL[wants["direction"]]
+            delta = centers[-1][axis] - centers[0][axis] if visible else 0
+            check("direction", sign * delta >= .10 if visible else None, round(delta, 3), wants["direction"])
         if "bounce" in wants:
             count = wants["bounce"]
             check("bounces", (len(hits) == count if count else bool(hits)) if visible else None,

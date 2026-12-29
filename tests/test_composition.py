@@ -157,6 +157,30 @@ def test_verify_returning_named_actors(config, tmp_path, engine):
         assert verify_output(path, other, 2)["status"] != "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,prompt,key", [
+    ("procedural", "A red cube slides up. Fixed camera.", "direction"),
+    ("photoreal", "A blue ball moves up.", "direction"),
+    ("procedural", "A red ball moves up, then at 0.7s a blue cube slides down.", "direction_1"),
+    ("photoreal", "A blue cube slides down while a red ball moves up.", "direction_2"),
+    ("procedural", 'A red ball named "Pip" and a blue cube named "Dot". '
+     '"Pip" moves down, then "Dot" slides up, then "Pip" moves right, then "Dot" moves left.', "direction_2"),
+])
+def test_vertical_motion_from_decoded_axes(config, tmp_path, engine, prompt, key):
+    config["render"]["engine"] = engine
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "vertical.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    if key == "direction":
+        assert report["checks"][key]["observed"] == pytest.approx(-.6, abs=.03)
+    else:
+        assert report["checks"]["motion_timing"]["status"] == "pass"
+    assert verify_output(path, prompt.replace("up", "right"), 2)["status"] == "fail"
+    assert verify_output(path, prompt.replace("up", "down"), 2)["checks"][key]["status"] == "fail"
+
+
 def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):
     prompt = ('A red ball named "Pip" and a red ball called "Dot". '
               '"Pip" moves right, then "Dot" moves left, then "pip" moves left.')

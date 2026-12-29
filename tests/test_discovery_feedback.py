@@ -140,15 +140,16 @@ def test_unverified_sound_retry_and_failed_target_precedence(monkeypatch, reason
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
-@pytest.mark.parametrize("shape,reason", [("ball", "direction"), ("cube", "box_hue_shape")])
-def test_direct_travel_probe_preserves_geometry_and_direction(monkeypatch, shape, reason):
+@pytest.mark.parametrize("shape,reason,direction", [
+    ("ball", "direction", "left"), ("cube", "box_hue_shape", "left"), ("cube", "direction", "down")])
+def test_direct_travel_probe_preserves_geometry_and_direction(monkeypatch, shape, reason, direction):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    record(f"A Private Ocean {shape} moves left.", reason, [
+    record(f"A Private Ocean {shape} moves {direction}.", reason, [
         {"domain": "color", "name": "Private Ocean", "rgb": [14, 70, 121]}])
     row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
     fields = json.loads(row["target"])
     assert fields["box"] == (shape == "cube")
-    assert fields["travel"] == "left"
+    assert fields["travel"] == direction
     prompt = feedback._probe_prompt(fields)
     assert "Private" not in prompt and "bounce" not in prompt
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
@@ -215,6 +216,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
     ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
     ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),
+    ("A red cube moves down, then a blue ball moves up.", "direction_2", "tracks"),
     ("A red cube moves right while a blue ball moves left.", "two_subjects", "tracks"),
     ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
     ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),
