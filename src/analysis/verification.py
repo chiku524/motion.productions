@@ -72,9 +72,16 @@ def _color_terms(text, bindings):
     return text, terms, sorted(issues)
 
 
+_SHAPE = r"ball|sphere|circle|box|cube|square|block"
+
+
+def _pair_boxes(match):
+    return [match[key] in ("box", "cube", "square", "block") for key in ("shape1", "shape2")]
+
+
 def _resolve_pair(text, palette):
-    """Resolve a two-ball introduction directly from the brief, without planner identities."""
-    actor = (rf'(?:a |the )?((?:{palette}) (?:ball|sphere|circle)) '
+    """Resolve two named subjects directly from the brief, without planner identities."""
+    actor = (rf'(?:a |the )?((?:{palette}) (?:{_SHAPE})) '
              r'(?:named|called) ["“]([a-z][a-z0-9_-]{0,31})["”]')
     intro = re.match(rf"\s*{actor} and {actor}\s*[.:]\s*", text)
     if not intro or intro[2] == intro[4]:
@@ -137,40 +144,46 @@ def _requirements(prompt, bindings):
                 unsupported.append("multiple_weather_settings")
             else:
                 wants["weather"] = weather[setting[1]]
-    actor = (rf"({palette})\s+(?:ball|sphere|circle)\s+(?:moves?|slides?|rolls?)\s+"
-             r"(?:to (?:the )?)?(left|right)")
-    tracks = take(rf"{actor}\s*,?\s+(?:(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
-                  rf"|(while|as))\s+(?:(?:a|the) )?{actor}")
+    first = rf"(?P<hue1>{palette})\s+(?P<shape1>{_SHAPE})"
+    article = r"(?:(?:a|the) )?"
+    subject = rf"(?P<hue2>{palette})\s+(?P<shape2>{_SHAPE})"
+    second = article + subject
+    move = r"\s+(?:moves?|slides?|rolls?)\s+(?:to (?:the )?)?"
+    tracks = take(rf"{first}{move}(?P<dir1>left|right)\s*,?\s+"
+                  r"(?:(?:and )?then(?: at (?P<time>\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
+                  rf"|(?P<parallel>while|as))\s+{second}{move}(?P<dir2>left|right)")
     if tracks:
-        colors = [terms[tracks[1]], terms[tracks[5]]]
+        colors = [terms[tracks["hue1"]], terms[tracks["hue2"]]]
         if not _distinct_hues(colors):
             unsupported.append("indistinct_subjects")
         else:
             wants["tracks"] = colors
-            wants["directions"] = [tracks[2], tracks[6]]
-            wants["parallel"] = bool(tracks[4])
-            wants["boundary"] = float(tracks[3]) if tracks[3] else None
+            wants["pair_boxes"] = _pair_boxes(tracks)
+            wants["directions"] = [tracks["dir1"], tracks["dir2"]]
+            wants["parallel"] = bool(tracks["parallel"])
+            wants["boundary"] = float(tracks["time"]) if tracks["time"] else None
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
-    crossing = take(rf"({palette}) (?:ball|sphere|circle) passes (behind|in front of) "
-                    rf"(?:(?:a|the) )?({palette}) (?:ball|sphere|circle)")
+    crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
-    orbit = take(rf"({palette}) (?:ball|sphere|circle) orbits (?:({rotation_word}) )?(?:around )?(?:(?:a|the) )?"
-                 rf"(mirror )?({palette}) (?:ball|sphere|circle)")
+    target = rf"{article}(?P<mirror>mirror )?{subject}"
+    orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
     if sum(bool(m) for m in (collision, tracks, crossing, orbit)) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
     elif orbit:
-        colors = [terms[orbit[1]], terms[orbit[4]]]
-        mirror = orbit[3] and orbit[4] == "white" and np.ptp(colors[0]) >= 32
+        colors = [terms[orbit["hue1"]], terms[orbit["hue2"]]]
+        boxes = _pair_boxes(orbit)
+        mirror = orbit["mirror"] and not any(boxes) and orbit["hue2"] == "white" and np.ptp(colors[0]) >= 32
         count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
         token = count[0].split()[0] if count else "once"
         turns = {**COUNTS, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}.get(token)
         suffix = take(rotation_word)
-        rotation = orbit[2] or (suffix[0] if suffix else None)
-        if not turns or (orbit[2] and suffix):
+        rotation = orbit["rotation"] or (suffix[0] if suffix else None)
+        if not turns or (orbit["rotation"] and suffix):
             unsupported.append("orbit_instruction")
-        elif mirror or (not orbit[3] and _distinct_hues(colors)):
+        elif mirror or (not orbit["mirror"] and _distinct_hues(colors)):
+            wants["pair_boxes"] = boxes
             wants["orbit"] = colors[:1] if mirror else colors
             if mirror:
                 wants["mirror"] = True
@@ -179,10 +192,11 @@ def _requirements(prompt, bindings):
         else:
             unsupported.append("indistinct_subjects")
     elif crossing:
-        colors = [terms[crossing[1]], terms[crossing[3]]]
+        colors = [terms[crossing["hue1"]], terms[crossing["hue2"]]]
         if _distinct_hues(colors):
             wants["crossing"] = colors
-            wants["front"] = 1 if crossing[2] == "behind" else 0
+            wants["pair_boxes"] = _pair_boxes(crossing)
+            wants["front"] = 1 if crossing["relation"] == "behind" else 0
         else:
             unsupported.append("indistinct_subjects")
     elif collision:
@@ -384,7 +398,8 @@ def _video(path, wants):
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
-                pair = [_patch(frame, p) for p in pixels]
+                shapes = wants.get("pair_boxes", (False, False))
+                pair = [_patch(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
                 if wants.get("mirror"):
                     # Keep tracking after a missed sample so counts reflect
                     # actual detections. Limit full-frame searches on blanks.
@@ -418,7 +433,7 @@ def _video(path, wants):
     return frames, fps, centers, coverage, change, drift, track, step, paired, falling_pairs
 
 
-def _crossing(paired, front, check):
+def _crossing(paired, front, check, boxes):
     """Check a horizontal pass by measuring the disappearance and return of the rear hue."""
     if len(paired) < 12:
         check("occlusion", None)
@@ -434,11 +449,16 @@ def _crossing(paired, front, check):
     crossed = min(offsets) <= -.1 and max(offsets) >= .1 and change < .035
     check("changes_sides", crossed, [round(x, 3) for x in offsets], "opposite sides of fixed target")
     areas = np.array([counts for _, counts in paired], dtype=float)
-    fraction = areas / np.mean(areas[[0, -1]], axis=0)
+    baseline = np.mean(areas[[0, -1]], axis=0)
+    fraction = areas / baseline
     rear = fraction[:, 1-front]
     i = int(np.argmin(rear))
-    # Disappearance alone is insufficient. Both disks must approach the
-    # crossing and the foreground disk must remain there through the overlap.
+    # A smaller disk can leave the corners of a larger box visible even at
+    # perfect alignment. Require loss of at least 80% of the disk footprint
+    # in this case, bounded below by 40% of the rear area.
+    required = .62
+    if boxes[1-front] and not boxes[front]:
+        required = min(required, max(.4, .8 * baseline[front] / baseline[1-front]))
     near = [(n, pair[0][0] - stationary[0]) for n, (pair, _) in enumerate(paired) if all(pair)
             and abs(pair[0][0] - stationary[0]) < .16 and abs(pair[0][1] - stationary[1]) < .06]
     approach = (any(n < i and dx * offsets[0] > 0 for n, dx in near)
@@ -447,11 +467,11 @@ def _crossing(paired, front, check):
     gradual = partial[:i].any() and partial[i+1:].any()
     foreground = paired[i][0][front]
     centered = foreground is not None and np.linalg.norm(np.array(foreground[:2]) - stationary) < .05
-    overlap = rear[i] < .38 and fraction[:, front].min() > .65 and centered and approach and gradual
+    overlap = 1 - rear[i] > required and fraction[:, front].min() > .65 and centered and approach and gradual
     check("occlusion", overlap, {"frame": i, "rearFraction": round(float(rear[i]), 3),
                                  "minimumFrontFraction": round(float(fraction[:, front].min()), 3),
                                  "partialBeforeAndAfter": bool(gradual)},
-          "rear below 38%, foreground above 65% at the crossing")
+          f"rear loss above {required:.1%}, foreground above 65% at the crossing")
 
 
 def _tracks(paired, frames, fps, duration, wants, check):
@@ -627,7 +647,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("orbit"):
         _orbit(paired, frames, wants, check)
     if wants.get("crossing"):
-        _crossing(paired, wants["front"], check)
+        _crossing(paired, wants["front"], check, wants["pair_boxes"])
     if wants.get("tracks"):
         _tracks(paired, frames, fps, duration, wants, check)
     if wants.get("collision"):

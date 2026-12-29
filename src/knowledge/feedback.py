@@ -71,6 +71,8 @@ def _group_target(wants, failed, duration):
     if not kind or wants.get("mirror") or not failed & _GROUP_CHECKS[kind]:
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
+    if any(wants.get("pair_boxes", ())):
+        fields["boxes"] = wants["pair_boxes"]
     if kind == "tracks":
         fields.update(directions=wants["directions"], parallel=wants["parallel"])
         if wants["boundary"] is not None:
@@ -307,17 +309,18 @@ def _probe_prompt(fields):
             prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
         return prompt
     first, second = fields["colors"]
+    left, right = ("box" if box else "ball" for box in fields.get("boxes", (False, False)))
     if kind == "orbit":
-        return f"A {first} ball orbits a {second} ball {fields['turns']} times {fields['rotation']}."
+        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
     if kind == "tracks":
         a, b = fields["directions"]
         link = "while" if fields["parallel"] else "then"
         if "frame" in fields:
             link += f" at {fields['frame'] / 24:.5f} seconds"
-        return f"A {first} ball moves {a}, {link} a {second} ball moves {b}."
+        return f"A {first} {left} moves {a}, {link} a {second} {right} moves {b}."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
-        return f"A {first} ball passes {relation} a {second} ball."
+        return f"A {first} {left} passes {relation} a {second} {right}."
     if kind == "collision":
         sound = " with an impact sound" if fields["impact"] else ""
         return f"A {first} ball hits a {second} ball{sound}."

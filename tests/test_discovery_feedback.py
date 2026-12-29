@@ -171,6 +171,9 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
     ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
     ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),
+    ("A red cube moves right while a blue ball moves left.", "two_subjects", "tracks"),
+    ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
+    ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),
     ("A red ball moves left, then at 1.5 seconds a blue ball moves right.", "motion_timing", "tracks"),
 ])
 def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch, prompt, reason, kind):
@@ -180,6 +183,9 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
     assert len(rows) == 1 and rows[0]["role"] == "balanced"
     fields = json.loads(rows[0]["target"])
     assert fields["group"] == kind and "private" not in str(fields).lower()
+    if "cube" in prompt:
+        assert fields["boxes"] == ["red cube" in prompt, "blue cube" in prompt]
+        assert feedback._probe_prompt(fields).count("box") == prompt.count("cube")
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
     if "1.5 seconds" in prompt:
         assert fields["frame"] == 18

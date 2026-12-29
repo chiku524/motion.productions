@@ -27,9 +27,9 @@ An offline check scored a rain clip against the snow alias Winter Veil. The lowe
 
 When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
-## Two-ball probes
+## Two-subject probes
 
-The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks.
+The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.

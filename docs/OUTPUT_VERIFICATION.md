@@ -60,7 +60,7 @@ In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Embe
 
 ## Two-subject timing
 
-For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
+For two separately colored balls or boxes with explicit horizontal travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
 
 * For “then”, measure departure and arrival from the first and last positions using a 1% width threshold. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
 * For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% of the frame width.
@@ -77,7 +77,7 @@ A two-second 720p studio render using the Bright Ember registry alias followed (
 
 ## Orbital motion
 
-Track both distinct ball hues in every decoded frame. Measure the angle of the moving ball around the other ball using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.
+Track both distinct hues and requested silhouettes in every decoded frame. Measure the angle of the moving subject around the stationary subject using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.
 
 In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
 
@@ -89,7 +89,9 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 ## Depth order during a pass
 
-For “a red ball passes behind a blue ball” and “in front of”, track the two hues separately. Require both disks at the endpoints, the moving disk on opposite sides of the target, and a close approach on each side. At the deepest overlap the front disk must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must drop below 38% with partial cover on both sides of the minimum. A cut that removes the rear ball abruptly fails this test.
+For a pass behind or in front, require both shapes at the endpoints, the moving subject on opposite sides of the target, and a close approach on each side. At the deepest overlap the foreground subject must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must lose over 62% of its area with partial cover on both sides of the minimum. A cut that removes the rear subject abruptly fails this test.
+
+When a ball passes in front of a box, the corners can stay visible throughout. Use 80% of the ball’s average endpoint area as the required loss, clamped to 40–62% of the box’s endpoint area. In a 720p studio clip with a Bright Ember ball passing in front of a Deep Ocean Blue cube, the cube lost 56% of its area at frame 25 of 48. The ball retained at least 98.4%. Regression tests rescore mixed pairs with either shape changed or depth reversed across both renderers.
 
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
 

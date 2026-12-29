@@ -89,6 +89,32 @@ def test_collision_transfers_motion_with_decoded_impact(config, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("prompt", [
+    'A blue cube named "Dot" and a red ball called "Pip". "Pip" moves right while "Dot" slides left.',
+    "A red cube moves right, then at 0.6 seconds a blue ball moves left.",
+    "A red ball passes behind a blue cube.",
+    "A red ball passes in front of a blue cube.",
+    "A red cube passes behind a blue ball.",
+    "A red cube passes in front of a blue ball.",
+    "A red cube orbits a blue ball clockwise.",
+])
+def test_decoded_pair_geometry(config, tmp_path, prompt, engine):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "mixed.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    if "passes" in prompt:
+        inverse = "behind" if "in front of" in prompt else "in front of"
+        opposite = prompt.replace("in front of", inverse).replace("behind", inverse)
+        assert verify_output(path, opposite, 2)["checks"]["occlusion"]["status"] == "fail"
+    for shape, wrong in [("cube", "ball"), ("ball", "cube")]:
+        result = verify_output(path, prompt.replace(shape, wrong), 2)
+        assert result["status"] == "fail", result
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("link", ["then", "then at 0.6 seconds", "while"])
 def test_verify_two_motion_windows_from_media(config, tmp_path, link):
     gen = ProceduralVideoGenerator(config=config)
