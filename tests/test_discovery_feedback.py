@@ -370,6 +370,23 @@ def test_curve_probe_preserves_both_interpolation_modes(monkeypatch):
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_multi_actor_probe_requires_every_direction(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ('A red ball named "Private", a green cube called "Second" and a blue ball named "Third". '
+              '"Third" moves right, then at 0.5s "Private" moves left, then "Second" slides right.')
+    record(prompt, "direction_3", duration=2)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["boxes"] == [False, True, False] and fields["cuts"] == [12, 32]
+    assert "private" not in row["target"].lower()
+    keys = ["group_visibility", "motion_timing", "direction_1", "direction_2"]
+    partial = {"status": "pass", "checks": {key: {"status": "pass"} for key in keys}}
+    assert not feedback._probe_hit(fields, partial)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

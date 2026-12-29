@@ -74,7 +74,7 @@ In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Embe
 
 ## Two-subject timing
 
-For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
+For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. For larger groups use the named sequence below.
 
 * For “then”, measure departure and arrival from the first and last positions using a 1% threshold along the requested axis. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
 * For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% along the requested axes.
@@ -85,7 +85,11 @@ In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both
 
 > A red cube named "Pip" and a blue ball named "Dot". "Dot" moves left, then at 0.45s "Pip" moves right, then "Dot" slides right, then at 1.6s "Pip" moves left.
 
-Use two distinct hues and three to six sequential moves left, right, up or down. Introduce both subjects first and quote the moving subject on each beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+Use two to six distinct hues and three to six sequential moves left, right, up or down. Introduce all subjects first and quote the moving subject on each beat. Every name must have an action. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+
+For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Concurrent moves and interactions in groups larger than two remain outside this check.
+
+A 720p studio render of a Bright Ember ball, green cube and Deep Ocean Blue ball passed all 48 frames with maximum fit error 0.0012. Moving the first requested cut from 0.4 to 0.7 seconds raised the error to 0.2368. Asking for a blue cube instead reduced group visibility to zero. A 512×288 procedural render tracked six balls moving vertically in reverse declaration order for eight frames each. All six remained visible for 48 frames with maximum error 0.0033.
 
 The verifier fits the starting position and signed travel distance for each move from decoded centers. Each actor moves linearly during its own beats and holds during the other actor's beats. Direction checks follow declaration order and require at least 10% of the relevant dimension per move in the requested direction. Fit each axis separately and require maximum error within 3.5% of the corresponding dimension. On an unused axis the total drift must stay within the same limit. Smaller timing differences can pass. This check cannot establish identity through occlusion or verify variable speed.
 

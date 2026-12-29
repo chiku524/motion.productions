@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import subprocess
+from itertools import combinations
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -25,11 +26,11 @@ COUNTS = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2,
 
 
 def _distinct_hues(colors):
-    """The two hue masks must not overlap even if luminance differs."""
+    """Every pair of hue masks must be disjoint even if luminance differs."""
     if any(np.ptp(c) < 32 for c in colors):
         return False
-    a, b = [(np.asarray(c) - min(c)) / np.ptp(c) for c in colors]
-    return np.max(np.abs(a - b)) > 2 * .31
+    hues = [(np.asarray(c) - min(c)) / np.ptp(c) for c in colors]
+    return all(np.max(np.abs(a - b)) > 2 * .31 for a, b in combinations(hues, 2))
 
 
 def _color_terms(text, bindings):
@@ -81,14 +82,18 @@ def _pair_boxes(match):
     return [match[key] in ("box", "cube", "square", "block") for key in ("shape1", "shape2")]
 
 
-def _resolve_pair(text, palette, terms, wants, unsupported):
-    """Resolve two named subjects directly from the brief, without planner identities."""
+def _resolve_subjects(text, palette, terms, wants, unsupported):
+    """Resolve named subjects directly from the brief, without planner identities."""
     actor = (rf'(?:a |the )?((?:{palette}) (?:{_SHAPE})) '
              r'(?:named|called) ["“]([a-z][a-z0-9_-]{0,31})["”]')
-    intro = re.match(rf"\s*{actor} and {actor}\s*[.:]\s*", text)
-    if not intro or intro[2] == intro[4]:
+    intro = re.match(rf"\s*{actor}(?:(?:,\s*(?:and\s+)?|\s+and\s+){actor}){{1,5}}\s*[.:]\s*", text)
+    if not intro:
         return text
-    names = {intro[2]: intro[1], intro[4]: intro[3]}
+    declarations = re.findall(actor, intro[0])
+    names = {name: description for description, name in declarations}
+    if len(names) != len(declarations):
+        return text
+    indices = {name: i for i, name in enumerate(names)}
     actions = text[intro.end():]
     refs = re.findall(r'["“]([\w-]+)["”]', actions)
     if 3 <= len(refs) <= 6 and set(refs) == set(names):
@@ -106,7 +111,7 @@ def _resolve_pair(text, palette, terms, wants, unsupported):
         else:
             wants.update(tracks=colors, pair_boxes=[shape in ("box", "cube", "square", "block")
                                                    for _, shape in subjects],
-                         beats=[(int(m[1] == intro[4]), m[2]) for m in moves],
+                         beats=[(indices[m[1]], m[2]) for m in moves],
                          handoffs=[float(m[1]) if m[1] else None for m in links])
         return actions[moves[-1].end():]
     if len(refs) != 2 or set(refs) != set(names):
@@ -165,7 +170,7 @@ def _requirements(prompt, bindings):
         # Never treat the only remaining recognizable color as the missing actor.
         return wants, unsupported + issues
     palette = "|".join(terms)
-    text = _resolve_pair(text, palette, terms, wants, unsupported)
+    text = _resolve_subjects(text, palette, terms, wants, unsupported)
     if re.search(r'\b(?:ball|circle|sphere|box|cube|square|block)\s+(?:named|called)\s+["“]', text):
         unsupported.append("named_subjects")
         text = re.sub(r'["“][\w-]+["”]', " ", text)
@@ -627,7 +632,7 @@ def _beat_times(wants, duration):
 
 
 def _sequence_tracks(paired, fps, duration, wants, check):
-    """Fit independent travel distances to the requested windows, keeping the idle actor fixed."""
+    """Fit independent travel distances to the requested windows, keeping idle actors fixed."""
     times = np.asarray(_beat_times(wants, duration)) * fps
     if np.min(np.diff(times)) < 3 - 1e-6 or abs(len(paired) - duration*fps) > .5:
         check("motion_timing", None)
@@ -635,7 +640,7 @@ def _sequence_tracks(paired, fps, duration, wants, check):
     frames = np.arange(len(paired))
     ramps = [np.clip((frames-a)/(b-a), 0., 1.) for a, b in zip(times, times[1:])]
     errors = []
-    for actor in range(2):
+    for actor in range(len(wants["tracks"])):
         xy = np.asarray([pair[actor][:2] for pair, _ in paired])
         active = [i for i, (who, _) in enumerate(wants["beats"]) if who == actor]
         # Each column rises only during its own beat. A constant offset lets
@@ -659,8 +664,9 @@ def _sequence_tracks(paired, fps, duration, wants, check):
 
 
 def _tracks(paired, frames, fps, duration, wants, check):
-    """Measure two independent travel windows in prompt order from decoded centers."""
-    check("two_subjects", len(paired) == frames, len(paired), frames)
+    """Measure travel windows in prompt order from decoded centers."""
+    visibility = "two_subjects" if len(wants["tracks"]) == 2 else "group_visibility"
+    check(visibility, len(paired) == frames, len(paired), frames)
     if len(paired) != frames:
         return
     if "beats" in wants:

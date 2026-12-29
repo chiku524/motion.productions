@@ -58,6 +58,12 @@ _GROUP_CHECKS = {
 }
 
 
+def _group_checks(kind, count):
+    if kind == "tracks" and count > 2:
+        return {"group_visibility", "motion_timing"} | {f"direction_{i+1}" for i in range(count)}
+    return _GROUP_CHECKS[kind]
+
+
 def _probe_color(rgb):
     """Keep registry RGB values without retaining private aliases."""
     from ..analysis.verification import COLORS
@@ -87,7 +93,7 @@ def _probe_route(route, duration, start, end):
 def _group_target(wants, failed, duration):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
-    if not kind or wants.get("mirror") or not failed & _GROUP_CHECKS[kind]:
+    if not kind or wants.get("mirror") or not failed & _group_checks(kind, len(wants[kind])):
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
     if any(wants.get("pair_boxes", ())):
@@ -371,19 +377,22 @@ def _probe_prompt(fields):
         if fields["impact"]:
             prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
         return prompt
-    first, second = fields["colors"]
-    left, right = ("box" if box else "ball" for box in fields.get("boxes", (False, False)))
-    if kind == "orbit":
-        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
+    colors = fields["colors"]
+    shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
     if kind == "tracks" and "beats" in fields:
-        intro = f'A {first} {left} named "Pip" and a {second} {right} named "Dot". '
-        names = ("Pip", "Dot")
+        names = ("Pip", "Dot", "Kit", "Sam", "Max", "Zoe")
+        actors = [f'{color} {shape} named "{name}"' for color, shape, name in zip(colors, shapes, names)]
+        intro = "A " + ", a ".join(actors[:-1]) + " and a " + actors[-1] + ". "
         actions = []
         for i, (actor, direction) in enumerate(fields["beats"]):
             if i:
                 actions.append(f", then at {fields['cuts'][i-1]/24:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
+    first, second = colors
+    left, right = shapes
+    if kind == "orbit":
+        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])
@@ -420,7 +429,7 @@ def _probe_hit(fields, result):
     kind = fields.get("group")
     if kind is None:
         return True
-    required = _GROUP_CHECKS[kind]
+    required = _group_checks(kind, len(fields["colors"]))
     if kind == "collision" and not fields["impact"]:
         required = required - {"audible_impacts", "impact_sync"}
     return all(checks.get(name, {}).get("status") == "pass" for name in required)

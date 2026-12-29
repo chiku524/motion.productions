@@ -41,12 +41,12 @@ When one ball or box misses a requested path, the balanced worker can revisit th
 
 For timed paths, the worker scales the reconstructed arrival times to the nearest frame of its two-second, 48-frame probe. It preserves straight or curved travel for each subject. It skips routes that leave fewer than three frames per straight segment or six per curved segment. A four-second test route with turns at 1 and 2.5 seconds produced probe arrivals at frames 12 and 30 and passed decoded verification.
 
-## Two-subject probes
+## Group probes
 
 The balanced worker shares its existing slot between setting checks, single-subject tests and five kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
-* For three to six named horizontal or vertical moves, retain the actor index and direction per beat and scale every cut to the nearest probe frame. Skip any sequence with less than three frames per beat. The probe substitutes local names for the original labels and checks both direction reports, timing and visibility.
+* For three to six named moves, preserve the colors and shapes of up to six subjects in declaration order. Retain the actor index and direction per beat and scale every cut to the nearest probe frame. Skip any sequence with less than three frames per beat. The probe substitutes local names for the original labels. A hit requires every direction report, timing and visibility to pass.
 * For two percentage paths, preserve both coordinate lists and timing, including holds. A miss on either path triggers a single joint probe. Require both subjects and both measured paths to pass. Skip the probe if either route falls below its minimum segment duration.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.

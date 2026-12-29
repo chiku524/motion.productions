@@ -181,6 +181,43 @@ def test_vertical_motion_from_decoded_axes(config, tmp_path, engine, prompt, key
     assert verify_output(path, prompt.replace("up", "down"), 2)["checks"][key]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_three_named_subjects_in_studio(config, tmp_path):
+    config["render"]["engine"] = "photoreal"
+    prompt = ('A red ball named "Pip", a green cube called "Dot", and a blue ball named "Kit". '
+              '"Kit" moves right, then at 0.4s "Pip" moves left, then "Dot" slides right, '
+              'then "Kit" moves left. Fixed camera.')
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "trio.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["group_visibility"]["observed"] == 48
+    assert report["checks"]["direction_3"]["expected"] == ["right", "left"]
+    for old, new, key in [('0.4s', '0.7s', 'motion_timing'), ('blue ball', 'blue cube', 'group_visibility'),
+                          ('"Kit" moves left', '"Kit" moves right', 'direction_3')]:
+        assert verify_output(path, prompt.replace(old, new), 2)["checks"][key]["status"] == "fail"
+    for old, new in [('blue', 'green'), ('"Kit"', '"Dot"'), ('"Dot" slides', '"Kit" slides')]:
+        assert verify_output(path, prompt.replace(old, new), 2)["status"] != "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_six_sequential_vertical_lanes(config, tmp_path):
+    prompt = ('A red ball named "One", a green ball named "Two", a blue ball named "Three", '
+              'a cyan ball named "Four", a magenta ball named "Five" and a yellow ball named "Six". '
+              '"Six" moves up, then "Five" moves down, then "Four" moves up, then "Three" moves down, '
+              'then "Two" moves up, then "One" moves down.')
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "six.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["group_visibility"]["observed"] == 48
+    assert report["checks"]["motion_timing"]["expected"]["handoffFrames"] == [8, 16, 24, 32, 40]
+    wrong = verify_output(path, prompt.replace('"Six" moves up', '"Six" moves down'), 2)
+    assert wrong["checks"]["direction_6"]["status"] == "fail"
+
+
 def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):
     prompt = ('A red ball named "Pip" and a red ball called "Dot". '
               '"Pip" moves right, then "Dot" moves left, then "pip" moves left.')
