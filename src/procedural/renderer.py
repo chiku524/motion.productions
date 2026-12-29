@@ -485,9 +485,16 @@ def _blend_shaded_layer(
     a = np.clip(mask * opacity, 0.0, 1.0)
     if float(np.max(a)) < 0.02:
         return out_rgb, out_a
-    lit = apply_spatial_layer_lighting(color_rgb, a, xx, yy, cx, cy, radius, lighting_model)
     # Material-specific surface response (Tier C)
     mat = (material or "default").lower()
+    if mat == "box_face":
+        # A front-facing planar surface has one normal. Spherical shading
+        # was crushing the center of darker registry colors.
+        key, fill, _, ambient = lighting_model
+        diffuse = np.clip(.55 * ambient + .65 * key + .3 * fill, .55, 1.25)
+        lit = np.asarray(color_rgb, dtype=np.float32) * float(diffuse)
+    else:
+        lit = apply_spatial_layer_lighting(color_rgb, a, xx, yy, cx, cy, radius, lighting_model)
     tex_amp = 0.22
     if mat in ("tree", "forest"):
         tex_amp = 0.38  # leafy roughness
@@ -522,7 +529,7 @@ def _blend_shaded_layer(
     }.get(mat, 9.0)
     spec_amp = {
         "cloud": 58.0, "fish": 48.0, "character": 32.0,
-        "building": 22.0, "wave": 40.0, "tree": 10.0, "forest": 10.0,
+        "building": 22.0, "wave": 40.0, "tree": 10.0, "forest": 10.0, "box_face": 0.0,
     }.get(mat, 18.0)
     specular = (ndot ** spec_pow) * float(key) * spec_amp
     lit = lit + specular[..., None]
@@ -716,7 +723,7 @@ def _render_layers_rgba(
             mask = _soft_box(xx_l, yy_l, cx, cy, half_x, half_y, soft=edge)
             out_rgb, out_a = _blend_shaded_layer(
                 out_rgb, out_a, mask, (cr, cg, cb), xx_l, yy_l, cx, cy, radius,
-                lighting_model, texture_mod, opacity, material=kind,
+                lighting_model, texture_mod, opacity, material="box_face" if layer.get("width_radius") else kind,
             )
         elif kind == "arrow":
             dxv = xx_l - cx

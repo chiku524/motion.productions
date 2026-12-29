@@ -97,6 +97,25 @@ def test_decoded_direction_and_contacts(tmp_path, config, travel, sign):
         assert abs(peak - contact) <= 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("prompt,direction", [
+    ("A blue ball moves right.", "right"),
+    ("A red cube slides to the left.", "left"),
+    ("A red sphere rolls left to right.", "right"),
+])
+def test_direct_horizontal_motion(config, tmp_path, engine, prompt, direction):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    gen = ProceduralVideoGenerator(config=config)
+    view = gen.prepare(prompt, 1, seed=42).preview()
+    assert len(view["subjects"]) == 1
+    assert view["actions"][0]["direction"] == direction
+    generate_full_video(prompt, 1, generator=gen, config=config, output_path=tmp_path / "direct.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert abs(report["checks"]["direction"]["observed"]) > .6
+
+
 def test_http_preview_replays_the_bridge_plan_without_new_lookup(config, monkeypatch):
     monkeypatch.setattr(server, "load_config", lambda _: config.copy())
     monkeypatch.setattr(server, "_persist_discoveries", lambda *a: None)

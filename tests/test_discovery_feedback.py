@@ -139,6 +139,24 @@ def test_unverified_sound_retry_and_failed_target_precedence(monkeypatch, reason
     assert weak[0]["evidence_tier"] == "observed"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("shape,reason", [("ball", "direction"), ("cube", "box_hue_shape")])
+def test_direct_travel_probe_preserves_geometry_and_direction(monkeypatch, shape, reason):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    record(f"A Private Ocean {shape} moves left.", reason, [
+        {"domain": "color", "name": "Private Ocean", "rgb": [14, 70, 121]}])
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    fields = json.loads(row["target"])
+    assert fields["box"] == (shape == "cube")
+    assert fields["travel"] == "left"
+    prompt = feedback._probe_prompt(fields)
+    assert "Private" not in prompt and "bounce" not in prompt
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    feedback.balanced_probe(8)
+    updated, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    assert updated["outcome"] == "hit"
+
+
 def test_only_failed_phase_retries_its_cell():
     bindings = [{"domain": "sound", "text": name,
                  "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(ordinal))}

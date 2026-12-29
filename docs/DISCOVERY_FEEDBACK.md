@@ -31,6 +31,8 @@ The synthesizer and discovery extractor use rounded sample boundaries per frame.
 
 ## Percentage path probes
 
+For direct horizontal travel, the balanced probe preserves the requested color, shape and direction. A missing subject or wrong direction can trigger this test. A hit requires both shape visibility and displacement in the requested direction. The synthetic prompt omits the original setting, so it cannot establish that contrast improved against the original background.
+
 When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
 ## Two-subject probes

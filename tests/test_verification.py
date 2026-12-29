@@ -18,13 +18,24 @@ from src.procedural.generator import ProceduralVideoGenerator
 BRIEF = "A red ball bounces twice to the right with progressively quieter impact sounds. Fixed camera."
 
 
-def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None):
+def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
+           contrast=None, box=False, partner=False):
     frames = []
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
         frame = np.repeat(background[..., None], 3, axis=2)
-        if crossing:
+        if contrast is not None:
+            # The intensity gradient and subject share the same RGB channel spread.
+            level = 60 + x // 16 + y // 24
+            frame = (level[..., None] + [0, 0, 100]).astype(np.uint8)
+            dx, dy = x - (48 + 3*i), y - 45
+            mask = np.maximum(abs(dx), abs(dy)) < 15 if box else dx**2 + dy**2 < 15**2
+            if not (missing and i == 20):
+                frame[mask] = frame[mask].astype(int) + contrast
+            if partner:
+                frame[(x - (208 - 3*i))**2 + (y - 105)**2 < 15**2] = (225, 12, 12)
+        elif crossing:
             distance = 4 * (i - 24)
             if crossing != "cut" or abs(distance) >= 32:
                 frame[(x - 128 - distance) ** 2 + (y - 72) ** 2 < 16 ** 2] = (240, 14, 14)
@@ -219,6 +230,48 @@ def test_isolate_disk_from_same_hue_scenery_without_accepting_a_solid_or_stripe(
     image[(y-57)**2 + (x-183)**2 < 18**2] = (0, 0, 230)
     center = _single_subject(image, hue)
     assert center[:2] == pytest.approx((183/256, 57/144), abs=.01)
+
+
+@pytest.mark.parametrize("contrast,box", [(55, False), (-50, True)])
+def test_decoded_same_chroma_on_gradient(tmp_path, contrast, box):
+    path = encode(tmp_path / "contrast.mp4", contrast=contrast, box=box)
+    shape, wrong = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A Harbor Blue {shape} moves right."
+    bindings = [{"domain": "color", "name": "Harbor Blue", "rgb": [10, 10, 110]}]
+    report = verify_output(path, prompt, 2, bindings=bindings)
+    assert report["status"] == "pass", report
+    assert report["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] == 48
+    for bad in [prompt.replace(shape, wrong), prompt.replace("right", "left"), prompt.replace("Harbor Blue", "red")]:
+        assert verify_output(path, bad, 2, bindings=bindings)["status"] == "fail"
+
+
+@pytest.mark.parametrize("contrast,missing", [(0, False), (10, False), (55, True)])
+def test_same_chroma_requires_continuous_contrast(tmp_path, contrast, missing):
+    path = encode(tmp_path / "control.mp4", contrast=contrast, missing=missing)
+    report = verify_output(path, "A blue ball moves right.", 2)
+    assert report["checks"]["ball_hue_shape"]["status"] == "fail"
+    assert report["checks"]["ball_hue_shape"]["observed"] == (47 if missing else 0)
+
+
+def test_matching_background_in_two_tracks(tmp_path):
+    path = encode(tmp_path / "pair.mp4", contrast=-50, box=True, partner=True)
+    prompt = "A blue cube moves right while a red ball moves left."
+    report = verify_output(path, prompt, 2)
+    assert report["status"] == "pass", report
+    assert report["checks"]["two_subjects"]["observed"] == 48
+    assert verify_output(path, prompt.replace("cube", "ball"), 2)["status"] == "fail"
+
+
+def test_same_chroma_rejects_hollow_ring_and_stripe():
+    from src.analysis.verification import _single_subject
+
+    y, x = np.indices((144, 256))
+    radius = np.hypot(x - 128, y - 72)
+    for mask in ((radius < 22) & (radius > 10), abs(x - 128) < 12):
+        frame = np.full((144, 256, 3), [60, 60, 160], dtype=np.int16)
+        frame[mask] += 55
+        for box in (False, True):
+            assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
 
 
 def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):

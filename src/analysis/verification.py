@@ -233,7 +233,9 @@ def _requirements(prompt, bindings):
             unsupported.append("path_sequence")
         else:
             wants["path"] = list(zip(values[::2], values[1::2]))
-    direction = take(r"(?:from )?(?:left to right|right to left)|to (?:the )?(?:right|left)|rightward|leftward")
+    direction = take(r"(?:(?:moves?|slides?|rolls?) )?(?:from )?(?:left to right|right to left)|"
+                     r"(?:moves?|slides?|rolls?) (?:to (?:the )?)?(?:right|left)|"
+                     r"to (?:the )?(?:right|left)|rightward|leftward")
     if direction:
         wants["direction"] = "right" if direction[0].removesuffix("ward").endswith("right") else "left"
     bounce = take(r"bounc(?:e|es|ing)(?: (once|twice|(?:one|two|three|[123]) times?))?")
@@ -325,13 +327,7 @@ def _patch(frame, pixels, *, box=False):
             (left, top, width, height))
 
 
-def _single_subject(frame, hue, *, box=False):
-    """Separate a saturated subject from broad, weaker scenery of the same hue."""
-    x, y = _hue_pixels(frame, hue)
-    point = _patch(frame, (x, y), box=box)
-    if point or x.size < frame.shape[0] * frame.shape[1] * .06:
-        return point
-    strength = np.ptp(frame[y, x], axis=1)
+def _strong_subject(frame, x, y, strength, box):
     cutoff = .34 * np.percentile(strength, 99)
     strong = strength >= cutoff
     if strong.sum() >= x.size / 2:
@@ -347,6 +343,57 @@ def _single_subject(frame, hue, *, box=False):
     if inside.size and outside.size and np.median(inside) > 1.6 * np.median(outside):
         return candidate
     return None
+
+
+def _brightness_subject(frame, x, y, strength, box):
+    """Find a brighter or darker silhouette against similarly colored scenery."""
+    rgb = frame[y, x].astype(np.float32)
+    luma = .299 * rgb[:, 0] + .587 * rgb[:, 1] + .114 * rgb[:, 2]
+    delta = luma - np.median(luma)
+    cutoff = max(24., 4 * np.median(np.abs(delta)))
+    distinct = np.abs(delta) >= cutoff
+    count = np.count_nonzero(distinct)
+    if count < 16 or count > .25 * len(x):
+        return None
+    candidate = _patch(frame, (x[distinct], y[distinct]), box=box)
+    if not candidate:
+        return None
+    cx, cy, (_, _, width, height) = candidate
+    dx = (x - cx * frame.shape[1]) / width
+    dy = (y - cy * frame.shape[0]) / height
+    distance = np.hypot(dx, dy)
+    core = distance < .4
+    ring = (distance > .72) & (distance < .95)
+    if not core.any() or not ring.any() or distinct[core].mean() < .9:
+        return None
+    # Demand similar chroma and a consistent lightness step around the
+    # silhouette. Reject stripes, open edges and hollow rings.
+    ratio = np.median(strength[core]) / np.median(strength[ring])
+    if not .75 <= ratio <= 1.33:
+        return None
+    sectors = np.floor(np.arctan2(dy[ring], dx[ring]) * 4 / np.pi).astype(int) % 8
+    background = luma[ring]
+    center = np.median(luma[core])
+    sign = np.sign(center - np.median(background))
+    for i in range(8):
+        nearby = background[sectors == i]
+        if len(nearby) < 3 or sign * (center - np.median(nearby)) < 24:
+            return None
+    return candidate
+
+
+def _subject_patch(frame, pixels, *, box=False):
+    point = _patch(frame, pixels, box=box)
+    x, y = pixels
+    if point or x.size < frame.shape[0] * frame.shape[1] * .06:
+        return point
+    strength = np.ptp(frame[y, x], axis=1)
+    return (_strong_subject(frame, x, y, strength, box)
+            or _brightness_subject(frame, x, y, strength, box))
+
+
+def _single_subject(frame, hue, *, box=False):
+    return _subject_patch(frame, _hue_pixels(frame, hue), box=box)
 
 
 def _contacts(centers):
@@ -416,7 +463,10 @@ def _video(path, wants):
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
                 shapes = wants.get("pair_boxes", (False, False))
-                pair = [_patch(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
+                # Depth checks need unmodified area counts for partial silhouettes.
+                contrast = wants.get("tracks") or (wants.get("orbit") and not wants.get("mirror"))
+                locate = _subject_patch if contrast else _patch
+                pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
                 if wants.get("mirror"):
                     # Keep tracking after a missed sample so counts reflect
                     # actual detections. Limit full-frame searches on blanks.

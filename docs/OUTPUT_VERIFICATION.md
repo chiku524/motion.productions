@@ -50,7 +50,11 @@ Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpreta
 
 Color words immediately before a primitive subject control its layer. They no longer select a palette for the whole scene. In rain and snow the renderer preserves the directed subject's opacity to limit background tint. If a broad patch of scenery defeats the single-ball detector, it looks for a smaller disk whose median chroma exceeds that of nearby matching scenery by a factor of 1.6. The original shape and size checks still apply.
 
-In 512×288 tests with seed 42, red balls in rain and snow improved from zero to 24 detections in 24 frames each. The blue ball against cool snow also passed all 24 frames. The verifier rejected an incorrect red target in that clip and detected neither red nor blue balls in the two weather-only controls. Equally saturated subjects and backgrounds, multiple identical actors and occlusions can still confuse this check.
+In 512×288 tests with seed 42, red balls in rain and snow improved from zero to 24 detections in 24 frames each. The blue ball against cool snow also passed all 24 frames. The verifier rejected an incorrect red target in that clip and detected neither red nor blue balls in the two weather-only controls.
+
+When the subject and scenery have similar chroma, the verifier can also use brightness. It searches for a compact patch brighter or darker than the matching scenery by at least 24 luma levels and four median absolute deviations. The center must be filled. All eight surrounding sectors must show the same direction of contrast. This fallback applies to single subjects, paired travel and ordinary orbits. Depth checks still need the actual hue areas through occlusion.
+
+Independent 256×144 H.264 fixtures kept the blue channel 100 levels above red and green across a gentle gradient. A ball 55 levels brighter and a cube 50 levels darker were each detected in all 48 frames. Removing the ball for one frame yielded 47 detections and a failed continuity check. Offsets of zero and ten yielded zero detections. Tests also reject swapped geometry, reversed travel, a stripe and a hollow ring. Strong gradients, similar brightness, nearby objects and partial occlusion remain limitations.
 
 ## Registry colors in two-subject checks
 

@@ -15,7 +15,7 @@ _RELATION = re.compile(
     r"orbits?|follows?|left of|right of|above|below)\b", re.I)
 _TURNS = re.compile(r"(?<!\w)(once|twice|(?:one|two|three|four|five|six|[-\d.]+) (?:times?|turns?))\b", re.I)
 _MOVE = re.compile(r"\b(?:move[sd]?|rolls?|slides?|travels?|goes|drifts?|bounces?)\s+"
-                   r"(?:from (?:left|right) to |to |to the )?(left|right|up|down)\b", re.I)
+                   r"(?:(?:from )?(?:left|right) to |to |to the )?(left|right|up|down)\b", re.I)
 _BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3]) times?)\b", re.I)
 _COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
 _ORBIT_COUNT = {**_COUNT, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}
@@ -175,7 +175,15 @@ def compose(plan, motion_prompt=None):
         plan.warnings.append(str(exc))
         return False
     path_request = _PATH_START.search(prompt)
-    if len(actors) < 2 and not (path_request and actors):
+    # Explicit horizontal travel uses the same fixed frame and linear track
+    # as a directed pair, without an inferred tracking camera or extra props.
+    travel = None
+    if len(mentions) == 1:
+        travel = _MOVE.match(prompt[mentions[0][1]:].lstrip())
+    single_move = (travel and travel[1].lower() in ("left", "right")
+                   and re.match(r"(?:moves?|slides?|rolls?)\b", travel[0], re.I)
+                   and not _RELATION.search(prompt) and not _BOUNCE.search(prompt))
+    if len(actors) < 2 and not (path_request and actors) and not single_move:
         if path_request:
             plan.warnings.append("A path needs a colored ball or box.")
         if len(mentions) >= 2 and re.search(r"\band (?:a|another) ", prompt, re.I):
@@ -210,7 +218,7 @@ def compose(plan, motion_prompt=None):
         move = _MOVE.search(clause)
         if move and move[1].lower() in ("left", "right"):
             actor.x = .15 if move[1].lower() == "right" else .85
-            actor.y = .24 + .52 * i / max(1, len(actors) - 1)
+            actor.y = .5 if len(actors) == 1 else .24 + .52 * i / (len(actors) - 1)
         if _BOUNCE.search(clause):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}
@@ -327,7 +335,7 @@ def compose(plan, motion_prompt=None):
                 direction = move[1].lower() if move else None
                 if not start and direction in ("left", "right") and not jump:
                     actor.x = .15 if direction == "right" else .85
-                    actor.y = .24 + .52 * actors.index(actor) / max(1, len(actors) - 1)
+                    actor.y = .5 if len(actors) == 1 else .24 + .52 * actors.index(actor) / (len(actors) - 1)
                 x = {"right": .85, "left": .15}.get(direction, actor.x)
                 y = {"up": .2, "down": .8}.get(direction, actor.y)
                 if jump:

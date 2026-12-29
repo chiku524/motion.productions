@@ -11,6 +11,12 @@ Give each copy a unique name in double quotes after `named` or `called`. Declare
 
 The independent verifier resolves an introduction of two balls or boxes with distinct [registry or primitive hues](OUTPUT_VERIFICATION.md#registry-colors-in-two-subject-checks) followed by one reference to each name. Same-hue identity and longer chains remain unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
 
+## Single-subject travel
+
+Try “A blue ball moves right” or “A red cube slides to the left.” A colored primitive with an explicit horizontal move, slide or roll follows a linear track across the vertical midpoint with a fixed camera. The verifier measures displacement. A roll directive does not yet guarantee visible surface rotation.
+
+In two-second renders at 24 fps, the procedural blue ball moved right by 68.5% of frame width and the 720p studio cube moved left by 68.6%. Both stayed visible in all 48 frames. Directed procedural boxes now use a flat front surface for diffuse lighting. With the test color Deep Ocean Blue (#0E4679) at 256×144, the darker box improved from 15 to 48 detections in 48 frames.
+
 ## Independent sound and motion timing
 
 Try this three-second brief with two available registry names.

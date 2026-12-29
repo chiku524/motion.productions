@@ -122,6 +122,13 @@ def _targets(prompt, plan, report):
         if wants.get("box"):
             fields["box"] = True
         yield "balanced", json.dumps(fields, sort_keys=True)
+    elif ("direction" in wants and "bounce" not in wants and "path" not in wants
+          and "rgb" in wants and (wants.get("ball") or wants.get("box"))
+          and failed & {"direction", "ball_hue_shape", "box_hue_shape"}):
+        yield "balanced", json.dumps({
+            "travel": wants["direction"], "colors": [_probe_color(wants["rgb"])],
+            "box": bool(wants.get("box")),
+        }, sort_keys=True)
     elif failed & temporal and wants.get("ball"):
         # Only constrained fields are stored; no raw brief, user identifiers or media.
         yield "balanced", json.dumps({
@@ -296,6 +303,9 @@ def semantic_result(probe, prompt, instruction):
 
 
 def _probe_prompt(fields):
+    if "travel" in fields:
+        shape = "box" if fields["box"] else "ball"
+        return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
     if "path" in fields:
         points = [f"({x}%, {y}%)" for x, y in fields["path"]]
         shape = "box" if fields.get("box") else "ball"
@@ -334,9 +344,10 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
-    if "path" in fields:
+    if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
-        return all(checks.get(k, {}).get("status") == "pass" for k in (shape, "waypoints"))
+        motion = "waypoints" if "path" in fields else "direction"
+        return all(checks.get(k, {}).get("status") == "pass" for k in (shape, motion))
     if "weather" in fields:
         required = {"falling_" + fields["weather"]}
         if fields["colors"]:
@@ -380,7 +391,8 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            kind = fields.get("group") or fields.get("weather") or ("path" if "path" in fields else "bounce")
+            motion = "path" if "path" in fields else "travel" if "travel" in fields else "bounce"
+            kind = fields.get("group") or fields.get("weather") or motion
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")
