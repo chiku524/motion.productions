@@ -131,7 +131,7 @@ def test_long_color_alias_and_unknown_capability(config):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
-def test_delivered_clip_keeps_named_rgb_and_acoustic_band(config, tmp_path):
+def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     from src.pipeline import generate_full_video
     from src.procedural.generator import ProceduralVideoGenerator
 
@@ -152,3 +152,4 @@ def test_delivered_clip_keeps_named_rgb_and_acoustic_band(config, tmp_path):
     assert np.max(np.abs(pcm)) > 500
     peak = np.argmax(np.abs(np.fft.rfft(pcm))) * 44100 / len(pcm)
     assert 800 <= peak < 1600
+    assert generator.last_verification["checks"]["sound_cell"]["status"] == "pass"

@@ -85,6 +85,16 @@ def test_closed_loop_frames_measure_into_their_target_cells():
     assert hits / total >= 0.5  # honest closed loop: most frames land in the target cell
 
 
+def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
+    key = "s2.08-4-0-1-0"
+    segment, plans = synth_v2_cells([K.sound_v2_key_to_ordinal(key)], 1000, seed=42)
+    assert plans[0]["expected_hit_rate"] == 1
+    pcm = _pcm(segment)
+    for i in range(24):
+        m = measure_audio_frame(pcm[round(i * 44100 / 24):round((i + 1) * 44100 / 24)], 44100)
+        assert K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"]) == key
+
+
 def test_plan_cell_reports_expected_hit_rate_honestly():
     p = plan_cell(REACHABLE[0])
     assert 0.0 <= p["expected_hit_rate"] <= 1.0

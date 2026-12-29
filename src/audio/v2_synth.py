@@ -52,7 +52,14 @@ def render_frame(
 ) -> np.ndarray:
     """One frame (n samples, int16 units, float64). RMS ~= amplitude*32768 unless the peak ceiling bites."""
     t = np.arange(n) / sr
-    tone = np.sqrt(2.0) * np.sin(2 * np.pi * freq * t + rng.uniform(0, 2 * np.pi))
+    if colour == "gated":
+        # Two smooth bursts keep the carrier dominant while reducing zero
+        # crossings. A quiet fundamental keeps the gaps stable through AAC.
+        phase = 2 * np.pi * np.arange(n) / n
+        gate = np.clip((-np.cos(2 * phase) - 0.57) * 4, 0, 1)
+        tone = np.sin(round(freq * n / sr) * phase) * gate + 0.12 * np.sin(phase)
+    else:
+        tone = np.sqrt(2.0) * np.sin(2 * np.pi * freq * t + rng.uniform(0, 2 * np.pi))
     x = tone + noise_ratio * _noise(rng, n, colour, sr) if noise_ratio > 0 else tone
     # first-half vs second-half level share -> measured attack_ratio
     r = min(0.97, max(0.03, attack_ratio))
@@ -79,7 +86,7 @@ def _hit(x: np.ndarray, sr: int, ordinal: int) -> bool:
 
 def _candidates(ordinal: int) -> list[dict[str, Any]]:
     c = K.sound_v2_cell_center(ordinal)
-    _, band, _, _, _ = K.decode_sound_v2_ordinal(ordinal)
+    _, band, flatness, _, zcr = K.decode_sound_v2_ordinal(ordinal)
     lo = 0.0 if band == 0 else K.SOUND_V2_BAND_EDGES[band - 1]
     hi = K.SOUND_V2_BAND_EDGES[band] if band < len(K.SOUND_V2_BAND_EDGES) else 16000.0
     freqs = [c["peak_hz"], max(lo, 40.0) * 1.15, hi * 0.87]
@@ -88,6 +95,8 @@ def _candidates(ordinal: int) -> list[dict[str, Any]]:
         for colour in _COLOURS if ratio > 0 else ("white",):
             for f in freqs:
                 out.append({"freq": float(min(max(f, 30.0), 20000.0)), "noise_ratio": ratio, "colour": colour})
+    if flatness == 0 and zcr < 2:
+        out.extend({"freq": f, "noise_ratio": 0.0, "colour": "gated"} for f in sorted(freqs))
     return out
 
 

@@ -38,4 +38,10 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
-Run `python -m pytest tests/test_verification.py` for independently encoded counterexamples, real HTTP delivery and discovery isolation.
+## Acoustic regression example
+
+The Glass Chime fixture binds the alias to `s2.08-4-0-1-0`. A continuous carrier put the dominant frequency in the desired band but crossed zero too often. The synth now tests short tonal bursts over a quiet fundamental when ordinary candidates miss a tonal cell with a low crossing rate. The verifier and its thresholds stay independent of that search.
+
+In a local two-second H.264/AAC render at 24 fps with seed 42, the four-registry bouncing ball example improved from 0 to 39 of 48 decoded frames matching all five bins. An isolated solid frame with that sound matched 47 of 48. Codec and mix changes can affect these results. The measurements do not establish whether a listener would recognize a glass chime.
+
+Run `python -m pytest tests/test_verification.py tests/test_registry_catalog.py tests/test_sound_v2_synth.py` for independently encoded counterexamples, real HTTP delivery, acoustic checks and discovery isolation.
