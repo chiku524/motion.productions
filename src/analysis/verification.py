@@ -232,7 +232,7 @@ def _requirements(prompt, bindings):
     elif orbit:
         colors = [terms[orbit["hue1"]], terms[orbit["hue2"]]]
         boxes = _pair_boxes(orbit)
-        mirror = orbit["mirror"] and not any(boxes) and orbit["hue2"] == "white" and np.ptp(colors[0]) >= 32
+        mirror = orbit["mirror"] and not boxes[1] and orbit["hue2"] == "white" and np.ptp(colors[0]) >= 32
         count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
         token = count[0].split()[0] if count else "once"
         turns = {**COUNTS, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}.get(token)
@@ -510,6 +510,13 @@ def _video(path, wants):
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
                 shapes = wants.get("pair_boxes", (False, False))
+                if wants.get("mirror") and last_disk:
+                    # A bright reflected image shares the source hue. Exclude
+                    # the tracked stationary mirror from the outer silhouette.
+                    left, top, size, _ = last_disk[2]
+                    x, y = pixels[0]
+                    outer = (x-left-size/2)**2 + (y-top-size/2)**2 > (size/2)**2
+                    pixels[0] = x[outer], y[outer]
                 # Depth checks need unmodified area counts for partial silhouettes.
                 contrast = wants.get("tracks") or wants.get("paths") or (wants.get("orbit") and not wants.get("mirror"))
                 locate = _subject_patch if contrast else _patch
@@ -518,7 +525,7 @@ def _video(path, wants):
                     # Keep tracking after a missed sample so counts reflect
                     # actual detections. Limit full-frame searches on blanks.
                     search = last_disk is not None or frames % 12 == 0
-                    disk = neutral_disk(frame, pair[0], last_disk) if pair[0] and search else None
+                    disk = neutral_disk(frame, pair[0], last_disk, box=shapes[0]) if pair[0] and search else None
                     if disk is not None:
                         last_disk = disk
                     pair.append(disk)

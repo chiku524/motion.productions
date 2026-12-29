@@ -8,17 +8,20 @@ Try these briefs.
 * “A matte red ball passes behind a polished blue cube. Light from the right.”
 * “A metallic green cube. Roughness 0.42. Warm light from the left.”
 * “A red ball orbits a mirror white ball once clockwise. Fixed camera.”
+* “A red cube orbits a mirror white ball once clockwise. Fixed camera.”
 * “A red ball bounces twice to the right. Fixed camera.”
 
 The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface choices, key light, warmth, roughness and metalness. Named colors become surface albedos. The lit pixels change across each object. Use a solid frame for literal uniform RGB.
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
-## Reflections between spheres
+## Reflections on spheres
 
-Use `mirror white ball` for a neutral reflective surface. Other registry colors tint the reflection. In scenes with multiple spheres, the preview lists the IDs of spheres with roughness below 0.28 under `studio.reflectors`. On these surfaces, the renderer traces a reflected ray from each visible point and uses the nearest sphere it hits. The reflection follows that sphere's position and color. Increasing roughness attenuates fine reflections. At 0.28 and above only the studio environment contributes to reflections.
+Use `mirror white ball` for a neutral reflective surface. Other registry colors tint the reflection. In scenes with multiple objects, the preview lists the IDs of spheres with roughness below 0.28 under `studio.reflectors`. On these surfaces, the renderer traces a reflected ray from each visible point and uses the nearest sphere or box it hits. The reflection follows that object's position and color. Increasing roughness attenuates fine reflections. At 0.28 and above only the studio environment contributes to reflections.
 
-This is one specular bounce with approximate diffuse lighting on the reflected object. Relative depth comes from the scene layers. Boxes, shadows in reflections and recursive reflections are outside this model.
+Reflected rays use the same three rotated box axes as the primary view. The last entry plane determines which face receives light. Tests cover rays parallel to a face, corners beyond the inscribed sphere and the nearest hit in either object order.
+
+This is one specular bounce with approximate diffuse lighting on the reflected object. Relative depth comes from the scene layers. Box faces still reflect only the studio environment. Bevel shading on secondary hits, shadows in reflections and recursive reflections remain outside this model.
 
 In the two-second mirror example at 720p, the decoded central sphere contained a red reflection in all 48 frames. The measured reflection moved right, down, left and up at successive quarter turns. Its centroid covered 0.989 clockwise turns in a controlled crop. The [independent reflection check](OUTPUT_VERIFICATION.md#mirror-orbits) also located the neutral disk and detected the aligned reflection in all 48 frames without a supplied crop.
 

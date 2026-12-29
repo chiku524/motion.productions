@@ -62,18 +62,59 @@ def test_fallback_is_explicit_and_not_used_for_discovery(config):
 
 
 def test_reflected_ray_uses_nearest_forward_hit_regardless_of_order():
-    from src.photoreal.studio import _reflected_spheres
+    from src.photoreal.studio import _reflected_objects
 
     zero = np.zeros((1, 1), np.float32)
     one = np.ones_like(zero)
     normal = (zero, zero, one)
-    near = (0, 0, 4, 1, np.array([1, 0, 0]), 1)
-    far = (0, 0, 8, 1, np.array([0, 1, 0]), 1)
-    behind = (0, 0, -3, 1, np.array([0, 0, 1]), 1)
+    near = ("circle", 0, 0, 4, 1, np.array([1, 0, 0]), 1)
+    far = ("circle", 0, 0, 8, 1, np.array([0, 1, 0]), 1)
+    behind = ("circle", 0, 0, -3, 1, np.array([0, 0, 1]), 1)
     for neighbors in ([near, far, behind], [behind, far, near]):
-        light = _reflected_spheres(normal, normal, neighbors, (0, 0, -1), np.ones(3), .06, zero)
+        light = _reflected_objects(normal, normal, neighbors, (0, 0, -1), np.ones(3), .06, zero)
         red, green, blue = light[0, 0]
         assert red > .8 and green == blue == 0
+
+
+def test_secondary_box_rays_respect_parallel_slabs_and_face_direction():
+    from src.photoreal.studio import _BOX_AXES, _box_hit
+
+    # Two parallel rays, one inside the face boundary and one outside.
+    for sign in (-1, 1):
+        axis = sign * _BOX_AXES[0]
+        ray = tuple(np.full(2, a) for a in axis)
+        centers = 4 * axis[:, None] + _BOX_AXES[1, :, None] * np.array([.95, 1.05])
+        near, far, face = _box_hit(centers, ray, 1.)
+        assert near[0] == pytest.approx(3.)
+        assert far[0] == pytest.approx(5.)
+        assert face[0] == -sign
+        assert far[1] < near[1]
+
+
+def test_nearest_mixed_reflection_is_independent_of_layer_iteration():
+    from src.photoreal.studio import _reflected_objects
+
+    zero = np.zeros((1, 1), np.float32)
+    normal = (zero, zero, np.ones_like(zero))
+    for front, back in [("rect", "circle"), ("circle", "rect")]:
+        near = (front, 0, 0, 4, 1, np.array([1, 0, 0]), 1)
+        far = (back, 0, 0, 8, 1, np.array([0, 1, 0]), 1)
+        behind = ("rect", 0, 0, -4, 1, np.array([0, 0, 1]), 1)
+        for neighbors in ([near, far, behind], [behind, far, near]):
+            rgb = _reflected_objects(normal, normal, neighbors, (0, 0, -1), np.ones(3), .06, zero)
+            assert rgb[0, 0, 0] > .7 and not rgb[0, 0, 1:].any()
+
+
+def test_reflected_box_corner_extends_beyond_an_inscribed_sphere():
+    from src.photoreal.studio import _reflected_objects
+
+    zero = np.zeros((1, 1), np.float32)
+    normal = (zero, zero, np.ones_like(zero))
+    # The vertical ray misses a sphere at this offset but hits the rotated box.
+    for kind in ("circle", "rect"):
+        neighbor = (kind, 1.08, 0., 5., 1., np.array([1, 0, 0]), 1.)
+        rgb = _reflected_objects(normal, normal, [neighbor], (0, 0, -1), np.ones(3), .06, zero)
+        assert (rgb[0, 0, 0] > .02) == (kind == "rect")
 
 
 def test_matte_and_numeric_surface_controls(config):
@@ -87,10 +128,11 @@ def test_matte_and_numeric_surface_controls(config):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
-def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path):
+@pytest.mark.parametrize("shape", ["ball", "cube"])
+def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path, shape):
     config["output"].update(width=768, height=432, fps=12)
     generator = ProceduralVideoGenerator(config=config)
-    prompt = "A red ball orbits a mirror white ball once clockwise. Fixed camera."
+    prompt = f"A red {shape} orbits a mirror white ball once clockwise. Fixed camera."
     plan = generator.prepare(prompt, 2, seed=42)
     assert plan.preview()["studio"]["reflectors"] == ["actor1"]
     path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "mirror.mp4")
@@ -116,8 +158,24 @@ def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
-def test_matte_disk_fails_mirror_requirement(config, tmp_path):
-    prompt = "A red ball orbits a matte white ball clockwise."
+def test_registry_box_reflection_does_not_distort_the_outer_track(config, tmp_path):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    config["output"].update(width=1280, height=720, fps=24)
+    prompt = "A Bright Ember cube orbits a mirror white ball once clockwise. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "ember.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    wrong = verify_output(path, prompt.replace("cube", "ball"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["two_subjects"]["status"] == "fail"
+    unsupported = verify_output(path, prompt.replace("white ball", "white box"), 2, bindings=plan.bindings)
+    assert unsupported["status"] == "unsupported"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("shape", ["ball", "box"])
+def test_matte_disk_fails_mirror_requirement(config, tmp_path, shape):
+    prompt = f"A red {shape} orbits a matte white ball clockwise."
     generator = ProceduralVideoGenerator(config=config)
     generator.prepare(prompt, 2, seed=42)
     path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "matte.mp4")

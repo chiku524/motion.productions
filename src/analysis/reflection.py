@@ -2,15 +2,29 @@
 import numpy as np
 
 
-def neutral_disk(frame, subject, last):
+def neutral_disk(frame, subject, last, *, box=False):
     """Search for a second, similarly sized disk using radial edge contrast."""
-    h, w = frame.shape[:2]
     sx, sy, (_, _, bw, bh) = subject
-    radius = round((bw + bh) / 4)
+    # Projected side faces make a box wider than a disk of the same
+    # nominal size. Compare several candidate rims, then reuse the winner.
+    if box:
+        radii = [last[2][2] // 2] if last else [round(s * min(bw, bh)) for s in (.4, .45, .5)]
+    else:
+        radii = [round((bw + bh) / 4)]
+    luma = frame.mean(axis=2)
+    best, disk = 0., None
+    for radius in radii:
+        candidate = _disk_at_radius(frame, luma, sx, sy, radius, last)
+        if candidate and candidate[0] > best:
+            best, disk = candidate
+    return disk
+
+
+def _disk_at_radius(frame, luma, sx, sy, radius, last):
+    h, w = luma.shape
     margin = radius + 3
     if radius < 7 or 2 * margin >= min(h, w):
         return None
-    luma = frame.mean(axis=2)
     if last is None:
         y, x = np.mgrid[margin:h-margin:2, margin:w-margin:2]
     else:
@@ -38,7 +52,7 @@ def neutral_disk(frame, subject, last):
     inside = patch[xx*xx + yy*yy < (.9*radius)**2]
     if np.median(np.ptp(inside, axis=1)) > 24 or np.percentile(inside.mean(axis=1), 95) < 150:
         return None
-    return cx / w, cy / h, (cx-radius, cy-radius, 2*radius, 2*radius)
+    return score[winner], (cx / w, cy / h, (cx-radius, cy-radius, 2*radius, 2*radius))
 
 
 def aligned_reflection(raw, step, subject, disk, hue):
