@@ -48,6 +48,14 @@ def _requirements(prompt, bindings):
         wants["camera"] = True
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
+    palette = "|".join(COLORS)
+    collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
+                     rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
+    if collision:
+        wants["collision"] = [COLORS[collision[1]], COLORS[collision[2]]]
+        if collision[1] == collision[2] or any(np.ptp(c) < 32 for c in wants["collision"]):
+            unsupported.append("indistinct_subjects")
+            del wants["collision"]
     direction = take(r"(?:from )?(?:left to right|right to left)|to (?:the )?(?:right|left)|rightward|leftward")
     if direction:
         wants["direction"] = "right" if direction[0].removesuffix("ward").endswith("right") else "left"
@@ -153,7 +161,11 @@ def _video(path, wants):
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = wants.get("ball") and np.ptp(rgb) >= 32
-    centers, drift = [], []
+    centers, drift, paired = [], [], []
+    hues = []
+    for color in wants.get("collision", []):
+        target = np.asarray(color)
+        hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
     previous = None
     try:
@@ -171,22 +183,47 @@ def _video(path, wants):
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
             point = _ball(frame, hue) if track else None
             box = point[2] if point else None
+            pair_boxes = []
+            if hues:
+                pair = [_ball(frame, c) for c in hues]
+                if all(pair):
+                    paired.append((pair, frame.shape[1]))
+                    pair_boxes = [p[2] for p in pair]
             if point:
                 centers.append(point[:2])
             if previous is None:
-                first, first_box = frame, box
+                first, first_box, first_pair = frame, box, pair_boxes
             else:
                 if wants.get("still"):
                     change = max(change, float(abs(frame - previous).mean()))
                 if wants.get("camera"):
-                    drift.append(_background(frame, first, (first_box, box)))
+                    drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
             previous = frame
             frames += 1
     finally:
         reader.close()
     if not frames:
         raise ValueError("no frames")
-    return frames, fps, centers, coverage, change, drift, track, step
+    return frames, fps, centers, coverage, change, drift, track, step, paired
+
+
+def _collision(paired, frames, check):
+    """Find closest approach and test transfer of motion, independent of authored poses."""
+    check("two_subjects", len(paired) == frames, len(paired), frames)
+    if len(paired) != frames:
+        return []
+    a, b = np.asarray([[actor[0] for actor in pair] for pair, _ in paired]).T
+    gaps = [abs(p[0][0] - p[1][0]) - (p[0][2][2] + p[1][2][2]) / (2 * width)
+            for p, width in paired]
+    i = int(np.argmin(gaps))
+    contact = paired[i][0]
+    aligned = abs(contact[0][1] - contact[1][1]) <= .05
+    check("contact", aligned and abs(gaps[i]) <= .025, round(gaps[i], 3), "horizontal gap <= 2.5%")
+    sign = np.sign(b[0] - a[0])
+    moved = (sign * (a[i] - a[0]) > .1 and sign * (b[-1] - b[i]) > .1 and
+             np.ptp(b[:i+1]) < .035 and np.ptp(a[i:]) < .035)
+    check("motion_transfer", moved, i, "incoming subject stops and target departs")
+    return [i]
 
 
 def _audio(path):
@@ -243,7 +280,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     for reason in unsupported:
         check(reason, None)
     try:
-        frames, fps, centers, coverage, change, drift, track, step = _video(path, wants)
+        frames, fps, centers, coverage, change, drift, track, step, paired = _video(path, wants)
     except (ValueError, RuntimeError, OSError, StopIteration):
         check("video_decode", False)
         return finish()
@@ -259,6 +296,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
+    if wants.get("collision"):
+        hits = _collision(paired, frames, check)
+        report["contactFrames"] = hits
     if wants.get("ball"):
         visible = len(centers) == frames if track else None
         check("ball_hue_shape", visible, len(centers), frames)

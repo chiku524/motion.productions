@@ -179,6 +179,7 @@
       <section id="brief" hidden>
         <h2 id="overview"></h2>
         <p id="subjects"></p>
+        <p id="actions"></p>
         <p id="camera"></p>
         <p id="sound"></p>
         <p id="bindings"></p>
@@ -200,6 +201,16 @@
           plan.shots.length + (plan.shots.length === 1 ? " shot" : " shots")].join(" · ");
         const subjects = plan.subjects.map(s => s.kind + " (" + s.id + ")");
         $("subjects").textContent = subjects.length ? subjects.join(", ") : plan.composition;
+        const actors = new Map(plan.subjects.map(s => [s.id, s.kind]));
+        for (const binding of plan.bindings) {
+          if (binding.domain === "color" && actors.has(binding.target)) {
+            actors.set(binding.target, binding.name + " " + actors.get(binding.target));
+          }
+        }
+        $("actions").textContent = (plan.actions || []).map(a =>
+          [a.start.toFixed(2) + "–" + a.end.toFixed(2) + " s", actors.get(a.subject),
+           a.verb, a.count ? "×" + a.count : "", a.direction, actors.get(a.object)].filter(Boolean).join(" ")
+        ).join(" · ");
         $("camera").textContent = "Camera · " + plan.camera.motion + " · " + plan.camera.steadiness;
         const cues = plan.audio.events.map(e => e.kind + " at " + Number(e.t_sec).toFixed(2) + " s");
         $("sound").textContent = ["Audio", plan.audio.presence, ...plan.audio.sounds, ...cues].join(" · ");

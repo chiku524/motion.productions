@@ -40,7 +40,7 @@ class ScenePlan:
         spec = self.spec
         layers = []
         for layer in spec.scene_layers or []:
-            layers.append({k: layer.get(k) for k in ("id", "kind", "color", "keyframes", "bounce")})
+            layers.append({k: layer.get(k) for k in ("id", "kind", "color", "keyframes", "bounce", "z", "width_radius")})
         return {
             "version": VERSION, "id": self.plan_id, "prompt": self.prompt,
             "durationSeconds": self.duration, "seed": self.seed, "engine": spec.render_engine,
@@ -48,7 +48,8 @@ class ScenePlan:
             "registryVersion": "motion.bindings.v1",
             "resolutions": self.resolutions, "bindings": self.bindings, "warnings": self.warnings,
             "shots": [asdict(shot) for shot in self.script.shots],
-            "subjects": layers, "setting": spec.setting, "theme": self.instruction.theme,
+            "subjects": layers, "actions": spec.instance.get("actions", []),
+            "setting": spec.setting, "theme": self.instruction.theme,
             "genre": spec.genre, "lighting": spec.lighting_preset,
             "palette": spec.pure_colors or spec.palette_colors,
             "camera": {"motion": spec.camera_motion, "steadiness": spec.camera_steadiness},
@@ -283,20 +284,26 @@ def compile_scene_plan(
             event["t_sec"] = 0.5
     plan = ScenePlan(prompt, duration, seed, instruction, spec, script, warnings=warnings, resolutions=matches)
     if mode == "production":
-        for binding in spec.instance.get("color_bindings", []):
+        from .composition import compose
+        group = compose(plan)
+        if group:
+            from ..cinematography import ShotSpec
+            plan.script = SceneScript([ShotSpec(duration_seconds=duration)])
+            spec.cut_times = spec.cut_transitions = None
+        for binding in ([] if group else spec.instance.get("color_bindings", [])):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})
         if fixed:
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
-        if travel and len(_TRAVEL.findall(prompt)) > 1:
+        if travel and not group and len(_TRAVEL.findall(prompt)) > 1:
             plan.warnings.append("Multiple travel directions require separate shot instructions.")
-        elif travel:
+        elif travel and not group:
             plan.bindings.append({"domain": "motion", "key": travel[0].lower().split()[-1],
                                   "source": "instruction", "locked": True, "span": list(travel.span())})
         plan.warnings.extend(spec.instance.get("binding_warnings", []))
         bounce = _BOUNCES.search(prompt)
-        if bounce:
+        if bounce and not group:
             _counted_bounces(plan, bounce)
         _direct_audio(plan)
         _language_bindings(plan)

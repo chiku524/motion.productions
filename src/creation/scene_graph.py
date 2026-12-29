@@ -110,6 +110,8 @@ def sample_layer_at(
             # travel/rotation still ease so walks and pans match smoothness.
             ux = ease_unit(u, smoothness, bounce=bounce, falling=falling) if bounce else ease_unit(u, smoothness)
             uy = u if bounce else ux
+            if isinstance(layer, dict) and layer.get("linear"):
+                ux = uy = u
             return {
                 "x": _lerp(float(a.get("x", 0.5)), float(b.get("x", 0.5)), ux),
                 "y": _lerp(y0, y1, uy),

@@ -599,7 +599,7 @@ def _accumulate_contact_shadows(
         opacity = max(0.0, min(1.0, float(pose["opacity"]))) * 0.85
         if opacity < 0.02:
             continue
-        radius = 0.12 * scale
+        radius = float(layer.get("width_radius", .12)) * scale
         s = _contact_shadow_mask(xx, yy, cx, cy, radius, lighting_model)
         strength = 0.38 if kind in ("tree", "building", "character") else 0.28
         shadow = np.maximum(shadow, s * opacity * strength)
@@ -689,6 +689,13 @@ def _render_layers_rgba(
         color = layer.get("color") or [220, 60, 60]
         cr, cg, cb = float(color[0]), float(color[1]), float(color[2])
         radius = 0.12 * scale
+        edge = 0.03
+        if layer.get("width_radius"):
+            edge = 1.25 / width
+            radius = layer["width_radius"] * scale
+            if kind == "circle":
+                radius /= min(1., height / width)
+            opacity = float(pose["opacity"])
         rot = float(pose.get("rot") or 0.0)
         # Character rot is gait phase, not body heading — rotating it shears the figure.
         if kind != "character" and abs(rot) > 1e-4:
@@ -698,7 +705,8 @@ def _render_layers_rgba(
 
         if kind == "rect":
             half = radius * 1.1
-            mask = _soft_box(xx_l, yy_l, cx, cy, half, half, soft=0.03)
+            half_x, half_y = (radius, radius * width / height) if layer.get("width_radius") else (half, half)
+            mask = _soft_box(xx_l, yy_l, cx, cy, half_x, half_y, soft=edge)
             out_rgb, out_a = _blend_shaded_layer(
                 out_rgb, out_a, mask, (cr, cg, cb), xx_l, yy_l, cx, cy, radius,
                 lighting_model, texture_mod, opacity, material=kind,
@@ -975,7 +983,7 @@ def _render_layers_rgba(
                 rr *= min(1.0, height / width)
                 aspect = width / height
             from .forms import _soft_ellipse
-            mask = _soft_ellipse(xx_l, yy_l, cx, cy, rr, rr * aspect, soft=0.03)
+            mask = _soft_ellipse(xx_l, yy_l, cx, cy, rr, rr * aspect, soft=edge)
             out_rgb, out_a = _blend_shaded_layer(
                 out_rgb, out_a, mask, (cr, cg, cb), xx_l, yy_l, cx, cy, rr,
                 lighting_model, texture_mod, opacity, material=kind,

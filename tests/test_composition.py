@@ -1,0 +1,84 @@
+"""Verify independent actor trajectories and contacts on the actual delivery."""
+import shutil
+
+import imageio.v2 as io
+import numpy as np
+import pytest
+
+from src.analysis.verification import verify_output
+from src.creation.plan import compile_scene_plan
+from src.creation.scene_graph import sample_layer_at
+from src.pipeline import generate_full_video
+from src.procedural.generator import ProceduralVideoGenerator
+from src.procedural.renderer import render_frame
+
+
+@pytest.fixture
+def config(tmp_path):
+    return {"output": {"dir": str(tmp_path / "output"), "width": 320, "height": 192, "fps": 24},
+            "render": {"engine": "procedural"}}
+
+
+def test_independent_identity_and_explicit_boundary(config):
+    prompt = "A red ball moves right, then at 1.5 seconds a blue ball moves right."
+    plan = compile_scene_plan(prompt, 3.5, config=config, seed=42)
+    first, second = plan.spec.scene_layers
+    assert plan.preview()["actions"][1]["start"] == 1.5
+    assert first["id"] != second["id"]
+    assert first["color"] == [255, 0, 0] and second["color"] == [0, 0, 255]
+    assert sample_layer_at(first, 1.5)["x"] == sample_layer_at(first, 3)["x"]
+    assert sample_layer_at(second, .1)["x"] == sample_layer_at(second, 1.5)["x"]
+    assert sample_layer_at(second, 3)["x"] > .6
+    assert plan.spec.text_overlay is None
+
+
+def test_sequential_delivery_and_concurrent_tracks(config, tmp_path):
+    gen = ProceduralVideoGenerator(config=config)
+    prompt = "A red ball moves right, then a blue ball moves left."
+    gen.prepare(prompt, 2, seed=10)
+    frames = np.asarray(io.mimread(gen.generate_clip(prompt, tmp_path / "pair.mp4", 2), format="ffmpeg"), dtype=int)
+    for channel, early in [(0, True), (2, False)]:
+        mask = frames[..., channel] > frames[..., 2-channel] + 40
+        x = np.array([np.where(frame)[1].mean() for frame in mask])
+        assert len(x) == 48
+        if early:
+            assert x[23] - x[0] > 180 and np.ptp(x[24:]) < 2
+        else:
+            assert x[24] - x[-1] > 180 and np.ptp(x[:24]) < 2
+    group = compile_scene_plan("A red ball and a blue cube move left.", 2, config=config)
+    assert len(group.preview()["actions"]) == 2
+    assert all(sample_layer_at(layer, 0)["x"] - sample_layer_at(layer, 2)["x"] > .6
+               for layer in group.spec.scene_layers)
+
+
+@pytest.mark.parametrize("rel,channel", [("behind", 2), ("in front of", 0)])
+def test_occlusion_order(config, rel, channel):
+    plan = compile_scene_plan(f"A red ball passes {rel} a blue ball.", 2, config=config)
+    frame = render_frame(plan.spec, 1, 320, 192, duration_seconds=2)
+    pixel = frame[106, 160].astype(int)
+    assert pixel[channel] > pixel[2-channel] + 40
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_collision_transfers_motion_with_decoded_impact(config, tmp_path):
+    gen = ProceduralVideoGenerator(config=config)
+    prompt = "A red ball hits a blue ball with an impact sound. Fixed camera."
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "hit.mp4")
+    assert len(plan.spec.sfx_events) == 1
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert abs(report["contactFrames"][0] / 24 - report["onsetSeconds"][0]) <= 1/24
+    inverse = verify_output(path, "A blue ball hits a red ball.", 2)
+    assert inverse["checks"]["motion_transfer"]["status"] == "fail"
+
+
+def test_named_subjects_bounce_independently(config):
+    config["registry_mappings"] = [{"domain": "color", "key": "sea", "name": "Ocean Crest",
+                                    "r": 10, "g": 130, "b": 180}]
+    prompt = "An Ocean Crest sphere bounces twice while a yellow ball bounces once. Silent."
+    plan = compile_scene_plan(prompt, 3, config=config)
+    assert plan.spec.scene_layers[0]["color"] == [10, 130, 180]
+    assert [a["count"] for a in plan.preview()["actions"]] == [2, 1]
+    assert not plan.spec.sfx_events
+    assert plan.spec.setting != "ocean"

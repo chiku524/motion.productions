@@ -1,0 +1,243 @@
+"""Directed primitive subjects with independent identities and a common time axis."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from .scene_graph import LayerKeyframe, SceneLayer
+
+_OBJECT = re.compile(r"\b(ball|circle|sphere|cube|box|square|block)\b", re.I)
+_RELATION = re.compile(
+    r"\b(hits?|strikes?|collides? with|bumps? into|passes? behind|passes? in front of|"
+    r"follows?|left of|right of|above|below)\b", re.I)
+_MOVE = re.compile(r"\b(?:move[sd]?|rolls?|slides?|travels?|goes|drifts?|bounces?)\s+"
+                   r"(?:from (?:left|right) to |to |to the )?(left|right|up|down)\b", re.I)
+_BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3]) times?)\b", re.I)
+_COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
+_RADIUS = .058
+
+
+@dataclass
+class Actor:
+    key: str
+    kind: str
+    binding: dict
+    x: float = .5
+    y: float = .55
+
+    def layer(self):
+        return SceneLayer(self.key, self.kind, tuple(self.binding["rgb"]),
+                          form={"radius_mul": 1.0, "aspect": 1.0}, keyframes=[])
+
+
+def _actors(prompt, matches):
+    actors, mentions = {}, []
+    for noun in _OBJECT.finditer(prompt):
+        candidates = [m for m in matches if m["domain"] == "color" and m["span"][1] <= noun.start()
+                      and not prompt[m["span"][1]:noun.start()].strip()]
+        if not candidates or not candidates[0]["confidence"]:
+            continue
+        hit = candidates[0]
+        kind = "circle" if noun[0].lower() in ("ball", "circle", "sphere") else "rect"
+        identity = (hit["id"], kind)
+        if identity not in actors:
+            key = f"actor{len(actors)}"
+            binding = {**hit, "name": hit["text"], "rgb": hit["recipe"]["rgb"], "target": key, "locked": True}
+            actors[identity] = Actor(key, kind, binding)
+        mentions.append((hit["span"][0], noun.end(), actors[identity]))
+    return list(actors.values()), mentions
+
+
+def _intervals(prompt, duration):
+    # A "then" boundary splits the remaining timeline proportionally unless timed explicitly.
+    boundaries = list(re.finditer(r"\b(?:and\s+)?then\b(?:\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?))?", prompt, re.I))
+    starts = [0, *(b.end() for b in boundaries)]
+    ends = [*(b.start() for b in boundaries), len(prompt)]
+    times = [0., *(float(b[1]) if b[1] else duration * (i + 1) / len(starts)
+                   for i, b in enumerate(boundaries)), duration]
+    if any(b <= a for a, b in zip(times, times[1:])):
+        return []
+    return list(zip(starts, ends, times, times[1:]))
+
+
+def _put(layer, t, x, y):
+    if layer.keyframes and layer.keyframes[-1].t == t:
+        layer.keyframes.pop()
+    layer.keyframes.append(LayerKeyframe(t, x, y))
+
+
+def _jump(layer, start, end, x, dest, count, events):
+    # The first descent starts at rest. Each rebound retains 75% vertical speed.
+    half = (end - start) / (1 + sum(2 * .75**i for i in range(1, count)) + .75**count)
+    t = start
+    height = .76 - (layer.keyframes[-1].y if layer.keyframes else .2)
+    height = max(.02, height)
+    for arc in range(count + 1):
+        rise = .75**arc
+        a, b = (.5 if not arc else 0.), (.5 if arc == count else 1.)
+        for i in range(17):
+            u = a + (b - a) * i / 16
+            sec = t + 2 * half * rise * (u - a)
+            _put(layer, sec, x + (dest - x) * (sec - start) / (end - start),
+                 .76 - height * rise**2 * 4 * u * (1 - u))
+        t = layer.keyframes[-1].t
+        if arc < count:
+            events.append(dict(t_sec=t, kind="bounce", layer_id=layer.id, strength=.85 * rise))
+    layer.keyframes[-1].t = end
+    layer.bounce = True
+
+
+def compose(plan):
+    """Return False for ordinary single-subject or unsupported briefs."""
+    prompt, duration = plan.prompt, plan.duration
+    actors, mentions = _actors(prompt, plan.resolutions)
+    if len(actors) < 2:
+        if len(mentions) >= 2 and re.search(r"\band (?:a|another) ", prompt, re.I):
+            plan.warnings.append("Repeated identical subjects need distinct colors for independent control.")
+        return False
+    if len(actors) > 6 or len(mentions) != len(_OBJECT.findall(prompt)):
+        plan.warnings.append("Directed groups require two to six individually colored primitives.")
+        return False
+    intervals = _intervals(prompt, duration)
+    if not intervals:
+        plan.warnings.append("Sequence boundaries must increase within the clip.")
+        return False
+    for i, actor in enumerate(actors):
+        actor.x = .19 + .62 * i / (len(actors) - 1)
+        # Pre-position later actors before their turn. They must hold still
+        # through earlier beats rather than jump to their start point.
+        idx = next(j for j, row in enumerate(mentions) if row[2] is actor)
+        stop = mentions[idx + 1][0] if idx + 1 < len(mentions) else len(prompt)
+        clause = prompt[mentions[idx][1]:stop]
+        move = _MOVE.search(clause)
+        if move and move[1].lower() in ("left", "right"):
+            actor.x = .15 if move[1].lower() == "right" else .85
+            actor.y = .24 + .52 * i / (len(actors) - 1)
+        if _BOUNCE.search(clause):
+            actor.y = .2
+    layers = {a.key: a.layer() for a in actors}
+    actions, events = [], []
+    for left, right, start, end in intervals:
+        entries = [(i, j, a) for i, j, a in mentions if left <= i < right]
+        if not entries:
+            if actions:
+                last = actions[-1]["subject"]
+                entries = [(left, left, next(a for a in actors if a.key == last))]
+            else:
+                plan.warnings.append("Repeat the subject's color and shape after each timeline boundary.")
+        shared = ""
+        if len(entries) > 1 and all(re.fullmatch(r"\s*(?:,|and|, and)\s*(?:a |the )?",
+                                                   prompt[a[1]:b[0]], re.I)
+                                    for a, b in zip(entries, entries[1:])):
+            shared = prompt[entries[-1][1]:right]
+        claimed = set()
+        for index, (_, stop, actor) in enumerate(entries):
+            if actor.key in claimed:
+                continue
+            other = entries[index + 1] if index + 1 < len(entries) else None
+            words = shared or prompt[stop:other[0] if other else right]
+            pair = _RELATION.search(words) if other else None
+            layer = layers[actor.key]
+            action = {"subject": actor.key, "start": start, "end": end}
+            if pair and other[2] is not actor:
+                partner = other[2]
+                dest = layers[partner.key]
+                relation = pair[0].lower()
+                action.update(verb=relation, object=partner.key)
+                if relation in ("left of", "right of", "above", "below"):
+                    if start:
+                        plan.warnings.append("Later placement changes require a movement instruction.")
+                        continue
+                    if relation in ("above", "below"):
+                        actor.x = partner.x = .5
+                        actor.y, partner.y = (.29, .71) if relation == "above" else (.71, .29)
+                    else:
+                        actor.x, partner.x = (.25, .75) if relation == "left of" else (.75, .25)
+                elif relation.startswith("pass"):
+                    if not start:
+                        actor.x, partner.x = .15, .5
+                    actor.y = partner.y
+                    layer.z = 0 if "behind" in relation else 2
+                    _put(layer, start, actor.x, actor.y)
+                    actor.x = .85 if actor.x < partner.x else .15
+                    _put(layer, end, actor.x, actor.y)
+                elif relation.startswith("follow"):
+                    if not start:
+                        actor.x, partner.x = .12, .34
+                    for obj in (actor, partner):
+                        _put(layers[obj.key], start, obj.x, obj.y)
+                        obj.x = min(.9, obj.x + .52)
+                        _put(layers[obj.key], end, obj.x, obj.y)
+                else:
+                    # Equal masses, restitution 1. Transfer the incoming velocity
+                    # at first contact and keep both centers inside the frame.
+                    if not start:
+                        actor.x, partner.x = .14, .55
+                    sign = 1 if actor.x < partner.x else -1
+                    contact = partner.x - sign * 2 * _RADIUS
+                    final = .88 if sign > 0 else .12
+                    travel = abs(contact - actor.x) + abs(final - partner.x)
+                    if travel < .01 or (contact - actor.x) * sign < 0:
+                        plan.warnings.append("Overlapping subjects prevent an isolated collision.")
+                        continue
+                    when = start + (end - start) * abs(contact - actor.x) / travel
+                    actor.y = partner.y
+                    _put(layer, start, actor.x, actor.y)
+                    _put(layer, when, contact, actor.y)
+                    _put(dest, when, partner.x, partner.y)
+                    _put(dest, end, final, partner.y)
+                    actor.x, partner.x = contact, final
+                    action.update(verb="collision", contact=when)
+                    events.append(dict(kind="impact", layer_id=actor.key, t_sec=when, strength=.9))
+                claimed.add(partner.key)
+            else:
+                move, jump = _MOVE.search(words), _BOUNCE.search(words)
+                if jump and not move:
+                    move = re.search(r"\bto (?:the )?(left|right)\b", words, re.I)
+                if not move and not jump:
+                    continue
+                direction = move[1].lower() if move else None
+                if not start and direction in ("left", "right") and not jump:
+                    actor.x = .15 if direction == "right" else .85
+                    actor.y = .24 + .52 * actors.index(actor) / (len(actors) - 1)
+                x = {"right": .85, "left": .15}.get(direction, actor.x)
+                y = {"up": .2, "down": .8}.get(direction, actor.y)
+                if jump:
+                    count = _COUNT[jump[1].lower().split()[0]]
+                    _jump(layer, start, end, actor.x, x, count, events)
+                    y = layer.keyframes[-1].y
+                    action.update(verb="bounce", count=count, direction=direction)
+                else:
+                    _put(layer, start, actor.x, actor.y)
+                    _put(layer, end, x, y)
+                    action.update(verb="move", direction=direction)
+                actor.x, actor.y = x, y
+            actions.append(action)
+            claimed.add(actor.key)
+        for actor in actors:
+            layer = layers[actor.key]
+            if not layer.keyframes:
+                _put(layer, 0, actor.x, actor.y)
+            if layer.keyframes[-1].t < end:
+                _put(layer, end, actor.x, actor.y)
+    spec, inst = plan.spec, plan.instruction
+    spec.scene_layers = [{**layer.to_dict(), "width_radius": _RADIUS, "linear": True} for layer in layers.values()]
+    spec.instance.update(actions=actions, color_bindings=[a.binding for a in actors],
+                         subject_colors={a.key: a.binding["rgb"] for a in actors}, studio_background=not spec.setting)
+    spec.composition_balance, spec.composition_symmetry = "balanced", "slight"
+    if re.search(r"\b(?:follow the|tracking camera|pan camera|camera zoom)\b", prompt, re.I):
+        plan.warnings.append("Directed groups currently use a fixed camera.")
+    spec.camera_motion = inst.camera_motion = "static"
+    spec.shot_type = inst.shot_type = "medium"
+    spec.camera_steadiness = "locked"
+    spec.script_beats = spec.text_overlay = inst.text_overlay = None
+    spec.creation_mode, spec.shape_overlay = "blended", "none"
+    spec.pure_colors = None
+    if not spec.setting:
+        spec.palette_colors = [(44, 44, 44), (168, 168, 168)]
+    inst.entities = [dict(id=a.key, kind=a.kind, label=a.binding["name"], prop_color=a.binding["rgb"]) for a in actors]
+    inst.sfx_events = spec.sfx_events = sorted(events, key=lambda e: e["t_sec"])
+    if events and inst.audio_presence != "silence":
+        spec.audio_presence = inst.audio_presence = "events"
+    plan.bindings.extend(a.binding for a in actors)
+    return True
