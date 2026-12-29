@@ -75,7 +75,7 @@ def _entry(idx: dict[int, dict[str, Any]], data: dict[str, Any], ordinal: int) -
 def _payload(e: dict[str, Any], source_prompt: str) -> dict[str, Any]:
     key = e["key"]
     summary = K.sound_v2_cell_summary(key)
-    summary["tier"] = e.get("evidence_tier", OBSERVED)
+    summary["tier"] = normalize_tier(e.get("evidence_tier"))
     amp = float(e.get("amplitude") or 0.0)
     if e.get("peak_hz") is not None:
         summary["peak_hz"] = round(float(e["peak_hz"]), 1)
@@ -89,7 +89,7 @@ def _payload(e: dict[str, Any], source_prompt: str) -> dict[str, Any]:
         "tone": f"band{bins['band']}",
         "timbre": K.SOUND_V2_FLAT_LABELS[bins["flat"]],
         "depth_breakdown": summary,
-        "evidence_tier": e.get("evidence_tier", OBSERVED),
+        "evidence_tier": normalize_tier(e.get("evidence_tier")),
         "v2_key": key,
         "v2_cell": e["cell_id"],
         "source_prompt": (source_prompt or "sound_v2")[:80],
@@ -129,18 +129,21 @@ def record_clip_cells(
         e = _entry(idx, data, o)
         prior = int(e.get("count") or 0)
         obs = VERIFIED if o in target_set else OBSERVED
-        if prior > 0 and obs == OBSERVED:
+        previous = normalize_tier(e.get("evidence_tier")) if prior else "declared"
+        if covers(previous) and obs == OBSERVED:
             obs = VERIFIED  # independent re-observation in a different clip
         e["count"] = prior + 1
-        e["evidence_tier"] = best_tier(e.get("evidence_tier") if prior > 0 else "declared", obs)
-        if prior == 0:
+        e["evidence_tier"] = best_tier(previous, obs)
+        if previous != e["evidence_tier"]:
+            # Send a promotion once, subject to the same per-clip cap as new cells.
+            e["synced"] = False
+        if not covers(previous):
             new += 1
             seg = info["seg"]
             e["amplitude"] = float(seg.get("amplitude") if seg.get("amplitude") is not None else seg.get("weight") or 0.0)
             if seg.get("peak_hz") is not None:
                 e["peak_hz"] = float(seg["peak_hz"])
             e["first_source"] = (source_prompt or "")[:80]
-            e["synced"] = False
         cells[e["key"]] = e["evidence_tier"]
     cap = max_per_clip() if max_payloads is None else max(0, int(max_payloads))
     pending = sorted(
@@ -235,7 +238,7 @@ def coverage_stats(config: dict[str, Any] | None = None) -> dict[str, Any]:
     attempted_unseen = 0
     for e in data["entries"]:
         if int(e.get("count") or 0) > 0:
-            t = normalize_tier(e.get("evidence_tier"), OBSERVED)
+            t = normalize_tier(e.get("evidence_tier"))
             if t in by:
                 by[t] += 1
         elif int(e.get("attempts") or 0) > 0:

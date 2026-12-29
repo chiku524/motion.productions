@@ -970,6 +970,10 @@ def _render_layers_rgba(
             form = layer_form(layer, kind)
             rr = radius * float(form.get("radius_mul", 1.0))
             aspect = float(form.get("aspect", 1.0))
+            if kind == "circle":
+                # The grid uses normalized coordinates. A circle must stay round on wide frames.
+                rr *= min(1.0, height / width)
+                aspect = width / height
             from .forms import _soft_ellipse
             mask = _soft_ellipse(xx_l, yy_l, cx, cy, rr, rr * aspect, soft=0.03)
             out_rgb, out_a = _blend_shaded_layer(
@@ -1070,6 +1074,8 @@ def render_frame(
     t_content: clip-global time for script_beats, entity keyframes, and tension.
     When t_content is None, t is used for both (single-shot / short clips).
     """
+    if getattr(spec, "creation_mode", None) == "solid":
+        return np.full((height, width, 3), spec.palette_colors[0], dtype=np.uint8)
     t_motion = float(t)
     t_abs = float(t if t_content is None else t_content)
     render_engine = (getattr(spec, "render_engine", None) or "procedural").lower()
@@ -1191,7 +1197,7 @@ def render_frame(
         )
     else:
         v = _gradient_value(
-            xx, yy, gradient_type, motion_val,
+            xx, yy, gradient_type, 0.0 if instance.get("studio_background") else motion_val,
             directionality=directionality,
             smoothness=smoothness,
         )
@@ -1202,7 +1208,7 @@ def render_frame(
         r, g, b = lerp_palette_oklab_arrays(palette, i0, i1, frac)
 
         n = _hash_noise(xx, yy, seed + int(t_abs * 100.0), scale=97.0)
-        amp = 20 * intensity
+        amp = 0 if instance.get("studio_background") else 20 * intensity
         r = np.clip(r + (n - 0.5) * amp, 0, 255)
         g = np.clip(g + (n - 0.5) * amp, 0, 255)
         b = np.clip(b + (n - 0.5) * amp, 0, 255)

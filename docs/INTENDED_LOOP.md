@@ -12,6 +12,16 @@ This document describes the core design of Motion Productions: **foundation**, b
 
 ---
 
+## Production and discovery
+
+The Python generator uses `generation_mode: production` by default. The command line, web job bridge and procedural HTTP renderer use this path. Production builds scene layers from the interpreted entities. A color directly before a recognized subject can bind to its layer. Standalone requests such as “A solid red frame. No motion.” use a uniform fill. These bindings use the origin palette and the available named registry snapshot. The renderer cannot yet resolve every name or depict arbitrary scenes.
+
+The automation scripts set `generation_mode: discovery`. Discovery uses the pixel field, samples sound pairings and stamps novel values for extraction. Production can still request a pixel field explicitly without the novelty stamp. The low-level `build_spec_from_instruction` function retains discovery as its compatibility default. Pass the mode explicitly when using it outside the generator. The Node recipe renderer has its own planner.
+
+Sound v2 coverage follows **declared → observed → verified**. Missing or invalid tiers count as declared. A decoded measurement can promote a declared cell. A targeted hit or a later independent observation verifies it. The local recorder queues promotions within the same per-clip cap. The spool and Worker preserve the strongest evidence when records collide. A previous write that already mislabeled a cell as observed needs independent remeasurement to establish its provenance.
+
+Run `python -m pytest tests/test_directed_generation.py tests/test_sound_v2_growth.py` from the root and `node --test test/soundKeyspace.test.mjs` from `cloudflare` to check these boundaries. The visual tests decode MP4s and measure color, motion and subject position.
+
 ## The Foundation
 
 **Base knowledge** is everything that resides within video files: colors, graphics, resolutions, motion, frame rate, composition, brightness, contrast, consistency over time — every aspect that makes a video what it is.

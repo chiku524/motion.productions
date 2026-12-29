@@ -3,12 +3,13 @@ Build output from extracted knowledge.
 Converts InterpretedInstruction (+ optional knowledge lookup) → SceneSpec for rendering.
 
 Parameterization (data-driven creation): Every decision is driven by registry/API data, not
-hardcoded defaults. Every clip is a registry pixel field (named colors/sounds as visible
+hardcoded defaults. Discovery clips use a registry pixel field (named colors/sounds as visible
 masses). Palette hints map to origin + named registry entries. Motion/gradient/camera:
 registry-first pools. Audio: named static_sound pairing (frame = two instants; window = 3–4
 rematching). No stock character kit. No single fixed default that ignores the registry.
 """
 import logging
+import re
 from typing import Any
 
 from ..interpretation import InterpretedInstruction
@@ -224,6 +225,7 @@ def build_spec_from_instruction(
     *,
     knowledge: dict[str, Any] | None = None,
     creation_seed: int | None = None,
+    generation_mode: str = "discovery",
 ) -> SceneSpec:
     """
     Build a SceneSpec from an InterpretedInstruction.
@@ -242,11 +244,17 @@ def build_spec_from_instruction(
     palette = instruction.palette_name
     motion = instruction.motion_type
     raw_prompt = getattr(instruction, "raw_prompt", "") or ""
-    # Pairing is the only procedural picture. Phrases only pick frame vs window.
+    # Keep the legacy low-level builder default for survey callers. User entry points
+    # select production, even when the same registry and render engine are in use.
+    if generation_mode not in ("production", "discovery"):
+        raise ValueError(f"Unknown generation mode: {generation_mode}")
+    discovery = generation_mode == "discovery"
+    colors = {} if discovery else _directed_colors(knowledge)
+    solid = None if discovery else _solid_color(raw_prompt, colors)
     explicit_pairing = _wants_pixel_pairing(raw_prompt)
     window_pairing = _wants_window_pairing(raw_prompt)
     static_frame_pairing = _wants_static_frame_pairing(raw_prompt)
-    wants_pairing = True
+    wants_pairing = discovery or (explicit_pairing and solid is None)
     intensity = instruction.intensity
     if abs(float(intensity) - float(DEFAULT_INTENSITY)) < 1e-9:
         learned_i = _intensity_from_learned_motion(knowledge)
@@ -385,7 +393,7 @@ def build_spec_from_instruction(
         # Opt-in (LOOP_CAMERA_VARIATION): a seeded camera move on the pixel field.
         from ..procedural.camera_variation import camera_variation_enabled, pick_field_camera
 
-        if camera_variation_enabled():
+        if discovery and camera_variation_enabled():
             camera = pick_field_camera(creation_seed)
             camera_varied = camera != "static"
         if not window_pairing and not static_frame_pairing and not explicit_pairing:
@@ -437,8 +445,7 @@ def build_spec_from_instruction(
         avoid_palette=avoid_palette,
         pair_count=pair_n,
         seed=pair_seed,
-    )
-    creation_mode = "pure_per_frame" if pure_colors else "blended"
+    ) if wants_pairing else None
 
     # Unique sound pairing from the registry (own spectrum: static instants vs motion windows)
     from ..audio.pairing import sample_sound_pairing
@@ -461,26 +468,15 @@ def build_spec_from_instruction(
         if (audio_presence or "").lower() in ("music", "full"):
             audio_presence = "ambient"
     else:
-        # Object / mini-scene path: keep a small underused sample when present
+        # Directed scenes use the requested audio bed and timed scene events.
         pure_sounds = None
-        static_sound = (knowledge or {}).get("static_sound") or []
-        if static_sound:
-            n = min(4, max(2, len(static_sound)))
-            sampled: list[dict[str, Any]] = []
-            for _ in range(n):
-                s = weighted_choice_favor_underused(static_sound, lambda e: e.get("count", 0) if isinstance(e, dict) else 0)
-                if s is not None:
-                    sampled.append(dict(s) if isinstance(s, dict) else s)
-            pure_sounds = sampled or None
 
-    from .novelty import stamp_unique_discovery_values
+    if discovery:
+        from .novelty import stamp_unique_discovery_values
 
-    pure_colors, pure_sounds, discovery_values = stamp_unique_discovery_values(
-        pure_colors,
-        pure_sounds,
-        knowledge,
-        creation_seed,
-    )
+        pure_colors, pure_sounds, discovery_values = stamp_unique_discovery_values(
+            pure_colors, pure_sounds, knowledge, creation_seed,
+        )
     creation_mode = "pure_per_frame" if pure_colors else "blended"
 
     # Scene graph (Phase 2+): entities → keyframed layers + bounce SFX timings
@@ -567,6 +563,7 @@ def build_spec_from_instruction(
         seed_gag = str(entities[0].get("gag") or "").lower()
     if (
         not wants_pure
+        and "mini scene" in raw_prompt.lower()
         and not freeform_applied
         and entities
         and duration_hint <= 8.0
@@ -605,6 +602,29 @@ def build_spec_from_instruction(
         if script_beats is None:
             script_beats = script_beats_to_dicts(narr)
             music_sections = [b.music_section for b in narr.beats]
+
+    # A color immediately qualifying a subject belongs to that layer. Keep
+    # unqualified studio backgrounds neutral so a recolor preserves contrast.
+    subject_colors = {}
+    studio = False
+    if not wants_pure and solid is None:
+        for entity in entities:
+            if not isinstance(entity, dict) or entity.get("is_prop"):
+                continue
+            label = str(entity.get("label") or "").strip().lower()
+            rgb = _subject_color(raw_prompt, label, colors)
+            if rgb is not None:
+                entity["prop_color"] = rgb
+                if entity.get("kind") == "circle":
+                    entity["form"] = {"radius_mul": 1.0, **(entity.get("form") or {})}
+                subject_colors[entity.get("id", label)] = rgb
+        if subject_colors and not setting and not re.search(r"\b(background|backdrop|sky|floor)\b", raw_prompt, re.I):
+            studio = True
+            if not re.search(r"\b(heavy|composition|thirds|off.center)\b", raw_prompt, re.I):
+                composition_balance = "balanced"
+            origins = _origin_rgb_by_name()
+            palette_colors = [origins["gray"], origins["white"]]
+            gradient = "vertical"
 
     # Geometry is created per video from the prompt + seed. Named learned_entities
     # appear only when the prompt cites them (form recipes), never as cloned extras.
@@ -677,13 +697,19 @@ def build_spec_from_instruction(
         except ImportError:
             pass
 
-    # Registry field is the picture. Premade character/room kits are never drawn.
+    # Only pairing clips suppress the scene graph.
     if wants_pure:
         scene_layers = None
         creation_mode = "pure_per_frame" if pure_colors else "blended"
 
     # Match camera to subject motion when the prompt never named a move
-    if camera == DEFAULT_CAMERA and entities:
+    locked_camera = bool(re.search(
+        r"\b(?:fixed|locked|static|stationary) camera\b|\bcamera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)\b",
+        raw_prompt, re.I,
+    )) and not discovery
+    if locked_camera:
+        camera = "static"
+    elif camera == DEFAULT_CAMERA and entities:
         from ..procedural.look import camera_for_subject_motion
         camera = camera_for_subject_motion(entities)
 
@@ -705,10 +731,21 @@ def build_spec_from_instruction(
             "field_named_count": named_n,
             "field_mass_count": _mass_count_for_pool(len(pure_colors), window=window_pairing),
         }
-    instance = {
-        **(instance or {}),
-        "discovery_values": discovery_values,
-    }
+    instance = {**(instance or {}), "generation_mode": generation_mode}
+    if studio:
+        instance["studio_background"] = True
+    if subject_colors:
+        instance["subject_colors"] = subject_colors
+    if discovery:
+        instance["discovery_values"] = discovery_values
+    if solid is not None:
+        creation_mode = "solid"
+        palette_colors = [solid]
+        scene_layers = None
+        shape = "none"
+        camera, locked_camera = "static", True
+        motion_level = motion_std = 0.0
+        sfx_events = []
     if camera_varied and static_frame_pairing:
         camera, camera_varied = "static", False  # a still-frame clip stays framed
     if camera_varied:
@@ -779,9 +816,12 @@ def build_spec_from_instruction(
         pure_sounds=pure_sounds,
         sound_pairing=sound_pairing,
         camera_steadiness=(
-            "locked" if wants_pairing else _resolve_camera_steadiness(instruction, camera, shot)
+            "locked" if wants_pairing or locked_camera else _resolve_camera_steadiness(instruction, camera, shot)
         ),
-        color_temperature=_resolve_color_temperature(instruction, lighting),
+        color_temperature=(
+            "neutral" if studio and lighting == "neutral" and not re.search(r"\b(warm|cold|cool|golden)\b", raw_prompt, re.I)
+            else _resolve_color_temperature(instruction, lighting)
+        ),
         instance=instance,
     )
 
@@ -870,6 +910,52 @@ _HINT_ORIGIN_FAMILIES: dict[str, tuple[str, ...]] = {
     "rain": ("navy", "gray", "teal"),
     "dreamy": ("pink", "purple", "cyan"),
 }
+
+
+def _directed_colors(knowledge: dict[str, Any] | None) -> dict[str, tuple[int, int, int]]:
+    """Resolve exact names from origins, the API index and local registry fallback."""
+    colors = _origin_rgb_by_name()
+    for source in ("color_by_name", "static_colors"):
+        rows = (knowledge or {}).get(source)
+        if not isinstance(rows, dict):
+            continue
+        for key, row in rows.items():
+            if not isinstance(row, dict):
+                continue
+            name = str(key if source == "color_by_name" else row.get("name") or "").strip().lower()
+            if name and name not in colors:
+                try:
+                    rgb = _rgb_from_color_dict(row)
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if rgb is not None:
+                    colors[name] = rgb
+    return colors
+
+
+def _solid_color(prompt: str, colors: dict[str, tuple[int, int, int]]) -> tuple[int, int, int] | None:
+    """Only collapse a whole-frame color request, never a solid-colored subject."""
+    match = re.fullmatch(
+        r"(?:a |an )?(?:solid|uniform|flat) (.+?)(?: frame| screen| background)?"
+        r"(?:[., ]+(?:no motion|still|static))?[.! ]*",
+        " ".join(prompt.lower().split()),
+    )
+    if not match:
+        return None
+    return colors.get(match.group(1))
+
+
+def _subject_color(prompt: str, label: str, colors: dict[str, tuple[int, int, int]]) -> tuple[int, int, int] | None:
+    if not label:
+        return None
+    match = re.search(r"\b" + re.escape(label) + r"\b", prompt.lower())
+    if match:
+        words = prompt[:match.start()].lower().split()
+        for count in range(min(4, len(words)), 0, -1):
+            rgb = colors.get(" ".join(words[-count:]))
+            if rgb is not None:
+                return rgb
+    return None
 
 
 def _origin_rgb_by_name() -> dict[str, tuple[int, int, int]]:

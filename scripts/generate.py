@@ -108,7 +108,7 @@ def main() -> None:
                 instruction = interpret_user_prompt(args.prompt, default_duration=args.duration)
             if spec is None:
                 spec = build_spec_from_instruction(
-                    instruction, knowledge=get_knowledge_for_creation(config)
+                    instruction, knowledge=get_knowledge_for_creation(config), generation_mode="production"
                 )
 
         analysis_dict = extract_from_video(path).to_dict()

@@ -118,3 +118,44 @@ test("mission stats report sound v2 coverage by tier with a seen bitmap; v1 soun
   assert.equal(cov.data.sound_v2.seen_bitmap, undefined);
   assert.ok(cov.data.evidence_tier_policy);
 });
+
+test("sound evidence only moves upward within and across requests, including legacy rows", async () => {
+  const post = async (...items) => {
+    const res = await h.call("POST", "/api/knowledge/discoveries", { static_sound: items });
+    assert.equal(res.status, 201);
+  };
+  const read = async (o) => {
+    const row = await h.db.prepare("SELECT depth_breakdown_json FROM static_sound WHERE sound_key = ?")
+      .bind(soundV2OrdinalToKey(o)).first();
+    return JSON.parse(row.depth_breakdown_json).tier;
+  };
+  const tiers = ["declared", "observed", "verified"];
+  let o = 3000;
+  for (const first of tiers) {
+    for (const second of tiers) {
+      const expected = tiers[Math.max(tiers.indexOf(first), tiers.indexOf(second))];
+      const make = (tier) => cell(o, { evidence_tier: tier });
+      await post(make(first), make(second));
+      assert.equal(await read(o++), expected);
+      await post(make(first));
+      await post(make(second));
+      assert.equal(await read(o++), expected);
+    }
+  }
+  await post(cell(o, { evidence_tier: undefined, depth_breakdown: undefined }),
+             cell(o + 1, { evidence_tier: "unknown" }), cell(o + 2, { evidence_tier: ["verified"] }));
+  assert.equal(await read(o + 2), "declared");
+  assert.equal(await read(o), "declared");
+  assert.equal(await read(o + 1), "declared");
+  const bundle = await bundleModule("src/missionStats.ts");
+  after(() => bundle.cleanup());
+  const mission = bundle.mod;
+  for (const legacy of ["bad-json", '{"tier":"unknown"}', '{}']) {
+    await h.db.prepare("UPDATE static_sound SET depth_breakdown_json = ? WHERE sound_key = ?")
+      .bind(legacy, soundV2OrdinalToKey(o)).run();
+    const coverage = await mission.loadSoundV2Stats({ DB: h.db });
+    assert.ok(!decodeSeenBitmap(coverage.seen_bitmap).has(o));
+    await post(cell(o));
+    assert.equal(await read(o), "observed");
+  }
+});

@@ -187,7 +187,8 @@ def _trajectory_path(
             u = i / n
             t = motion_dur * u
             x = start["x"] + (end["x"] - start["x"]) * u
-            phase = (u * n) % 1.0
+            # Samples alternate between floor and apex. (u * n) was always integral.
+            phase = (i % 2) / 2.0
             y_base = start["y"] + (end["y"] - start["y"]) * u
             y = y_base - 0.25 * (4 * phase * (1 - phase))
             floor = i % 2 == 0

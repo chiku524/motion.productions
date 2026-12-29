@@ -201,6 +201,10 @@ class DiscoverySpool:
         self._known_dirty = True
 
     def _is_bump(self, e: dict[str, Any]) -> bool:
+        # A verified sound promotion is evidence, not a deferrable count bump.
+        item = e.get("item")
+        if e.get("cat") == "static_sound" and isinstance(item, dict) and item.get("evidence_tier") == "verified":
+            return False
         return bool(self.bumps_enabled and e.get("known"))
 
     def _novel_count(self) -> int:
@@ -238,7 +242,18 @@ class DiscoverySpool:
                     cur["delta"] += delta
                     if isinstance(item, dict) and isinstance(cur["item"], dict):
                         fresh = {k: v for k, v in item.items() if k != "count_delta"}
-                        cur["item"] = {**cur["item"], **fresh}
+                        if category == "static_sound" and str(item.get("key", "")).startswith("s2."):
+                            from .evidence import best_tier, normalize_tier
+
+                            def tier(row):
+                                depth = row.get("depth_breakdown") or {}
+                                return normalize_tier(row.get("evidence_tier", depth.get("tier")))
+
+                            old, new = tier(cur["item"]), tier(fresh)
+                            if best_tier(old, new) == new:
+                                cur["item"] = fresh
+                        else:
+                            cur["item"] = {**cur["item"], **fresh}
                 n += 1
             self._trim()
             self._save()

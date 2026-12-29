@@ -57,9 +57,10 @@ class ProceduralVideoGenerator(VideoGenerator):
 
         from ..random_utils import fresh_seed
 
-        # A caller-supplied seed stays reproducible. Otherwise each video draws a new one
-        # so creation stamps values discovery has not stored yet.
+        # Discovery and production both accept a caller-supplied seed.
         seed = int(seed) if seed is not None else fresh_seed()
+        if config is None:
+            config = self._config
         if config:
             out_cfg = config.get("output", {})
             width = out_cfg.get("width", self.width)
@@ -113,6 +114,7 @@ class ProceduralVideoGenerator(VideoGenerator):
         )
         base_spec = build_spec_from_instruction(
             instruction, knowledge=knowledge, creation_seed=seed,
+            generation_mode=(config or {}).get("generation_mode", "production"),
         )
 
         # Optional render overrides from config / HTTP render service
@@ -198,6 +200,14 @@ class ProceduralVideoGenerator(VideoGenerator):
         prev_shot_index = -1
 
         try:
+            # A literal solid frame must bypass grading, camera effects and shot fades.
+            if base_spec.creation_mode == "solid":
+                from .renderer import render_frame
+
+                frame = render_frame(base_spec, 0, width, height)
+                for _ in range(num_frames):
+                    writer.append_data(frame)
+                return output_path
             for i in range(num_frames):
                 t_global = i / fps_val
                 shot_index = 0

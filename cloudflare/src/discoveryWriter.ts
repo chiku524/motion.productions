@@ -76,10 +76,16 @@ export function deltaOf(item: AnyItem | undefined): number {
 const hasKey = (v: unknown): boolean => (typeof v === "string" && v.trim() !== "") || (typeof v === "number" && Number.isFinite(v));
 const hasRgb = (c: AnyItem): boolean => [c?.r, c?.g, c?.b].every((x) => x !== null && x !== "" && Number.isFinite(Number(x)));
 const depthOf = (d: unknown): string | null => (d && typeof d === "object" ? JSON.stringify(d) : null);
-const SOUND_V2_TIERS = ["observed", "verified", "declared"];
-/** v2 cell rows keep the first depth blob; a later "verified" observation upgrades it (same single-row upsert). */
-const SOUND_V2_TIER_UPGRADE =
-  "depth_breakdown_json = CASE WHEN json_extract(excluded.depth_breakdown_json, '$.tier') = 'verified' THEN excluded.depth_breakdown_json ELSE depth_breakdown_json END";
+// Keep evidence monotonic across a request and across requests, using one D1 upsert.
+const SOUND_V2_TIERS = ["declared", "observed", "verified"];
+const SOUND_V2_TIER_UPGRADE = `depth_breakdown_json = CASE
+  WHEN (CASE json_extract(excluded.depth_breakdown_json, '$.tier')
+          WHEN 'verified' THEN 2 WHEN 'observed' THEN 1 ELSE 0 END)
+     > (CASE WHEN json_valid(depth_breakdown_json) THEN
+          CASE json_extract(depth_breakdown_json, '$.tier')
+            WHEN 'verified' THEN 2 WHEN 'observed' THEN 1 ELSE 0 END
+        ELSE 0 END)
+  THEN excluded.depth_breakdown_json ELSE depth_breakdown_json END`;
 const COALESCE_DEPTH = "depth_breakdown_json = COALESCE(excluded.depth_breakdown_json, depth_breakdown_json)";
 
 function plan(items: Planned[], seen: Map<string, Planned>, p: Planned): void {
@@ -87,7 +93,12 @@ function plan(items: Planned[], seen: Map<string, Planned>, p: Planned): void {
   const prev = seen.get(id);
   if (prev) {
     prev.delta += p.delta;
-    // later depth wins, like the old sequential UPDATE
+    if (p.extraUpdate.includes(SOUND_V2_TIER_UPGRADE)) {
+      const rank = (row: Planned) => SOUND_V2_TIERS.indexOf(JSON.parse(String(row.cols.depth_breakdown_json)).tier);
+      if (rank(p) > rank(prev)) prev.cols = p.cols;
+      return;
+    }
+    // later depth wins for other categories
     if (p.cols.depth_breakdown_json != null) prev.cols.depth_breakdown_json = p.cols.depth_breakdown_json;
     if (p.cols.entity_json != null) prev.cols.entity_json = p.cols.entity_json;
     if (p.meta) prev.meta = p.meta;
@@ -263,12 +274,13 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
       let depthJson: string | null = s.depth_breakdown ? JSON.stringify(s.depth_breakdown) : null;
       if (v2) {
         // Same single static_sound upsert as v1 (no extra table, no extra statement); the evidence tier rides in the blob.
-        const tier = String(s.evidence_tier ?? s.depth_breakdown?.tier ?? "observed").toLowerCase();
+        const rawTier = s.evidence_tier ?? s.depth_breakdown?.tier;
+        const tier = typeof rawTier === "string" ? rawTier.trim().toLowerCase() : "declared";
         depthJson = JSON.stringify({
           ...(s.depth_breakdown && typeof s.depth_breakdown === "object" ? s.depth_breakdown : {}),
           space: "sound.L1",
           cell_id: soundV2CellId(key),
-          tier: SOUND_V2_TIERS.includes(tier) ? tier : "observed",
+          tier: SOUND_V2_TIERS.includes(tier) ? tier : "declared",
         });
       }
       plan(planned, seen, {

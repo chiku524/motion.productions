@@ -78,7 +78,7 @@ def process_job(job: dict, api_base: str, config: dict, learn: bool) -> bool:
     duration = float(job.get("duration_seconds") or 6)
     print(f"Processing job {job_id}: {prompt[:50]}... ({duration}s)")
 
-    config = {**config, "api_base": api_base}
+    config = {**config, "api_base": api_base, "generation_mode": "production"}
     generator = ProceduralVideoGenerator(config=config)
     out_dir = Path(config.get("output", {}).get("dir", "output"))
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -133,7 +133,7 @@ def process_job(job: dict, api_base: str, config: dict, learn: bool) -> bool:
                     )
                 if spec is None:
                     knowledge = get_knowledge_for_creation(config, api_base=api_base)
-                    spec = build_spec_from_instruction(instruction, knowledge=knowledge)
+                    spec = build_spec_from_instruction(instruction, knowledge=knowledge, generation_mode="production")
 
             # Interpretation + linguistics registries (same as automate_loop)
             try:

@@ -126,6 +126,9 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
             engine = "procedural"
 
         config = load_config(None)
+        config["generation_mode"] = "production"
+        if os.environ.get("API_BASE"):
+            config["api_base"] = os.environ["API_BASE"].strip().rstrip("/")
         config.setdefault("output", {})
         config.setdefault("render", {})
         config["render"]["engine"] = engine

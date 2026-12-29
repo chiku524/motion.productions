@@ -76,6 +76,7 @@ def main() -> None:
     args = parser.parse_args()
 
     config = load_config(args.config)
+    config["generation_mode"] = "discovery"
     state = load_state(args.state, args.api_base)
     prompts_tried = set(state.get("prompts_tried", [])[-500:])  # Keep last 500
     run_count = state.get("run_count", 0)

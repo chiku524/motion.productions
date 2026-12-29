@@ -34,7 +34,8 @@ def test_record_observed_then_verified_on_reobservation(cfg):
     assert len(r1["payloads"]) == 2
     r2 = V.record_clip_cells([_seg(100)], config=cfg, source_prompt="clip 2")
     assert r2["new"] == 0 and r2["cells"][K.sound_v2_ordinal_to_key(100)] == "verified"
-    assert r2["payloads"] == []  # already synced: a repeat never costs another row
+    assert [p["evidence_tier"] for p in r2["payloads"]] == ["verified"]
+    assert V.record_clip_cells([_seg(100)], config=cfg)["payloads"] == []
     st = V.coverage_stats(cfg)
     assert st["covered"] == 2 and st["by_tier"] == {"observed": 1, "verified": 1}
 
@@ -169,3 +170,32 @@ def test_v1_rows_are_never_dropped_by_the_v2_cap(monkeypatch):
     keys = [r["key"] for c in chunks for r in c.get("static_sound", [])]
     assert all(r["key"] in keys for r in v1)
     assert sum(k.startswith("s2.") for k in keys) <= 6
+
+def test_missing_local_evidence_cannot_verify_a_first_measurement(cfg):
+    data = {"entries": []}
+    row = V._entry({}, data, 100)
+    row["count"] = 7
+    row.pop("evidence_tier")
+    V._save(data, cfg)
+    assert V.coverage_stats(cfg)["covered"] == 0
+    result = V.record_clip_cells([_seg(100)], config=cfg)
+    assert result["payloads"][0]["evidence_tier"] == "observed"
+
+
+@pytest.mark.parametrize("order", [("observed", "verified"), ("verified", "observed")])
+def test_spooled_sound_preserves_strongest_tier_after_restart(tmp_path, order):
+    from src.knowledge.write_buffers import DiscoverySpool
+
+    path = tmp_path / "spool.json"
+    for tier in order:
+        row = {"key": K.sound_v2_ordinal_to_key(100), "evidence_tier": tier, "depth_breakdown": {"tier": tier}}
+        DiscoverySpool(path=path).add({"static_sound": [row]})
+    sent = []
+
+    def post(*args, data, **kwargs):
+        sent.extend(data["static_sound"])
+        return {}
+
+    DiscoverySpool(path=path).flush("https://example.invalid", force=True, poster=post)
+    assert len(sent) == 1 and sent[0]["count_delta"] == 2
+    assert sent[0]["evidence_tier"] == sent[0]["depth_breakdown"]["tier"] == "verified"

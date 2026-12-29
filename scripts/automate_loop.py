@@ -503,6 +503,7 @@ def run() -> None:
     from src.knowledge.lookup import get_knowledge_for_creation
 
     config = load_config(args.config)
+    config["generation_mode"] = "discovery"
     config = {**config, "api_base": args.api_base}
     out_cfg = config.get("output", {})
     generator = ProceduralVideoGenerator(

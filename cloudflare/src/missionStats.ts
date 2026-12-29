@@ -161,7 +161,7 @@ export async function loadSoundV2Stats(env: Env): Promise<SoundV2Stats> {
     for (const r of rows.results || []) {
       const bins = hasSoundV2Prefix(r.sound_key) ? parseSoundV2Key(r.sound_key) : null;
       if (!bins) continue;
-      const tier = r.tier === "verified" ? "verified" : r.tier === "declared" ? "declared" : "observed";
+      const tier = r.tier === "verified" ? "verified" : r.tier === "observed" ? "observed" : "declared";
       by[tier] += 1;
       if (tier !== "declared") ordinals.push(soundV2Ordinal(bins));
     }
