@@ -130,9 +130,9 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
 
 def synth_v2_cells(
     ordinals: list[int], duration_ms: int, *, seed: int = 0, sample_rate: int = 44100, fps: float = 24.0,
-    switch_seconds: float | None = None,
+    switch_seconds: float | list[float] | None = None,
 ):
-    """Mono 16-bit audio split evenly for surveys or at a requested two-cell change.
+    """Mono 16-bit audio split evenly for surveys or at requested changes.
 
     Returns (segment, plans). Frames are 1/fps long so the extractor's per-frame measurement sees them as
     rendered. Surveys budget at least two frames per cell and drop excess targets.
@@ -141,17 +141,25 @@ def synth_v2_cells(
 
     want = round(sample_rate * duration_ms / 1000)
     total = max(1, int(round(duration_ms / 1000.0 * fps)))
-    cells = list(dict.fromkeys(int(o) for o in ordinals))
+    cells = [int(o) for o in ordinals]
     if switch_seconds is None:
-        cells = cells[: max(1, total // 2)]
+        cells = list(dict.fromkeys(cells))[: max(1, total // 2)]
         per, extra = divmod(total, max(1, len(cells)))
         lengths = [per + int(i < extra) for i in range(len(cells))]
     else:
-        if len(cells) != 2:
-            raise ValueError("A timed sound change needs two distinct cells")
-        cut = min(total, max(0, round(switch_seconds * fps)))
-        lengths = [cut, total - cut]
-    plans = [plan_cell(o, sr=sample_rate, fps=fps, seed=seed) for o in cells]
+        switches = switch_seconds if isinstance(switch_seconds, list) else [switch_seconds]
+        if len(cells) != len(switches) + 1 or any(a == b for a, b in zip(cells, cells[1:])):
+            raise ValueError("Each timed change must switch to a different sound cell")
+        if any(not 0 < t < u for t, u in zip(switches, switches[1:] + [float("inf")])):
+            raise ValueError("Sound changes must increase")
+        # Subframe phases can collapse on the encoded grid. Verification
+        # reports insufficient evidence instead of failing the entire mux.
+        edges = [0, *(min(total, round(t * fps)) for t in switches), total]
+        lengths = [b - a for a, b in zip(edges, edges[1:])]
+    # Repeated cues share the deterministic calibration, while each phase
+    # still gets its own noise stream and exact sample interval.
+    calibrated = {o: plan_cell(o, sr=sample_rate, fps=fps, seed=seed) for o in dict.fromkeys(cells)}
+    plans = [calibrated[o].copy() for o in cells]
     chunks: list[np.ndarray] = []
     start = 0
     for pi, p in enumerate(plans):

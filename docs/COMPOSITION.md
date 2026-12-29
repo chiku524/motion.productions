@@ -23,9 +23,13 @@ Try this three-second brief with two available registry names.
 
 > Sound named Glass Chime, then at 1.25 seconds sound named Copper Tone. A red ball moves right, then at 2 seconds a blue box moves left.
 
-The example uses local test aliases for `s2.08-4-0-1-0` and `s2.06-3-0-1-0`. Substitute names from your catalog. The Python planner requires two distinct sound.L1 cells, a comma before “then at” and a time inside the clip. Each sound binding in the preview includes its start time in seconds. The first sound plays from frame zero until the change, rounded to the nearest video frame. The motion timeline runs independently.
+The example uses local test aliases for `s2.08-4-0-1-0` and `s2.06-3-0-1-0`. Substitute names from your catalog. Use a comma before each “then at” and give increasing times inside the clip. The first sound plays from frame zero. Later sounds start on the nearest video frame. The motion timeline runs independently.
 
-This supports one change between continuous sounds. Longer sequences, explicit crossfades and simultaneous layers are outside this grammar. Allow at least four frames on either side for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes).
+Use up to 12 consecutive named sound.L1 cells. Each change must select a different cell. You can return to an earlier sound after another cell plays.
+
+> Sound named Glass Chime, then at 0.6s sound named Copper Tone, then at 1.5s sound named Glass Chime.
+
+Video AI displays each requested start time, including the return. The production planner warns and leaves the sequence unlocked if any cue is ambiguous or unresolved. Allow at least four frames per sound for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes). Crossfades and simultaneous layers remain outside this grammar.
 
 ## Percentage paths
 

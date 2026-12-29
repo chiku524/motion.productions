@@ -169,6 +169,19 @@ def test_only_failed_phase_retries_its_cell():
     assert (row["role"], row["target"]) == ("sound", "43")
 
 
+def test_returning_sound_failure_queues_only_the_returned_cell():
+    labels = [("First", 2015), ("Second", 43), ("First", 2015)]
+    bindings = [{"domain": "sound", "text": name,
+                 "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(ordinal))}
+                for name, ordinal in labels]
+    prompt = "Sound named First, then at 1s sound named Second, then at 2s sound named First."
+    record(prompt, "sound_switch_2", bindings, duration=3)
+    assert not feedback.priorities()
+    record(prompt, "sound_phase_3", bindings, duration=3)
+    row, = feedback.priorities()
+    assert (row["role"], row["target"]) == ("sound", "2015")
+
+
 def test_language_privacy_and_semantic_probe():
     prompt = "A personal request in a wooded glade"
     record(prompt, "unmeasured_prompt", [{"domain": "interpretation", "target": "setting",

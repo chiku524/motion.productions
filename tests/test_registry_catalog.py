@@ -221,7 +221,76 @@ def test_two_sound_cells_have_independent_timing(config, tmp_path, fps):
         assert verify_output(path, prompt, 3, bindings=invalid)["status"] == "unsupported"
 
 
+def test_sound_sequence_limit_has_no_partial_bindings(config):
+    config.pop("api_base")
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    cues = "Sound named Glass Chime"
+    for i in range(1, 13):
+        name = "Copper Tone" if i % 2 else "Glass Chime"
+        cues += f", then at {i}s sound named {name}"
+        if i >= 11:
+            shot = plan.compile_scene_plan("A solid red frame. " + cues + ".", 13, config=config)
+            assert len([b for b in shot.bindings if b["domain"] == "sound"]) == (12 if i == 11 else 0)
+            if i == 12:
+                assert any("12 timed sounds" in w for w in shot.warnings)
+
+
+def test_sound_switch_search_agrees_with_all_short_partitions():
+    from itertools import combinations
+    from src.analysis.verification import _switch_ranges
+
+    rng = np.random.default_rng(42)
+    for count in range(2, 6):
+        for _ in range(10):
+            # Include missed frames and returns to a previous cell.
+            observed = rng.integers(-1, 2, size=10)
+            masks = np.array([observed == i % 2 for i in range(count)])
+            scores = {}
+            for cuts in combinations(range(1, 10), count-1):
+                edges = (0, *cuts, 10)
+                scores[cuts] = sum(m[a:b].sum() for m, a, b in zip(masks, edges, edges[1:]))
+            best = max(scores.values())
+            optima = [cuts for cuts in scores if scores[cuts] == best]
+            assert list(_switch_ranges(masks)) == [(min(col), max(col)) for col in zip(*optima)]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_returning_sound_is_not_a_duplicate_survey_target(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=320, height=192, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = ("A red ball moves right while a blue cube moves left. "
+              "Sound named Glass Chime, then at 0.6s sound named Copper Tone, "
+              "then at 1.5 seconds sound named Glass Chime, then at 2.4s sound named Copper Tone.")
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 3, seed=42)
+    sounds = [b for b in shot.bindings if b["domain"] == "sound"]
+    assert [b["startSeconds"] for b in sounds] == [0, .6, 1.5, 2.4]
+    path = generate_full_video(prompt, 3, generator=gen, config=config, output_path=tmp_path / "sequence.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["motion_timing"]["status"] == "pass"
+    for i, t in enumerate((.6, 1.5, 2.4), 1):
+        assert report["checks"][f"sound_switch_{i}"]["expected"]["frame"] == round(t * fps)
+    altered = [dict(b, startSeconds=0) for b in reversed(sounds)]
+    assert verify_output(path, prompt, 3, bindings=altered)["status"] == "pass"
+    late = verify_output(path, prompt.replace("1.5", "1.7"), 3, bindings=altered)
+    assert [late["checks"][f"sound_switch_{i}"]["status"] for i in (1, 2, 3)] == ["pass", "fail", "pass"]
+    assert verify_output(path, prompt.replace("1.5", "0.62"), 3, bindings=sounds)["status"] == "unsupported"
+    altered[0]["recipe"] = altered[1]["recipe"]
+    assert verify_output(path, prompt, 3, bindings=altered)["status"] == "unsupported"
+
+
 @pytest.mark.parametrize("cues", [CUES.replace("1.25", "3"), CUES.replace("Copper Tone", "Missing"),
+                                  CUES[:-1] + ", then at 1s sound named Glass Chime.",
+                                  CUES[:-1] + ", then at 2s sound named Copper Tone.",
+                                  CUES[:-1] + ", then at 2s sound named Missing.",
                                   CUES.replace("Copper Tone", "Glass Chime")])
 def test_invalid_sound_change_warns_without_partial_lock(config, cues):
     config.pop("api_base")

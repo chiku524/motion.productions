@@ -71,13 +71,17 @@ _SOUND = re.compile(r"\b(?:with (?:the )?)?(?:sound of|audio of|sound named)\s+"
 _HANDOFF = re.compile(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+", re.I)
 
 
-def _sound_pair(prompt):
+def _sound_sequence(prompt):
     cues = list(_SOUND.finditer(prompt))
-    if len(cues) == 2:
-        timing = _HANDOFF.fullmatch(prompt[cues[0].end():cues[1].start()])
-        if timing:
-            return cues, float(timing[1])
-    return None
+    if len(cues) < 2:
+        return None
+    starts = [0.]
+    for current, following in zip(cues, cues[1:]):
+        timing = _HANDOFF.fullmatch(prompt[current.end():following.start()])
+        if not timing:
+            return None
+        starts.append(float(timing[1]))
+    return cues, starts
 
 
 _FIXED = re.compile(
@@ -214,25 +218,28 @@ def _direct_audio(plan: ScenePlan) -> None:
                               "span": list(silent.span()) if silent else None, "locked": True})
         return
     # Only explicit sound phrases select a named bed. Descriptive prose stays with the interpreter.
-    pair = _sound_pair(plan.prompt)
-    if pair:
-        cues, boundary = pair
+    sequence = _sound_sequence(plan.prompt)
+    if sequence:
+        cues, starts = sequence
+        if len(cues) > 12 or any(a >= b for a, b in zip(starts, starts[1:] + [plan.duration])):
+            plan.warnings.append("Use up to 12 timed sounds with increasing start times inside the clip.")
+            return
         hits = [[h for h in plan.resolutions if h["domain"] == "sound" and h["confidence"]
                  and h["span"] == list(cue.span(1)) and h["recipe"].get("space") == "sound.L1"]
                 for cue in cues]
-        if (not 0 < boundary < plan.duration or any(len(group) != 1 for group in hits)
-                or hits[0][0]["key"] == hits[1][0]["key"]):
-            plan.warnings.append("A timed sound change needs two distinct sound.L1 cells and a time inside the clip.")
+        if (any(len(group) != 1 for group in hits)
+                or any(a[0]["key"] == b[0]["key"] for a, b in zip(hits, hits[1:]))):
+            plan.warnings.append("Each timed sound change must resolve to a different sound.L1 cell.")
             return
         spec.pure_sounds = []
         spec.sound_pairing = "sequence"
-        for group, start in zip(hits, (0., boundary)):
+        for group, start in zip(hits, starts):
             hit = group[0]
             spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
             plan.bindings.append({**hit, "startSeconds": start, "locked": True})
         return
     if len(list(_SOUND.finditer(plan.prompt))) > 1:
-        plan.warnings.append("Use two explicit sound names separated by ', then at N seconds '.")
+        plan.warnings.append("Separate explicit sound names with ', then at N seconds '.")
         return
     match = _SOUND.search(plan.prompt)
     if not match:
@@ -277,10 +284,10 @@ def compile_scene_plan(
                 warnings.append(f"Unresolved or ambiguous {hit['domain']}: {hit['text']}")
         knowledge["_resolutions"] = matches
         # Camera and soundtrack directions are controls, not additional visible objects.
-        pair = _sound_pair(prompt)
-        if pair:
-            cues, _ = pair
-            start, end = cues[0].start(), cues[1].end()
+        sequence = _sound_sequence(prompt)
+        if sequence:
+            cues, _ = sequence
+            start, end = cues[0].start(), cues[-1].end()
             # The audio change must not create a new visual beat. Preserve registry offsets.
             motion_prompt = visual = prompt[:start] + " " * (end - start) + prompt[end:]
         for directive in (_FIXED, _SILENCE, _SOUND):

@@ -125,7 +125,11 @@ The mixer reads the encoded video's average frame rate for named sound synthesis
 
 ## Timed sound changes
 
-For [two named sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested time from the brief. It uses the bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. The verifier scores every possible switch by counting first-cell matches before it and second-cell matches after it. All equally good switch positions must lie within one frame of the requested change. An ambiguous transition can fail even when both phases pass.
+For [two to twelve consecutive sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested times from the brief. It uses bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. A repeated name must resolve consistently.
+
+The verifier searches for the ordered changes that maximize the total number of frames matching all five bins. It computes forward and backward scores to find the earliest and latest optimal position for each change without consulting requested times. Every equally good position must lie within one frame of the requested change. Ambiguous transitions can fail even when all phases pass. A single change retains the `sound_switch` check. Longer sequences report `sound_switch_1`, `sound_switch_2` and so on in playback order.
+
+A three-second 720p studio render at 24 fps used Glass Chime, Copper Tone, Amber Ring (`s2.07-3-0-1-0`) and Glass Chime again. All 72 decoded frames matched their intended cells. The unique optimal changes landed at frames 14, 36 and 58. Rescoring the unchanged file with the middle change moved from 1.5 to 1.7 seconds failed only that switch, observed at frame 36 against requested frame 41. Regression tests also compare the search with exhaustive enumeration on short sequences with missing observations and repeated cells.
 
 In a three-second 720p studio render at 24 fps, all 72 decoded frames matched their requested cells. The unique best sound change was frame 30. The ball stopped at frame 48 and the box began moving at frame 49. Procedural tests at 24 and 30 fps reject swapped names and a change requested 0.25 seconds late. Reordering the bindings and changing their recorded start times leaves the measurements unchanged. These checks cannot establish perceived timbre, naturalness or exact subframe timing.
 

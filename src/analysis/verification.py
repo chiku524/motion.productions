@@ -109,7 +109,8 @@ def _requirements(prompt, bindings):
         return found
 
     cue = r"(?:sound named|sound of|audio of)\s+"
-    if len(re.findall(r"\b" + cue, text)) > 1:
+    cue_count = len(re.findall(r"\b" + cue, text))
+    if cue_count > 1:
         aliases = {}
         for binding in bindings:
             recipe = binding.get("recipe") or {}
@@ -117,12 +118,20 @@ def _requirements(prompt, bindings):
             if label and binding.get("domain") == "sound" and recipe.get("space") == "sound.L1":
                 aliases.setdefault(label, []).append(recipe["bins"])
         names = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-        pair = take(rf"{cue}({names})\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
-                    rf"(?:with (?:the )?)?{cue}({names})") if names else None
-        if (pair and len(aliases[pair[1]]) == len(aliases[pair[3]]) == 1
-                and aliases[pair[1]] != aliases[pair[3]]):
-            wants["sound_pair"] = [aliases[pair[1]][0], aliases[pair[3]][0]]
-            wants["sound_time"] = float(pair[2])
+        cues = list(re.finditer(rf"\b{cue}({names})(?!\w)", text)) if names and cue_count <= 12 else []
+        labels = [m[1] for m in cues]
+        changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+(?:with (?:the )?)?",
+                                text[a.end():b.start()]) for a, b in zip(cues, cues[1:])]
+        # A returning label can have multiple bindings. Only accept a
+        # consistent recipe and never infer order or timing from the plan.
+        cells = [aliases[label][0] for label in labels]
+        if (len(cues) == cue_count and all(changes)
+                and all(len(aliases[k]) <= labels.count(k) and all(v == aliases[k][0] for v in aliases[k])
+                        for k in set(labels))
+                and all(a != b for a, b in zip(cells, cells[1:]))):
+            wants["sound_cells"] = cells
+            wants["sound_times"] = [float(m[1]) for m in changes]
+            text = text[:cues[0].start()] + " " + text[cues[-1].end():]
         else:
             unsupported.append("sound_sequence")
     elif take(r"sound named|sound of|audio of"):
@@ -697,28 +706,49 @@ def _measured_bins(samples, fps, frames):
     return np.asarray(measured)
 
 
+def _prefix_scores(masks):
+    """Best joint hits for each prefix, assigning at least one frame to each phase."""
+    scores = np.full((len(masks)+1, masks.shape[1]+1), -np.inf)
+    scores[0, 0] = 0
+    for i, matches in enumerate(masks):
+        counts = np.r_[0, np.cumsum(matches)]
+        # A phase from j to k adds counts[k] - counts[j]. Keep the best
+        # earlier split as k advances so the search is linear per phase.
+        scores[i+1, 1:] = counts[1:] + np.maximum.accumulate((scores[i] - counts)[:-1])
+    return scores
+
+
+def _switch_ranges(masks):
+    """All optimal boundaries in order, with no requested timestamps as input."""
+    forward = _prefix_scores(masks)
+    backward = _prefix_scores(masks[::-1, ::-1])[::-1, ::-1]
+    for i in range(1, len(masks)):
+        candidates = np.flatnonzero(forward[i] + backward[i] == forward[-1, -1])
+        yield int(candidates[0]), int(candidates[-1])
+
+
 def _sound_sequence(measured, fps, wants, check):
-    time = wants["sound_time"]
-    if not 0 < time < len(measured) / fps:
+    times = [0., *wants["sound_times"], len(measured) / fps]
+    if any(a >= b for a, b in zip(times, times[1:])):
         check("sound_sequence", None)
         return
-    cut = round(time * fps)
-    if min(cut, len(measured) - cut) < 4:
-        check("sound_sequence", None, cut, "at least four frames per sound")
+    edges = [round(t * fps) for t in times]
+    if min(np.diff(edges)) < 4:
+        check("sound_sequence", None, edges, "at least four frames per sound")
         return
     masks = []
-    for i, (bins, start, end) in enumerate(zip(wants["sound_pair"], (0, cut), (cut, len(measured)))):
+    for i, (bins, start, end) in enumerate(zip(wants["sound_cells"], edges, edges[1:])):
         match = (measured == [bins[key] for key in SOUND_V2_FIELDS]).all(axis=1)
         masks.append(match)
         windows = np.array_split(match[start:end], max(1, round((end - start) / fps)))
         lowest = min(float(w.mean()) for w in windows)
         check(f"sound_phase_{i+1}", lowest > .5, round(lowest, 3),
               "all five bins in > 50% of each roughly one-second window in this phase")
-    # Find the change independently by minimizing total mismatches on either side.
-    scores = np.cumsum(masks[0].astype(int) - masks[1].astype(int))
-    candidates = np.flatnonzero(scores == scores.max()) + 1
-    check("sound_switch", bool(np.max(np.abs(candidates - cut)) <= 1),
-          [int(candidates[0]), int(candidates[-1])], {"frame": cut, "tolerance": 1})
+    for i, (low, high) in enumerate(_switch_ranges(np.asarray(masks)), 1):
+        key = "sound_switch" if len(masks) == 2 else f"sound_switch_{i}"
+        cut = edges[i]
+        check(key, low >= cut - 1 and high <= cut + 1,
+              [low, high], {"frame": cut, "tolerance": 1})
 
 
 def _acoustics(samples, fps, frames, bins, check):
@@ -868,7 +898,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("silence", peak <= 1, int(peak), "peak <= 1")
     if "acoustics" in wants:
         _acoustics(samples, fps, frames, wants["acoustics"], check)
-    if "sound_pair" in wants:
+    if "sound_cells" in wants:
         _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
