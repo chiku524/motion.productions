@@ -18,6 +18,21 @@ from src.procedural.generator import ProceduralVideoGenerator
 BRIEF = "A red ball bounces twice to the right with progressively quieter impact sounds. Fixed camera."
 
 
+def test_weakest_window_matches_direct_scan():
+    from src.analysis.verification import _weakest_window
+
+    rng = np.random.default_rng(42)
+    for frames, fps in [(6, 24), (41, 24), (73, 29.97), (232, 60)]:
+        for count in (frames, frames-1):
+            matches = rng.random(count) > .33
+            groups = np.array_split(matches, max(1, round(frames / fps)))
+            width = min(count, round(fps))
+            groups.extend(matches[i:i+width] for i in range(count-width+1))
+            start, hits, size = _weakest_window(matches, fps, frames)
+            assert hits == matches[start:start+size].sum()
+            assert hits / size == min(group.mean() for group in groups)
+
+
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False):
     frames = []
@@ -312,7 +327,7 @@ def test_decoded_starfield_alias_preserves_independent_motion(tmp_path, domain):
     assert verify_output(path, "Space and rain.", 1)["status"] == "unsupported"
 
 
-@pytest.mark.parametrize("mode", ["steady", "flicker", "cluster", "dropout", "blank"])
+@pytest.mark.parametrize("mode", ["steady", "flicker", "cluster", "dropout", "boundary", "blank"])
 def test_starfield_requires_distributed_persistent_lights_in_each_window(tmp_path, mode):
     # Independent synthetic point sources with no access to rendering code.
     rng = np.random.default_rng(123)
@@ -324,7 +339,8 @@ def test_starfield_requires_distributed_persistent_lights_in_each_window(tmp_pat
             for y, x in rng.integers(5, limit, size=(70, 2)):
                 field[y-1:y+2, x-1:x+2] = 65
                 field[y, x] = rng.integers(120, 250)
-        frames.append(np.zeros_like(field) if mode == "blank" or (mode == "dropout" and i >= 24) else field)
+        missing = mode == "blank" or (mode == "dropout" and i >= 24) or (mode == "boundary" and 18 <= i < 30)
+        frames.append(np.zeros_like(field) if missing else field)
     path = tmp_path / "lights.mp4"
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", "256x144", "-framerate", "24", "-i", "-", "-f", "lavfi", "-i",

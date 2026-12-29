@@ -5,7 +5,7 @@ The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer l
 | Worker | Use of feedback | Independent outcome |
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
-| Sound | One slot per v2 survey can target a failed sound cell or a missed one-second window. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
+| Sound | One slot per v2 survey can target a failed sound cell or a missed [sliding window](OUTPUT_VERIFICATION.md#continuity-across-window-boundaries) within a sound phase. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
 | Balanced | At most once every eight loop iterations run one two-second 256×144 motion, weather or audio probe. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
 | Interpret | Prioritize pending or backfill prompts matching a local fingerprint. Substitute one controlled setting or theme test into an existing generated language batch. | Retire processed priorities and check the resulting instruction against the selected primitive. |
 

@@ -143,15 +143,23 @@ When a ball passes in front of a box, the corners can stay visible throughout. U
 
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
 
+## Continuity across window boundaries
+
+For named sounds, precipitation and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.
+
+In a 24 fps H.264 clip, blanking frames 18–29 left 70.8% and 73.9% of the two original starfield comparison groups intact. The sliding check failed with 11 of 24 comparisons passing. Brief interruptions can still pass if each window meets the threshold.
+
 ## Named sound continuity
 
-The verifier splits decoded audio at rounded sample offsets for each video frame. The existing `sound_cell` score covers the entire clip. The additional `sound_window` check divides the sequence into equal groups, using the nearest whole number of seconds and at least one group. It reports the weakest group's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and a constant frame rate. Short dropouts and losses split across two groups can still pass.
+The verifier splits decoded audio at rounded sample offsets for each video frame. The `sound_cell` score covers the entire clip. The `sound_window` check reports the weakest window's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and a constant frame rate.
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
 ## Timed sound changes
 
 For [two to twelve consecutive sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested times from the brief. It uses bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. A repeated name must resolve consistently.
+
+In a three-second 24 fps delivery, Glass Chime played for two seconds followed by Copper Tone. All 72 frames matched. Applying an AAC mute from 0.65 to 1.35 seconds left 15 of 24 matches in each of the first two seconds. The sliding check failed the first phase with 6 of 24 matches starting at frame 9. The second phase still passed, and the measured change remained at frame 48.
 
 The verifier searches for the ordered changes that maximize the total number of frames matching all five bins. It computes forward and backward scores to find the earliest and latest optimal position for each change without consulting requested times. Every equally good position must lie within one frame of the requested change. Ambiguous transitions can fail even when all phases pass. A single change retains the `sound_switch` check. Longer sequences report `sound_switch_1`, `sound_switch_2` and so on in playback order.
 

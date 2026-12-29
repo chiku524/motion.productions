@@ -329,3 +329,36 @@ def test_named_sound_must_survive_each_second(config, tmp_path, fps):
     assert checks["sound_window"]["status"] == "fail"
     assert checks["sound_window"]["observed"]["startFrame"] == fps
     assert result["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("sequence", [False, True])
+def test_loss_straddling_sound_windows(config, tmp_path, sequence):
+    from src.analysis.verification import _audio, _measured_bins, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=24)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = CUES.replace("1.25", "2") if sequence else "Sound named Glass Chime."
+    generator = ProceduralVideoGenerator(config=config)
+    shot = generator.prepare(prompt, 3, seed=42)
+    path = generate_full_video(prompt, 3, generator=generator, config=config, output_path=tmp_path / "full.mp4")
+    assert generator.last_verification["status"] == "pass"
+    muted = tmp_path / "boundary.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy",
+                    "-af", "volume=0:enable='between(t,0.65,1.35)'", "-c:a", "aac", "-b:a", "192k", str(muted)],
+                   check=True)
+    measured = _measured_bins(_audio(muted)[0], 24, 48)
+    matches = (measured == [8, 4, 0, 1, 0]).all(axis=1)
+    assert matches[:24].mean() > .5 and matches[24:].mean() > .5
+    checks = verify_output(muted, prompt, 3, bindings=shot.bindings)["checks"]
+    if sequence:
+        assert checks["sound_phase_1"]["status"] == "fail"
+        assert checks["sound_phase_2"]["status"] == checks["sound_switch"]["status"] == "pass"
+    else:
+        assert checks["sound_cell"]["status"] == "pass"
+        assert checks["sound_window"]["status"] == "fail"
+        assert 0 < checks["sound_window"]["observed"]["startFrame"] < 24

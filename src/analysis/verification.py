@@ -828,6 +828,25 @@ def _switch_ranges(masks):
         yield int(candidates[0]), int(candidates[-1])
 
 
+def _weakest_window(matches, fps, frames):
+    """Keep the original balanced groups and catch losses across their boundaries."""
+    counts = np.r_[0, np.cumsum(matches, dtype=np.int64)]
+    groups = max(1, round(frames / fps))
+    size, extra = divmod(len(matches), groups)
+    indices = np.arange(groups + 1)
+    edges = indices * size + np.minimum(indices, extra)
+    fractions = np.diff(counts[edges]) / np.diff(edges)
+    worst = int(fractions.argmin())
+    start, end = map(int, edges[worst:worst+2])
+    # Prefix sums test every start frame without materializing a window matrix.
+    width = min(len(matches), round(fps))
+    hits = counts[width:] - counts[:-width]
+    offset = int(hits.argmin())
+    if hits[offset] / width < fractions[worst]:
+        start, end = offset, offset + width
+    return start, int(counts[end] - counts[start]), end - start
+
+
 def _sound_sequence(measured, fps, wants, check):
     times = [0., *wants["sound_times"], len(measured) / fps]
     if any(a >= b for a, b in zip(times, times[1:])):
@@ -841,8 +860,8 @@ def _sound_sequence(measured, fps, wants, check):
     for i, (bins, start, end) in enumerate(zip(wants["sound_cells"], edges, edges[1:])):
         match = (measured == [bins[key] for key in SOUND_V2_FIELDS]).all(axis=1)
         masks.append(match)
-        windows = np.array_split(match[start:end], max(1, round((end - start) / fps)))
-        lowest = min(float(w.mean()) for w in windows)
+        _, hits, length = _weakest_window(match[start:end], fps, end - start)
+        lowest = hits / length
         check(f"sound_phase_{i+1}", lowest > .5, round(lowest, 3),
               "all five bins in > 50% of each roughly one-second window in this phase")
     for i, (low, high) in enumerate(_switch_ranges(np.asarray(masks)), 1):
@@ -862,11 +881,9 @@ def _acoustics(samples, fps, frames, bins, check):
     fraction = float(joint.mean())
     check("sound_cell", fraction > .5, round(fraction, 3), "all five bins in > 50% of frames")
     # Keep the whole-clip score for comparison, but expose local dropouts.
-    windows = np.array_split(joint, max(1, round(frames / fps)))
-    worst = min(range(len(windows)), key=lambda i: windows[i].mean())
-    window = windows[worst]
-    check("sound_window", bool(window.mean() > .5),
-          {"startFrame": sum(map(len, windows[:worst])), "matches": int(window.sum()), "frames": len(window)},
+    start, hits, length = _weakest_window(joint, fps, frames)
+    check("sound_window", hits / length > .5,
+          {"startFrame": start, "matches": hits, "frames": length},
           "all five bins in > 50% of frames in each roughly one-second window")
 
 
@@ -970,7 +987,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         evidence = "persistent point lights" if stars else "falling particles"
         windows = max(1, round(frames / fps))
         if len(setting_pairs) >= max(5, windows):
-            lowest = min(float(window.mean()) for window in np.array_split(setting_pairs, windows))
+            _, hits, length = _weakest_window(setting_pairs, fps, frames)
+            lowest = hits / length
             check(key, lowest >= .6, round(lowest, 3),
                   evidence + " in >= 60% of comparisons in each roughly one-second window")
         else:
