@@ -119,7 +119,7 @@ def test_missing_audio_is_not_silence(delivery, tmp_path):
     assert verify_output(muted, "Silent.", 2)["checks"]["audio_decode"]["status"] == "fail"
 
 
-@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="renderer needs system FFmpeg")
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs FFmpeg tools")
 def test_renderer_returns_measured_report_for_same_plan(tmp_path, monkeypatch):
     monkeypatch.delenv("API_BASE", raising=False)
     monkeypatch.setenv("MOTION_API_SECRET", "test-only")
@@ -145,6 +145,8 @@ def test_renderer_returns_measured_report_for_same_plan(tmp_path, monkeypatch):
 
 def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):
     from src.analysis import verification
+    # This is a routing test. It must also run in a Python-only installation.
+    monkeypatch.setattr("src.pipeline._add_audio", lambda path, *a, **kw: path)
     monkeypatch.setattr(verification, "verify_render", lambda *a: pytest.fail("verified discovery"))
     config = {"generation_mode": "discovery", "output": {"dir": str(tmp_path), "width": 128,
                                                           "height": 96, "fps": 12}}
