@@ -46,6 +46,7 @@ class ScenePlan:
             "durationSeconds": self.duration, "seed": self.seed, "engine": spec.render_engine,
             "mode": spec.instance["generation_mode"], "composition": spec.creation_mode,
             "registryVersion": "motion.bindings.v1",
+            "studio": spec.instance.get("studio"),
             "resolutions": self.resolutions, "bindings": self.bindings, "warnings": self.warnings,
             "shots": [asdict(shot) for shot in self.script.shots],
             "subjects": layers, "actions": spec.instance.get("actions", []),
@@ -236,12 +237,19 @@ def compile_scene_plan(
         for directive in (_FIXED, _SILENCE, _SOUND):
             visual = directive.sub(" ", visual)
         visual = _BOUNCES.sub("bounces", visual)
+        if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
+            from ..photoreal.studio import geometry_prompt
+            visual = geometry_prompt(visual)
         visual = visual.strip(" .,!;") or prompt
     parsed = _parser_text(visual, matches) if matches else visual
     instruction = interpret_user_prompt(parsed, default_duration=duration,
                                         linguistic_registry=linguistic, knowledge=knowledge)
     if mode == "production":
         instruction.raw_prompt = visual.lower()
+        if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
+            adjectives = {hit["text"].lower() for hit in matches if hit["domain"] == "color"}
+            instruction.entities = [e for e in instruction.entities or []
+                                    if e.get("kind") != "composed" or e.get("label") not in adjectives]
         _apply_language(instruction, [m for m in matches if m["text"].lower() in visual.lower()], warnings)
         instruction.duration_seconds = duration
         travel = _TRAVEL.search(prompt)
@@ -308,7 +316,9 @@ def compile_scene_plan(
         _direct_audio(plan)
         _language_bindings(plan)
         if spec.render_engine in ("photoreal", "realistic"):
-            plan.warnings.append("This engine uses procedural grading. Photoreal footage is not available here.")
+            from ..photoreal.studio import prepare
+            if not prepare(plan):
+                plan.warnings.append("The studio cannot represent this scene. Using enhanced procedural grading.")
         if any(layer.get("kind") == "composed" for layer in spec.scene_layers or []):
             plan.warnings.append("Some subjects use approximate geometry. Their identity is unverified.")
     return plan

@@ -12,6 +12,18 @@ Video generation software that can utilize any aspect within the movie industry 
 
 **Destination:** A **photoreal engine** on that same registry-backed foundation (today’s path is procedural).
 
+## Registry-first milestones
+
+| Milestone | Available on main | Remaining scope |
+| --- | --- | --- |
+| P2.1–2.2 | [Four-registry resolution and descriptive names](REGISTRY_LOOKUP.md) | Scale the cold index and expand language coverage. |
+| P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) | Broader actor and semantic measurement, including held-out complex scenes. |
+| P2.4 | [Desktop discovery priorities](DISCOVERY_FEEDBACK.md) | Track how often later production deliveries improve after local probes. |
+| P3 | [Directed groups](COMPOSITION.md) with shared timing and interactions | General actors, occlusions, paths, explicit identity references and more interactions. |
+| P4 | [Analytic studio](STUDIO.md) for spheres and boxes | Detailed geometry, environments, physically based transport, character motion and general photoreal video. |
+
+Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.
+
 ---
 
 ## Phase 1: Expand Visual Vocabulary

@@ -1,0 +1,218 @@
+"""Analytic studio geometry in linear light. Screen coordinates use the shared shot clock."""
+from __future__ import annotations
+
+from functools import lru_cache
+import re
+
+import numpy as np
+
+from ..creation.scene_graph import sample_layer_at
+
+# Orthographic camera pitched down 14 degrees from horizontal.
+SIN = .2419219
+COS = .9702957
+_MATERIAL = re.compile(r"\b(matte|glossy|polished|metallic|metal|satin|ceramic|rubber)\b", re.I)
+_LIGHT = re.compile(r"\b(?:(?:warm|cool|soft|hard) )?light(?:ing)? from (?:the )?(left|right)\b", re.I)
+_ROUGHNESS = re.compile(r"\broughness\s*(?:=|of)?\s*(0(?:\.\d+)?|1(?:\.0+)?)(?!\d|\.\d)", re.I)
+_FINISH = {"glossy": .16, "polished": .10, "metal": .22, "metallic": .22,
+           "matte": .82, "rubber": .68, "satin": .44, "ceramic": .29}
+
+
+def geometry_prompt(prompt):
+    for pattern in (_LIGHT, _MATERIAL, _ROUGHNESS):
+        prompt = pattern.sub(" ", prompt)
+    prompt = re.sub(r"\b(?:rolls?|slides?|moves?|travels?)\s+(?=(?:to |from )?(?:the )?(?:left|right)\b)",
+                    "", prompt, flags=re.I)
+    return " ".join(prompt.split())
+
+
+def prepare(plan):
+    """Choose this backend only when all foreground geometry is representable."""
+    spec = plan.spec
+    layers = spec.scene_layers or []
+    if spec.setting or not layers or spec.creation_mode != "blended" or spec.text_overlay:
+        return False
+    if not re.search(r"\b(ball|sphere|circle|cube|box|block|square)\b", plan.prompt, re.I):
+        return False
+    if spec.camera_motion not in ("static", "tracking"):
+        return False
+    if len(layers) == 1 and layers[0]["kind"] == "composed" and re.search(
+            r"\b(?:cube|block|box|square)\b", plan.prompt, re.I):
+        layers[0]["kind"] = "rect"
+    if any(layer["kind"] not in ("circle", "rect") for layer in layers):
+        return False
+    material = _MATERIAL.search(plan.prompt)
+    finish = material[0].lower() if material else "ceramic"
+    roughness = _FINISH[finish]
+    override = _ROUGHNESS.search(plan.prompt)
+    light = _LIGHT.search(plan.prompt)
+    bind = spec.instance.get("photoreal_bind", {})
+    recipe = {
+        "backend": "analytic-studio.v1", "material": finish,
+        "roughness": float(override[1]) if override else roughness,
+        "metalness": .94 if finish in ("metallic", "metal") else .02,
+        "keySide": light[1].lower() if light else "left",
+        "lighting": bind.get("lighting") or spec.lighting_preset,
+        "warmth": 1 if re.search(r"\bwarm\b", plan.prompt, re.I) else
+                  -1 if re.search(r"\bcool\b", plan.prompt, re.I) else 0,
+        "lightSize": .15 if re.search(r"\bhard light", plan.prompt, re.I) else .54,
+    }
+    spec.instance["studio"] = recipe
+    recipe["surfaces"] = {}
+    for binding in plan.bindings:
+        if binding["domain"] != "color" or not binding.get("span"):
+            continue
+        prefix = plan.prompt[:binding["span"][0]].rstrip()
+        local = next((m for m in _MATERIAL.finditer(prefix) if m.end() == len(prefix)), None)
+        if local:
+            name = local[0].lower()
+            recipe["surfaces"][binding["target"]] = {
+                "material": name, "metalness": .94 if name in ("metal", "metallic") else .02,
+                "roughness": float(override[1]) if override else _FINISH[name],
+            }
+    if len(layers) > 1 and recipe["surfaces"]:
+        recipe.update(material="ceramic", metalness=.02, roughness=float(override[1]) if override else .29)
+    for key, match in (("roughness", override), ("material", material), ("keySide", light)):
+        if match and (key != "material" or not recipe["surfaces"]):
+            plan.bindings.append(dict(domain="appearance", key=key, value=recipe[key],
+                                      source="instruction", span=list(match.span()), locked=True))
+    for target, surface in recipe["surfaces"].items():
+        plan.bindings.append(dict(domain="appearance", key="material", target=target,
+                                  value=surface["material"], source="instruction", locked=True))
+    return True
+
+
+@lru_cache(maxsize=2)
+def _floor(width, height, side, warmth, lighting, seed):
+    """Stable fine grain in a matte studio sweep. No independent per-frame noise."""
+    y, x = np.mgrid[:height, :width].astype(np.float32)
+    y, x = y / height, x / width
+    key = np.exp(-((x - (.5 + side * .33))**2 * 2.8 + (y - .43)**2 * 3.9))
+    vignette = (x - .5)**2 + .7 * (y - .5)**2
+    gradient = .13 + .24 * key + .14 * y - .18 * vignette
+    if lighting in ("noir", "moody"):
+        gradient *= .33
+    rng = np.random.default_rng(int(seed) % (2**32))
+    grain = rng.standard_normal((height, width), dtype=np.float32)
+    gradient += grain * (.001 + .003 * y)
+    tint = np.array([.91 + .12 * warmth, .95, 1.04 - .15 * warmth], np.float32)
+    return np.maximum(.006, gradient[..., None] * tint)
+
+
+def _shadow(frame, x, y, radius, lift, color, side, softness):
+    h, w = frame.shape[:2]
+    left, right = max(0, int(x-5*radius)), min(w, int(x+5*radius)+1)
+    top, bottom = max(0, int(y-2*radius)), min(h, int(y+4*radius)+1)
+    if left >= right or top >= bottom:
+        return
+    yy, xx = np.ogrid[top:bottom, left:right]
+    dx, dy = (xx.astype(np.float32)-x)/radius, (yy.astype(np.float32)-y)/radius
+    gap = max(0., lift / radius)
+    spread = 1 + gap * softness
+    contact = np.exp(-2.6 * (dx*dx + (dy / .21)**2) - 4 * gap)
+    offset = side * .76 * (1 + gap)
+    cast = np.exp(-((dx + offset)**2 + ((dy + .1 * (1 + gap)) / (.19 + softness * .43))**2)
+                  / spread**2) / spread
+    area = frame[top:bottom, left:right]
+    area *= (1 - .56 * cast - .75 * contact).clip(.045, 1)[..., None]
+    # Diffuse color bleed and a blurred floor reflection, attenuated by separation.
+    reflection = np.exp(-1.6 * dx**2 - (dy - .64)**2 * .91 - 1.7 * gap)
+    area += (.13 * reflection[..., None]) * (color - area)
+
+
+def _geometry(u, v, kind, radius):
+    """Intersect parallel view rays with a unit sphere or a rotated unit box."""
+    if kind == "circle":
+        rr = u*u + v*v
+        z = np.sqrt(np.maximum(0., 1 - rr))
+        alpha = np.clip((1 - np.sqrt(rr)) * radius + .5, 0., 1.)
+        return u + np.zeros_like(z), v + np.zeros_like(z), z, alpha
+    # Slab intersection. The three columns describe the box axes in camera space.
+    a = .31
+    c, s = np.cos(a), np.sin(a)
+    axes = np.array([[c, SIN*s, -COS*s], [0, COS, SIN], [s, -SIN*c, COS*c]], np.float32)
+    near, far = [], []
+    for ax, ay, az in axes:
+        center = -(u * ax + v * ay) / az
+        near.append(center - 1 / abs(az))
+        far.append(center + 1 / abs(az))
+    depth = np.minimum.reduce(far)
+    alpha = np.clip((depth - np.maximum.reduce(near)) * radius * .23 + .5, 0., 1.)
+    # Vary the normal over the bevel where the two nearest faces meet.
+    weights = np.exp(-np.minimum((np.array(far) - depth) * 12, 60))
+    weights /= np.maximum(1e-6, np.sqrt((weights**2).sum(0)))
+    normals = np.einsum("ijk,il->jkl", weights, axes * np.sign(axes[:, 2:]))
+    return normals[..., 0], normals[..., 1], normals[..., 2], alpha
+
+
+def _shade(nx, ny, nz, color, recipe, side, warmth, phase):
+    """GGX key light, broad sky and ground fill, and reflected area lights."""
+    rough = max(.06, recipe["roughness"])
+    metal = recipe["metalness"]
+    soft = recipe["lightSize"]
+    light = np.array([side * .68, .88, .61], np.float32)
+    light /= np.linalg.norm(light)
+    half = light + np.array([0., 0., 1.], np.float32)
+    half /= np.linalg.norm(half)
+    nl = np.maximum(0., nx * light[0] + ny * light[1] + nz * light[2])
+    nh = np.clip(nx * half[0] + ny * half[1] + nz * half[2], 0., 1.)
+    nv = np.maximum(nz, .001)
+    f0 = .04 * (1 - metal) + metal * color
+    alpha2 = max(.001, rough**4 + .035 * soft**2)
+    distribution = alpha2 / (np.pi * (nh*nh * (alpha2 - 1) + 1)**2)
+    k = (rough+1)**2 / 8
+    visibility = .25 / ((nv * (1-k) + k) * (nl * (1-k) + k))
+    key = np.array([1 + .18*warmth, .98, 1 - .23*warmth], np.float32)
+    diffuse = (.19 + .18 * ny + .77 * nl + .12 * np.maximum(0., -side * nx))
+    diffuse *= np.clip(1 + .54 * np.minimum(ny + .38, 0.), .45, 1.)
+    result = diffuse[..., None] * color * (1-metal) * key
+    result += (nl * distribution * visibility)[..., None] * f0 * key * 1.45
+    # Reflected studio panels. Rougher surfaces broaden the highlights.
+    rx, ry, rz = 2 * nx * nz, 2 * ny * nz, 2 * nz * nz - 1
+    blur = .025 + rough**2 * .48
+    panel = np.clip(.5 + (.23 - np.abs(rx - side*.63)) / blur, 0., 1.) * np.clip(
+        .5 + (.33 - np.abs(ry - .51)) / blur, 0., 1.) * np.clip(rz * 5, 0., 1.)
+    strip = np.exp(-((rx + side*.76)**2 / (.002 + blur**2) + (ry - .32)**2 * 3))
+    env = (.045 + .31 * (ry+1) + (panel * 3.1 + strip * 1.85) * (1-rough)**2)
+    fresnel = f0 + (1-f0) * (1 - nv[..., None])**5
+    result += env[..., None] * fresnel * np.clip(2.1 * (ny + 1.03), .04, 1.)[..., None]
+    # Surface texture rotates with the object rather than flickering with frame time.
+    grain = np.sin((nx*np.cos(phase) + ny*np.sin(phase))*241 + nz*109) * np.sin(ny*357 - nz*71)
+    return result * (1 + rough * .025 * grain[..., None])
+
+
+def render_studio(spec, t, width, height, seed):
+    recipe = spec.instance["studio"]
+    side = 1 if recipe["keySide"] == "right" else -1
+    warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
+    frame = _floor(width, height, side, warmth, recipe["lighting"], seed).copy()
+    objects = []
+    shift = 0
+    if spec.camera_motion == "tracking":
+        shift = .5 - sample_layer_at(spec.scene_layers[0], t)["x"]
+    for layer in sorted(spec.scene_layers, key=lambda item: item.get("z", 1)):
+        pose = sample_layer_at(layer, t)
+        x, y = (pose["x"] + shift) * width, pose["y"] * height
+        radius = layer["width_radius"] * width if layer.get("width_radius") else min(width, height) * .14
+        radius *= pose["scale"]
+        color = np.array(layer["color"], np.float32) / 255
+        color = np.maximum(.012, color ** 2.2)
+        lift = max(0., .76 * height - y) if layer.get("bounce") else 0.
+        objects.append((layer, x, y, radius, color, pose["opacity"]))
+        _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
+    for layer, x, y, radius, color, opacity in objects:
+        extent = radius * (1.5 if layer["kind"] == "rect" else 1.) + 2
+        left, right = max(0, int(x-extent)), min(width, int(x+extent)+1)
+        top, bottom = max(0, int(y-extent)), min(height, int(y+extent)+1)
+        if left >= right or top >= bottom:
+            continue
+        u = (np.arange(left, right, dtype=np.float32)[None, :] - x) / radius
+        v = (y - np.arange(top, bottom, dtype=np.float32)[:, None]) / radius
+        nx, ny, nz, alpha = _geometry(u, v, layer["kind"], radius)
+        phase = (x - (layer["keyframes"][0]["x"] + shift) * width) / radius
+        finish = {**recipe, **recipe["surfaces"].get(layer["id"], {})}
+        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase)
+        area = frame[top:bottom, left:right]
+        area += (surface - area) * (opacity * alpha[..., None])
+    # Compress highlights in linear light, followed by display gamma.
+    return np.clip(255 * (frame / (1 + .42 * frame)) ** (1 / 2.2), 0, 255).astype(np.uint8)

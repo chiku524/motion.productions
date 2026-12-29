@@ -2,9 +2,8 @@
 Photoreal path (Phase 7.4) — same SceneSpec / registries contract as procedural.
 
 - ``enhanced``: procedural renderer with film_look + depth planes (Tiers A–E).
-- ``photoreal``: registry consumer — binds named colors, then grades atmosphere
-  from those values. Still NumPy / no external model; this is the destination
-  contract loops fill dictionaries for.
+- ``photoreal``: analytic studio for directed primitives and a registry-bound
+  graded procedural fallback for unsupported scenes.
 """
 from __future__ import annotations
 
@@ -141,6 +140,9 @@ class PhotorealRegistryBackend(PhotorealBackend):
                 return getattr(self._base, item)
 
         t_abs = t_content if t_content is not None else t
+        if (spec.instance or {}).get("studio"):
+            from .studio import render_studio
+            return render_studio(spec, t_abs, width, height, seed)
         frame = render_frame(
             _SpecView(spec),  # type: ignore[arg-type]
             t,

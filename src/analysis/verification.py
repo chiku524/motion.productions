@@ -105,6 +105,10 @@ def _ball(frame, hue):
     if x.size < 16:
         return None
     selected = np.max(np.abs(chroma[y, x] - strength[y, x, None] * hue), axis=1) <= strength[y, x] * .31
+    if selected.any():
+        # A faint reflection can share the hue but has far less chroma
+        # than the object. Scale this threshold to the decoded scene.
+        selected &= strength[y, x] >= .28 * np.percentile(strength[y[selected], x[selected]], 90)
     y, x = y[selected], x[selected]
     # Require a local majority to suppress codec speckle and thin outlines.
     mask.fill(False)
