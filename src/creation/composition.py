@@ -20,7 +20,7 @@ _BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3])
 _COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
 _ORBIT_COUNT = {**_COUNT, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}
 _RADIUS = .058
-_PATH_START = re.compile(r"\b(?:moves?|slides?|travels?)\s+from\s*(?=\()", re.I)
+_PATH_START = re.compile(r"\b(moves?|slides?|travels?|curves?)\s+from\s*(?=\()", re.I)
 _PERCENT = r"(\d{1,3}(?:\.\d+)?)\s*%"
 _POINT = re.compile(rf"\(\s*{_PERCENT}\s*,\s*{_PERCENT}\s*\)")
 _LINK = re.compile(r"\s*,?\s*(via|to)\b\s*", re.I)
@@ -28,7 +28,7 @@ _ARRIVAL = re.compile(r"\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b", re.I)
 
 
 def _waypoints(text):
-    """Read an explicit screen-space polyline. The first and last points are mandatory."""
+    """Read a screen-space path. The first and last points are mandatory."""
     match = _PATH_START.search(text)
     if not match:
         return None
@@ -52,7 +52,10 @@ def _waypoints(text):
         link = _LINK.match(text, pos)
         if final:
             if not link:
-                return points, arrivals
+                curved = match[1].lower().startswith("curve")
+                if curved and len(points) < 3:
+                    raise ValueError("A curve needs at least one intermediate via point.")
+                return points, arrivals, curved
             break
         if not link:
             break
@@ -71,6 +74,26 @@ def _path_times(count, arrivals, start, end):
         times.extend(previous + (arrival - previous) * i / legs for i in range(1, legs))
         times.append(arrival)
     return times
+
+
+def _curve_controls(points, times):
+    """Convert time-weighted monotone Hermite tangents to cubic Bézier controls."""
+    velocities = [(0., 0.)]
+    for i in range(1, len(points)-1):
+        before, after = times[i] - times[i-1], times[i+1] - times[i]
+        w1, w2 = 2*after + before, after + 2*before
+        velocity = []
+        for a, b, c in zip(points[i-1], points[i], points[i+1]):
+            left, right = (b-a) / before, (c-b) / after
+            # A hold or reversal flattens just this component of velocity.
+            velocity.append((w1+w2) / (w1/left + w2/right) if left*right > 0 else 0.)
+        velocities.append(tuple(velocity))
+    velocities.append((0., 0.))
+    for i, (start, end) in enumerate(zip(times, times[1:])):
+        scale = (end - start) / 3
+        first = [p + scale*v for p, v in zip(points[i], velocities[i])]
+        second = [p - scale*v for p, v in zip(points[i+1], velocities[i+1])]
+        yield start, [first, second]
 
 
 @dataclass
@@ -231,7 +254,7 @@ def compose(plan, motion_prompt=None):
                 break
         if _PATH_START.search(clause):
             try:
-                points, _ = _waypoints(clause)
+                points, _, _ = _waypoints(clause)
                 actor.x, actor.y = points[0]
             except ValueError as exc:
                 plan.warnings.append(str(exc))
@@ -244,6 +267,7 @@ def compose(plan, motion_prompt=None):
         if _BOUNCE.search(clause):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}
+    controls = {a.key: {} for a in actors}
     actions, events = [], []
     for left, right, start, end in intervals:
         entries = [(i, j, a) for i, j, a in mentions if left <= i < right]
@@ -270,7 +294,7 @@ def compose(plan, motion_prompt=None):
             try:
                 route = _waypoints(words)
                 if route:
-                    path, arrivals = route
+                    path, arrivals, curved = route
                     times = _path_times(len(path), arrivals, start, end)
             except ValueError as exc:
                 plan.warnings.append(str(exc))
@@ -282,7 +306,9 @@ def compose(plan, motion_prompt=None):
                 for t, (x, y) in zip(times, path):
                     _put(layer, t, x, y)
                 actor.x, actor.y = path[-1]
-                action.update(verb="path", points=path)
+                action.update(verb="curve" if curved else "path", points=path)
+                if curved:
+                    controls[actor.key].update(_curve_controls(path, times))
                 if arrivals:
                     action["pointSeconds"] = times
             elif pair and other[2] is not actor:
@@ -385,6 +411,9 @@ def compose(plan, motion_prompt=None):
     spec, inst = plan.spec, plan.instruction
     spec.scene_layers = [{**layer.to_dict(), "width_radius": _RADIUS, "linear": True} for layer in layers.values()]
     for actor, layer in zip(actors, spec.scene_layers):
+        for keyframe in layer["keyframes"]:
+            if keyframe["t"] in controls[actor.key]:
+                keyframe["bezier"] = controls[actor.key][keyframe["t"]]
         if actor.label:
             layer["label"] = actor.label
     spec.instance.update(actions=actions, color_bindings=[a.binding for a in actors],

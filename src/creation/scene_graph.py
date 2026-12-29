@@ -112,9 +112,18 @@ def sample_layer_at(
             uy = u if bounce else ux
             if isinstance(layer, dict) and layer.get("linear"):
                 ux = uy = u
+            x0, x1 = float(a.get("x", .5)), float(b.get("x", .5))
+            x, y = _lerp(x0, x1, ux), _lerp(y0, y1, uy)
+            if a.get("bezier"):
+                # Controls belong to the outgoing segment, so a later
+                # straight action or hold keeps its own interpolation.
+                p, q = a["bezier"]
+                v = 1 - u
+                x = v**3*x0 + 3*u*v*(v*p[0] + u*q[0]) + u**3*x1
+                y = v**3*y0 + 3*u*v*(v*p[1] + u*q[1]) + u**3*y1
             return {
-                "x": _lerp(float(a.get("x", 0.5)), float(b.get("x", 0.5)), ux),
-                "y": _lerp(y0, y1, uy),
+                "x": x,
+                "y": y,
                 "scale": _lerp(float(a.get("scale", 1.0)), float(b.get("scale", 1.0)), uy),
                 "rot": _lerp(float(a.get("rot", 0.0)), float(b.get("rot", 0.0)), ux),
                 "opacity": _lerp(float(a.get("opacity", 1.0)), float(b.get("opacity", 1.0)), u),

@@ -184,7 +184,7 @@ def _requirements(prompt, bindings):
     coord = r"\d{1,3}(?:\.\d+)?\s*%"
     point = rf"\(\s*{coord}\s*,\s*{coord}\s*\)"
     via = rf"\s*,?\s*via\s*{point}(?:\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b)?"
-    route = (rf"\b(?:moves?|slides?|travels?)\s+from\s*{point}"
+    route = (rf"\b(?:moves?|slides?|travels?|curves?)\s+from\s*{point}"
              rf"(?:{via}){{0,10}}\s*,?\s*to\s*{point}(?!\s+at\b)")
 
     def read_path(clause):
@@ -192,6 +192,10 @@ def _requirements(prompt, bindings):
         if max(values) > 1:
             return None
         result = {"path": list(zip(values[::2], values[1::2]))}
+        if clause.startswith("curve"):
+            if len(result["path"]) < 3:
+                return None
+            result["curve"] = True
         arrivals = [float(m[1]) if m[1] else None for m in re.finditer(via, clause)]
         if any(t is not None for t in arrivals):
             result["arrivals"] = arrivals
@@ -793,19 +797,54 @@ def _path_intervals(wants, duration):
     return [(0., cut), (cut, duration)]
 
 
+def _curve_positions(points, times, samples):
+    """Evaluate a piecewise cubic directly from the requested points and timestamps."""
+    spans = np.diff(times)[:, None]
+    slopes = np.diff(points, axis=0) / spans
+    velocity = np.zeros_like(points, dtype=float)
+    left, right = slopes[:-1], slopes[1:]
+    fraction = spans[1:] / (spans[:-1] + spans[1:])
+    divisor = (1 + fraction)*right + (2 - fraction)*left
+    np.divide(3*left*right, divisor, out=velocity[1:-1], where=left*right > 0)
+    segment = np.clip(np.searchsorted(times, samples) - 1, 0, len(spans)-1)
+    dt = spans[segment]
+    u = np.clip((samples - times[segment])[:, None] / dt, 0., 1.)
+    a, b = velocity[segment], velocity[segment+1]
+    delta = points[segment+1] - points[segment]
+    return (points[segment] + delta*u*u*(3-2*u)
+            + dt*u*(1-u)*((1-u)*a - u*b))
+
+
 def _check_path(key, route, centers, frames, fps, start, end, check):
     times = _requested_times(route, end, start)
-    if len(centers) != frames or times is None or np.min(np.diff(times)) * fps < 3 - 1e-6:
+    minimum = 6 if route.get("curve") else 3
+    if len(centers) != frames or times is None or np.min(np.diff(times)) * fps < minimum - 1e-6:
         check(key, None)
         return
     # Interpolation holds the endpoint outside the subject's active interval.
     samples = np.arange(frames) / fps
-    expected = np.column_stack([np.interp(samples, times, axis) for axis in np.array(route["path"]).T])
-    errors = np.linalg.norm(np.asarray(centers) - expected, axis=1)
+    points = np.array(route["path"])
+    straight = np.column_stack([np.interp(samples, times, axis) for axis in points.T])
+    expected = _curve_positions(points, times, samples) if route.get("curve") else straight
+    measured = np.asarray(centers)
+    errors = np.linalg.norm(measured - expected, axis=1)
     worst = int(errors.argmax())
-    check(key, errors[worst] <= .045,
-          {"maxError": round(float(errors[worst]), 4), "frame": worst},
-          "position error <= 0.045 in normalized frame coordinates")
+    evidence = {"maxError": round(float(errors[worst]), 4), "frame": worst}
+    passed = errors[worst] <= .045
+    requirement = "position error <= 0.045 in normalized frame coordinates"
+    if route.get("curve"):
+        # A short route can fit inside the position tolerance even if it
+        # was rendered as a polyline. Require evidence between waypoints.
+        separation = np.linalg.norm(expected - straight, axis=1)
+        informative = separation >= .02
+        if informative.sum() < 3:
+            check(key, None if passed else False, evidence, "at least three distinguishable curve samples")
+            return
+        closer = errors[informative] < np.linalg.norm(measured - straight, axis=1)[informative]
+        evidence["closerToCurve"] = round(float(closer.mean()), 3)
+        passed = passed and closer.mean() >= .8
+        requirement += " and >= 80% of distinguishable samples closer to the curve"
+    check(key, passed, evidence, requirement)
 
 
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):

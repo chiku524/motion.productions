@@ -349,6 +349,22 @@ def test_paired_path_probe_retains_timing_and_omits_aliases(monkeypatch, link):
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_curve_probe_preserves_both_interpolation_modes(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball curves from (15%, 38%) via (55%, 15%) at 1.5s to (85%, 38%), "
+              "while a blue box moves from (80%, 75%) to (20%, 75%).")
+    record(prompt.replace("1.5s", "0.35s"), "waypoints_1", duration=4)
+    assert not feedback.priorities()
+    record(prompt, "waypoints_1", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["routes"][0]["curve"] and "curve" not in fields["routes"][1]
+    assert fields["routes"][0]["viaFrames"] == [18]
+    feedback.balanced_probe(8)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

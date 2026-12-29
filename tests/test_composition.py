@@ -346,6 +346,71 @@ def test_pair_paths_require_both_tracks_and_stationary_intervals(config, tmp_pat
     assert verify_output(path, prompt.replace("0.4s", "0.02s"), 2)["status"] == "unsupported"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,shape", [("procedural", "ball"), ("photoreal", "cube")])
+def test_curve_verification_distinguishes_same_timed_polyline(config, tmp_path, engine, shape):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = (f"A red {shape} curves from (15%, 70%) via (45%, 22%) at 0.65s "
+              "via (65%, 60%) to (85%, 35%). Fixed camera.")
+    straight = prompt.replace("curves", "moves")
+    for brief, wrong, name in [(prompt, straight, "curve"), (straight, prompt, "line")]:
+        gen = ProceduralVideoGenerator(config=config)
+        shot = gen.prepare(brief, 2, seed=42)
+        action = shot.preview()["actions"][0]
+        assert action["verb"] == ("curve" if name == "curve" else "path")
+        path = generate_full_video(brief, 2, generator=gen, config=config, output_path=tmp_path / f"{name}.mp4")
+        report = gen.last_verification
+        assert report["status"] == "pass", report
+        assert verify_output(path, wrong, 2)["checks"]["waypoints"]["status"] == "fail"
+        if name == "curve":
+            assert report["checks"]["waypoints"]["observed"]["closerToCurve"] >= .9
+            late = verify_output(path, prompt.replace("0.65s", "1.1s"), 2)
+            assert late["checks"]["waypoints"]["status"] == "fail"
+
+
+def test_curve_check_requires_measurable_deviation_from_straight_motion():
+    from src.analysis.verification import _check_path
+
+    # These samples follow exact straight legs. They are near enough to
+    # the requested curve to pass a position-only tolerance of 0.045.
+    outcomes = []
+    for extent in (.25, .02):
+        route = {"curve": True, "path": [(.25, .5), (.25 + extent, .5 - extent), (.25 + 2*extent, .5)]}
+        times = np.arange(48) / 24
+        samples = np.column_stack([np.interp(times, [0, 1, 2], axis) for axis in zip(*route["path"])])
+        _check_path("waypoints", route, samples, 48, 24, 0, 2, lambda *args: outcomes.append(args))
+    assert outcomes[0][2]["maxError"] < .045
+    assert not outcomes[0][1] and outcomes[0][2]["closerToCurve"] == 0
+    assert outcomes[1][1] is None
+
+
+def test_curve_has_continuous_velocity_and_preserves_holds(config):
+    prompt = ("A blue box curves from (15%, 75%) via (45%, 20%) at 0.5s via (60%, 55%) at 1.5s "
+              "via (60%, 55%) at 2s to (80%, 30%), then at 3s moves from (80%, 30%) to (40%, 30%).")
+    shot = compile_scene_plan(prompt, 4, config=config, seed=42)
+    layer, = shot.spec.scene_layers
+
+    def position(t):
+        sample = sample_layer_at(layer, t)
+        return np.array([sample["x"], sample["y"]])
+
+    step = .00001
+    for t in (.5, 1.5, 2):
+        incoming = (position(t) - position(t-step)) / step
+        outgoing = (position(t+step) - position(t)) / step
+        assert incoming == pytest.approx(outgoing, abs=.0002)
+    assert position(.5) == pytest.approx([.45, .2])
+    assert position(.51)[0] > position(.5)[0]
+    assert position(1.75) == pytest.approx([.6, .55])
+    assert position(3.25) == pytest.approx([.7, .3])
+    for t in np.linspace(0, 3, 301):
+        x, y = position(t)
+        assert .15 - 1e-9 <= x <= .8 + 1e-9 and .2 - 1e-9 <= y <= .75 + 1e-9
+    invalid = compile_scene_plan("A blue ball curves from (15%, 70%) to (70%, 25%).", 2, config=config)
+    assert not invalid.preview()["actions"]
+    assert any("via point" in warning for warning in invalid.warnings)
+
+
 def test_delayed_path_holds_at_declared_first_point(config):
     prompt = ("A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds "
               "a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).")

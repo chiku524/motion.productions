@@ -39,14 +39,14 @@ For direct horizontal travel, the balanced probe preserves the requested color, 
 
 When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
-For timed paths, the worker scales the reconstructed arrival times to the nearest frame of its two-second, 48-frame probe. It skips routes that leave fewer than three frames for any segment. A four-second test route with turns at 1 and 2.5 seconds produced probe arrivals at frames 12 and 30 and passed decoded verification.
+For timed paths, the worker scales the reconstructed arrival times to the nearest frame of its two-second, 48-frame probe. It preserves straight or curved travel for each subject. It skips routes that leave fewer than three frames per straight segment or six per curved segment. A four-second test route with turns at 1 and 2.5 seconds produced probe arrivals at frames 12 and 30 and passed decoded verification.
 
 ## Two-subject probes
 
 The balanced worker shares its existing slot between setting checks, single-subject tests and five kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
-* For two percentage paths, preserve both coordinate lists and timing, including holds. A miss on either path triggers a single joint probe. Require both subjects and both measured paths to pass. Skip the probe if scaling would leave any segment under three frames.
+* For two percentage paths, preserve both coordinate lists and timing, including holds. A miss on either path triggers a single joint probe. Require both subjects and both measured paths to pass. Skip the probe if either route falls below its minimum segment duration.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
 * For orbits, recreate the requested turn count and direction around a stationary center. Check center drift, radius variation and angular travel on the decoded file.

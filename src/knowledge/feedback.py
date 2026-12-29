@@ -73,9 +73,12 @@ def _probe_route(route, duration, start, end):
     if times is None or duration <= 0:
         return None
     frames = [round(48 * float(t) / duration) for t in times]
-    if any(b - a < 3 for a, b in zip(frames, frames[1:])):
+    minimum = 6 if route.get("curve") else 3
+    if any(b - a < minimum for a, b in zip(frames, frames[1:])):
         return None
     fields = {"path": [[round(x * 100, 2), round(y * 100, 2)] for x, y in route["path"]]}
+    if route.get("curve"):
+        fields["curve"] = True
     if "arrivals" in route:
         fields["viaFrames"] = frames[1:-1]
     return fields
@@ -335,7 +338,8 @@ def _route_prompt(fields):
     points = [f"({x}%, {y}%)" for x, y in fields["path"]]
     for i, frame in enumerate(fields.get("viaFrames", []), 1):
         points[i] += f" at {frame / 24:.8f} seconds"
-    return "moves from " + " via ".join(points[:-1]) + " to " + points[-1]
+    verb = "curves" if fields.get("curve") else "moves"
+    return verb + " from " + " via ".join(points[:-1]) + " to " + points[-1]
 
 
 def _probe_prompt(fields):

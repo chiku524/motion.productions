@@ -49,6 +49,16 @@ Use “while” for two simultaneous routes. In this two-second example the ball
 
 Replace “while” with “then at 0.75 seconds” to give the ball the first 0.75 seconds and the box the remaining 1.25 seconds. Keep the actors visually separated for [independent verification of both routes](OUTPUT_VERIFICATION.md#percentage-paths).
 
+## Smooth paths
+
+Use “curves from” to pass smoothly through one to ten intermediate points. For example, try this two-second route.
+
+> A red cube curves from (15%, 70%) via (45%, 22%) at 0.65s via (65%, 60%) to (85%, 35%). Fixed camera.
+
+Each point is a location the subject reaches. The first turn is at 0.65 seconds and the second at 1.325 seconds. The subject starts and ends at rest. Each coordinate changes smoothly between the given values without overshooting them. Repeating a point creates a stationary interval. Sharp reversals can bring the subject briefly to rest.
+
+The planner calculates a continuous velocity at each turn using the surrounding distances and durations. It records two cubic Bézier controls on each outgoing curved segment. Both rendering engines sample these controls at the current frame time. A second actor can follow a separate straight or curved route. Use “moves from” for straight segments. These are prescribed screen positions and do not simulate forces or collision avoidance.
+
 ## Other directions
 
 * “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
