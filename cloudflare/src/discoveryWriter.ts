@@ -25,7 +25,7 @@ import { blendId } from "./blendId";
 import { maybeRunRetention } from "./retention";
 import { inventSemanticWord, titleCaseLabel, toTitleCase, sanitizePureSoundKey } from "./naming";
 import { classifyColorFamily, classifyColorShade } from "./colorBrowse";
-import { hasSoundV2Prefix, isSoundV2Key, soundV2CellId } from "./soundKeyspace";
+import { hasSoundV2Prefix, isSoundV2Key, parseSoundV2Key, soundV2CellId } from "./soundKeyspace";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyItem = Record<string, any>;
@@ -63,6 +63,21 @@ interface Planned {
 
 const src = (p?: string) => (p ? JSON.stringify([String(p).slice(0, 80)]) : null);
 const nm = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+function acousticLabel(key: string, sound: AnyItem): string {
+  const bins = parseSoundV2Key(key);
+  if (!bins) {
+    const level = Math.round(100 * Number(sound.amplitude ?? sound.weight ?? .5));
+    const texture = nm(sound.timbre) ?? nm(sound.tone) ?? "Sound";
+    return `${titleCaseLabel(texture)} at ${Number.isFinite(level) ? level : 50} Percent`;
+  }
+  const [amp, band, flat, attack, zcr] = bins;
+  const pitch = ["Sub Bass", "Bass", "Low Mid", "Mid", "Upper Mid", "Presence", "High", "Air"][band];
+  const texture = ["Tonal", "Mostly Tonal", "Mixed", "Noisy"][flat];
+  const onset = ["Rising", "Steady", "Decaying", "Impulsive"][attack];
+  const rate = ["Slow", "Low", "Mid", "Busy"][zcr];
+  return `${onset} ${texture} ${pitch} Level ${amp + 1} ${rate} Crossings`;
+}
 /**
  * Client-side coalescing: a client may fold N sightings of one key into a single item carrying
  * `count_delta` = N. Clamped to [1, MAX_COUNT_DELTA] so a bad client cannot inflate counts; absent => 1.
@@ -260,7 +275,9 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
         cols.family = family;
         cols.shade = classifyColorShade(c.r, c.g, c.b, family);
       }
-      plan(planned, seen, { cat: "static_colors", table: "static_colors", keyCols: ["color_key"], keyVals: [c.key], cols, sources: src(c.source_prompt), providedName: nm(c.name), autoName: "semantic", extraUpdate: [], delta: deltaOf(c) });
+      const shade = classifyColorShade(c.r, c.g, c.b, family);
+      const label = titleCaseLabel(`${shade} ${family}`) + " RGB " + [c.r, c.g, c.b].map(Math.round).join(" ");
+      plan(planned, seen, { cat: "static_colors", table: "static_colors", keyCols: ["color_key"], keyVals: [c.key], cols, sources: src(c.source_prompt), providedName: nm(c.name) ?? label, autoName: "semantic", extraUpdate: [], delta: deltaOf(c) });
       done("static_colors");
     }
     for (const s of body.static_sound || []) {
@@ -286,7 +303,7 @@ export async function writeDiscoveries(env: Env, body: DiscoveriesBody): Promise
       plan(planned, seen, {
         cat: "static_sound", table: "static_sound", keyCols: ["sound_key"], keyVals: [key],
         cols: { amplitude: s.amplitude ?? null, weight: s.weight ?? null, tone: s.tone ?? null, timbre: s.timbre ?? null, depth_breakdown_json: depthJson, strength_pct: s.strength_pct ?? s.amplitude ?? s.weight ?? null },
-        sources: src(s.source_prompt), providedName: nm(s.name) ?? (v2 ? soundV2CellId(key) : null), autoName: "semantic",
+        sources: src(s.source_prompt), providedName: nm(s.name) ?? acousticLabel(key, s), autoName: "semantic",
         extraUpdate: v2 ? [SOUND_V2_TIER_UPGRADE] : [], delta: deltaOf(s),
       });
       done("static_sound");

@@ -21,6 +21,27 @@ export async function handleKnowledgeRoutes(
 ): Promise<Response | null> {
   const db = getDb(env);
 
+// Renderer-only keyset pagination. Only export the fields needed to reproduce
+// a registry value, never source prompts, job history or private annotations.
+if (path === "/api/knowledge/catalog" && request.method === "GET") {
+  const params = new URL(request.url).searchParams;
+  const queries = [
+    ["color", "color_key AS key, name, r, g, b FROM static_colors"],
+    ["sound", "sound_key AS key, name, amplitude, weight, tone, timbre FROM static_sound"],
+    ["semantic", "entry_key AS key, aspect AS target, name, value FROM narrative_entries"],
+    ["interpretation", "span AS key, domain AS target, canonical AS value FROM linguistic_registry"],
+  ] as const;
+  const cursors = queries.map(([domain]) => Number(params.get(domain) ?? 0));
+  if (cursors.some(n => !Number.isSafeInteger(n) || n < 0)) return err("Invalid catalog cursor", 400);
+  const pages = await env.DB.batch(queries.map(([, columns], i) =>
+    env.DB.prepare(`SELECT rowid AS cursor, ${columns} WHERE rowid > ? ORDER BY rowid LIMIT 513`).bind(cursors[i])
+  ));
+  const rows = Object.fromEntries(queries.map(([domain], i) => [domain, pages[i].results.slice(0, 512)]));
+  return new Response(JSON.stringify({ rows, more: pages.some(page => page.results.length > 512) }), {
+    headers: { "Content-Type": "application/json", "Cache-Control": "private, no-store" },
+  });
+}
+
 // GET /api/knowledge/prompts — distinct prompts from jobs (for automation avoid set)
 if (path === "/api/knowledge/prompts" && request.method === "GET") {
   const limit = Math.min(parseInt(new URL(request.url).searchParams.get("limit") || "500", 10), 1000);

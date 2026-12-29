@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from functools import lru_cache
-from pathlib import Path
+from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -13,6 +12,7 @@ from ..cinematography import SceneScript
 from ..interpretation import InterpretedInstruction, interpret_user_prompt
 from ..interpretation.linguistic_client import fetch_linguistic_registry
 from ..knowledge import get_knowledge_for_creation
+from ..knowledge.catalog import lookup_prompt, normalize, sound_entry
 from ..knowledge.blend_depth import SOUND_ORIGIN_PRIMITIVES
 from ..procedural.parser import SceneSpec
 from ..random_utils import fresh_seed
@@ -32,6 +32,7 @@ class ScenePlan:
     script: SceneScript
     bindings: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    resolutions: list[dict] = field(default_factory=list)
     plan_id: str = field(default_factory=lambda: secrets.token_hex(16))
 
     def preview(self) -> dict[str, Any]:
@@ -45,7 +46,7 @@ class ScenePlan:
             "durationSeconds": self.duration, "seed": self.seed, "engine": spec.render_engine,
             "mode": spec.instance["generation_mode"], "composition": spec.creation_mode,
             "registryVersion": "motion.bindings.v1",
-            "bindings": self.bindings, "warnings": self.warnings,
+            "resolutions": self.resolutions, "bindings": self.bindings, "warnings": self.warnings,
             "shots": [asdict(shot) for shot in self.script.shots],
             "subjects": layers, "setting": spec.setting, "theme": self.instruction.theme,
             "genre": spec.genre, "lighting": spec.lighting_preset,
@@ -61,7 +62,7 @@ class ScenePlan:
 
 
 _SILENCE = re.compile(r"\b(?:silent|silence|muted audio|(?:no|without) (?:any )?(?:audio|sound|music or sound))\b", re.I)
-_SOUND = re.compile(r"\b(?:with (?:the )?)?(?:sound of|audio of|sound named)\s+([\w -]+?)(?=[.,;!?]|$)", re.I)
+_SOUND = re.compile(r"\b(?:with (?:the )?)?(?:sound of|audio of|sound named)\s+([\w #():-]+(?:\.[\w #():-]+)*)(?=[.,;!?]|$)", re.I)
 _FIXED = re.compile(
     r"\b(?:(?:keep (?:the )?|the )?camera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)"
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
@@ -70,69 +71,74 @@ _BOUNCES = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[123]
 _TRAVEL = re.compile(r"\b(?:from )?(?:left to right|right to left)\b", re.I)
 
 
-@lru_cache(maxsize=4)
-def _name_index(path: Path, mtime_ns: int, size: int) -> dict[str, list[dict]]:
-    """Refresh the local name index after an atomic registry update."""
-    from ..knowledge.static_registry import load_registry_json
-
-    names: dict[str, list[dict]] = {}
-    for row in load_registry_json(path, dict).get("entries", []):
-        if isinstance(row, dict) and row.get("key") and row.get("name"):
-            names.setdefault(str(row["name"]).strip().lower(), []).append(row)
-    return names
+_FIELDS = {
+    "setting": "setting", "theme": "theme", "genre": "genre", "style": "style",
+    "mood": "audio_mood", "audio_mood": "audio_mood", "audio_genre": "audio_genre",
+    "tension_curve": "tension_curve", "lighting": "lighting_preset", "camera": "camera_motion",
+    "motion": "motion_type", "gradient": "gradient_type", "shot": "shot_type", "tone": "tone",
+    "palette": "palette_name", "transition": "transition_in", "composition_balance": "composition_balance",
+    "composition_symmetry": "composition_symmetry",
+}
 
 
-def _local_matches(knowledge: dict, prompt: str, config: dict) -> None:
-    """Consult indexed local names beyond the bounded API sample without D1 scans."""
-    from ..knowledge.static_registry import static_registry_path
-
-    words = re.findall(r"[\w-]+", prompt.lower())
-    names = {" ".join(words[i:i + n]) for i in range(len(words)) for n in range(1, 5)}
-    for domain in ("color", "sound"):
-        if knowledge.get(f"_{domain}_source") != "api":
+def _parser_text(visual, matches):
+    """Keep words inside a registry label out of the free-form entity parser."""
+    for hit in sorted(matches, key=lambda m: -len(m["text"])):
+        if hit.get("source") == "origin" and hit.get("key") == hit["text"].lower():
             continue
-        if domain == "sound" and not _SOUND.search(prompt):
-            continue
-        path = static_registry_path(config, domain)
-        try:
-            stat = path.stat()
-            index = _name_index(path, stat.st_mtime_ns, stat.st_size)
-        except (OSError, ValueError, RuntimeError):
-            continue
-        knowledge[f"_local_{domain}s"] = {
-            row["key"]: row for name in names for row in index.get(name, [])
-        }
-
-
-def _language_bindings(plan: ScenePlan, knowledge: dict, linguistic: dict) -> None:
-    """Report matching registry entries only when their values survived interpretation."""
-    resolved = {"setting": plan.spec.setting, "genre": plan.spec.genre,
-                "theme": plan.instruction.theme, "camera": plan.spec.camera_motion,
-                "lighting": plan.spec.lighting_preset, "motion": plan.spec.motion_type}
-    for domain, value in resolved.items():
-        if not value:
-            continue
-        for span, canonical in linguistic.get(domain, {}).items():
-            if canonical != value or not span:
+        if hit["domain"] == "color":
+            if " " not in hit["text"] and not hit["text"].startswith("color:"):
                 continue
-            match = re.search(r"\b" + re.escape(span) + r"\b", plan.prompt, re.I)
-            if match:
-                plan.bindings.append({"domain": "interpretation", "target": domain, "key": span,
-                                      "value": value, "source": "api", "span": list(match.span()), "locked": False})
-                break
-        narrative = knowledge.get("narrative") or {}
-        for row in narrative.get(domain + "s") or narrative.get(domain) or []:
-            if not isinstance(row, dict) or row.get("value") != value:
+            replacement = " "
+        elif hit["domain"] in ("semantic", "interpretation") and hit["target"] in _FIELDS:
+            if " " not in hit["text"] and hit["confidence"]:
                 continue
-            for label in (row.get("name"), value):
-                if not label:
-                    continue
-                match = re.search(r"\b" + re.escape(str(label)) + r"\b", plan.prompt, re.I)
-                if match:
-                    plan.bindings.append({"domain": "semantic", "target": domain, "key": row.get("key") or value,
-                                          "value": value, "source": knowledge.get("_narrative_source", "snapshot"),
-                                          "span": list(match.span()), "locked": False})
-                    break
+            # Themes are applied directly below. Substituting a noun like
+            # "adventure" here would also create an unintended foreground actor.
+            replacement = (hit["recipe"]["value"]
+                           if hit["confidence"] and hit["target"] != "theme" else " ")
+        else:
+            continue
+        visual = re.sub(r"(?<!\w)" + re.escape(hit["text"]) + r"(?!\w)", lambda _: replacement, visual)
+    return visual.strip() or visual
+
+
+def _apply_language(instruction, matches, warnings):
+    choices = defaultdict(list)
+    for hit in matches:
+        if not hit["confidence"] or hit["domain"] not in ("semantic", "interpretation"):
+            continue
+        if hit["source"] == "origin" and hit["key"] == hit["text"].lower():
+            # The built-in parser already applies contextual and negative controls.
+            continue
+        field_name = _FIELDS.get(hit["target"])
+        if not field_name:
+            warnings.append(f"Recognized {hit['text']} but cannot direct {hit['target']} yet.")
+            continue
+        choices[field_name].append(hit)
+    for attr, hits in choices.items():
+        values = {hit["recipe"]["value"] for hit in hits}
+        if len(values) > 1:
+            warnings.append(f"Conflicting registry values for {attr}.")
+            continue
+        value = values.pop()
+        if attr == "motion_type" and value in (instruction.avoid_motion or []):
+            continue
+        if attr == "palette_name" and value in (instruction.avoid_palette or []):
+            continue
+        setattr(instruction, attr, value)
+        if attr == "transition_in":
+            instruction.transition_out = value
+
+
+def _language_bindings(plan):
+    for hit in plan.resolutions:
+        attr = _FIELDS.get(hit["target"])
+        if not attr or not hit["confidence"] or hit["domain"] not in ("semantic", "interpretation"):
+            continue
+        value = hit["recipe"]["value"]
+        if getattr(plan.spec, attr, getattr(plan.instruction, attr)) == value:
+            plan.bindings.append({**hit, "value": value, "locked": False})
 
 
 def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
@@ -172,7 +178,7 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
                           "source": "instruction", "span": list(match.span()), "locked": True})
 
 
-def _direct_audio(plan: ScenePlan, knowledge: dict) -> None:
+def _direct_audio(plan: ScenePlan) -> None:
     spec, inst = plan.spec, plan.instruction
     silent = _SILENCE.search(plan.prompt)
     if silent or inst.audio_presence == "silence":
@@ -188,22 +194,20 @@ def _direct_audio(plan: ScenePlan, knowledge: dict) -> None:
     if not match:
         return
     name = match[1].strip().lower()
-    entries = [s for s in knowledge.get("static_sound") or []
-               if isinstance(s, dict) and str(s.get("name", "")).lower() == name]
-    source = knowledge.get("_sound_source", "snapshot")
-    if not entries:
-        entries = [s for s in knowledge.get("_local_sounds", {}).values()
-                   if str(s["name"]).strip().lower() == name]
-        source = "local"
+    entries = [hit for hit in plan.resolutions if hit["domain"] == "sound"
+               and normalize(hit["text"]) == normalize(name) and hit["confidence"]]
     if name in SOUND_ORIGIN_PRIMITIVES:
         sound, source = primitive_sound_entry(name), "origin"
     elif len(entries) == 1:
-        sound = entries[0]
+        hit = entries[0]
+        source = hit["source"]
+        sound = sound_entry(hit)
     else:
         plan.warnings.append(f"Unresolved or ambiguous sound: {name}")
         return
     spec.pure_sounds, spec.sound_pairing = [sound], "frame"
-    plan.bindings.append({"domain": "sound", "key": sound.get("key") or name, "name": name,
+    plan.bindings.append({**(entries[0] if len(entries) == 1 else {}),
+                          "domain": "sound", "key": sound.get("key") or name, "name": name,
                           "source": source, "span": list(match.span(1)), "locked": True})
 
 
@@ -217,17 +221,27 @@ def compile_scene_plan(
     api = config.get("api_base") or config.get("API_BASE")
     linguistic = fetch_linguistic_registry(str(api).rstrip("/")) if api else None
     knowledge = get_knowledge_for_creation(config)
+    matches, warnings = [], []
     visual = prompt
     if mode == "production":
-        _local_matches(knowledge, prompt, config)
+        matches, warning = lookup_prompt(prompt, config, knowledge, linguistic)
+        if warning:
+            warnings.append(warning)
+        for hit in matches:
+            if not hit["confidence"]:
+                warnings.append(f"Unresolved or ambiguous {hit['domain']}: {hit['text']}")
+        knowledge["_resolutions"] = matches
         # Camera and soundtrack directions are controls, not additional visible objects.
         for directive in (_FIXED, _SILENCE, _SOUND):
             visual = directive.sub(" ", visual)
         visual = _BOUNCES.sub("bounces", visual)
         visual = visual.strip(" .,!;") or prompt
-    instruction = interpret_user_prompt(visual, default_duration=duration,
+    parsed = _parser_text(visual, matches) if matches else visual
+    instruction = interpret_user_prompt(parsed, default_duration=duration,
                                         linguistic_registry=linguistic, knowledge=knowledge)
     if mode == "production":
+        instruction.raw_prompt = visual.lower()
+        _apply_language(instruction, [m for m in matches if m["text"].lower() in visual.lower()], warnings)
         instruction.duration_seconds = duration
         travel = _TRAVEL.search(prompt)
         if travel and len(_TRAVEL.findall(prompt)) == 1:
@@ -267,7 +281,7 @@ def compile_scene_plan(
     for event in spec.sfx_events or []:
         if isinstance(event, dict) and event.get("t_sec") is None:
             event["t_sec"] = 0.5
-    plan = ScenePlan(prompt, duration, seed, instruction, spec, script)
+    plan = ScenePlan(prompt, duration, seed, instruction, spec, script, warnings=warnings, resolutions=matches)
     if mode == "production":
         for binding in spec.instance.get("color_bindings", []):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
@@ -284,8 +298,8 @@ def compile_scene_plan(
         bounce = _BOUNCES.search(prompt)
         if bounce:
             _counted_bounces(plan, bounce)
-        _direct_audio(plan, knowledge)
-        _language_bindings(plan, knowledge, linguistic or {})
+        _direct_audio(plan)
+        _language_bindings(plan)
         if spec.render_engine in ("photoreal", "realistic"):
             plan.warnings.append("This engine uses procedural grading. Photoreal footage is not available here.")
         if any(layer.get("kind") == "composed" for layer in spec.scene_layers or []):

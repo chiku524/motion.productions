@@ -34,7 +34,7 @@ The Video AI lab selects the procedural engine by default. For a Python preview 
 
 The Python service holds at most 64 plans for up to 15 minutes in one process. Restarting the service clears them. Multiple replicas require session affinity. Web jobs prepare their own plan at execution time. Requests up to 60 seconds use one continuous timeline. Longer bridge jobs retain segment-based planning. No D1 migration or additional storage service is required.
 
-The planner supplements the bounded API sample with an indexed local registry when available. Names absent from both sources can remain unresolved. The planner recognizes explicit named sound phrases, fixed-camera instructions, horizontal travel and one to three counted bounces for one ball. A plan describes intended output. Fidelity still needs independent measurement.
+The planner supplements the bounded API sample with the [four-registry catalog](REGISTRY_LOOKUP.md), including local files and a paged D1 feed. The planner recognizes explicit named sound phrases, fixed-camera instructions, horizontal travel and one to three counted bounces for one ball. A plan describes intended output. Fidelity still needs independent measurement.
 
 Run `python -m pytest tests/test_scene_plan.py` with FFmpeg and ffprobe on PATH for the full audio checks. Run `node --test test/scenePlan.test.mjs` under cloudflare. Both use `tests/vectors/scene_plan.json`.
 

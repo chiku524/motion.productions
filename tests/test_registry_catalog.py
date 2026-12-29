@@ -1,0 +1,154 @@
+"""Exercise real planner decisions, registry refreshes, ambiguity and audio playback."""
+import shutil
+import subprocess
+from urllib.parse import parse_qs, urlparse
+
+import numpy as np
+import pytest
+
+from src import api_client
+from src.audio.sound import generate_audio_from_pure_sounds
+from src.creation import plan
+from src.knowledge import catalog, keyspace
+from src.knowledge.static_registry import save_static_registry
+
+KEY = "s2.08-4-0-1-0"
+ROWS = {
+    "color": {"key": "c434", "name": "Deep Ocean Blue", "r": 14, "g": 70, "b": 121},
+    "sound": {"key": KEY, "name": "Glass Chime"},
+    "semantic": {"target": "themes", "key": "voyage", "name": "Far Horizon", "value": "adventure"},
+    "interpretation": {"target": "setting", "key": "ancient wooded glade", "value": "forest"},
+}
+PROMPT = "A Deep Ocean Blue ball. Far Horizon in an ancient wooded glade. Sound named Glass Chime."
+
+
+@pytest.fixture
+def config(tmp_path, monkeypatch):
+    catalog.remote_catalog.cache_clear()
+    monkeypatch.setattr(plan, "get_knowledge_for_creation", lambda _: {})
+    monkeypatch.setattr(plan, "fetch_linguistic_registry", lambda _: {})
+    return {"output": {"dir": str(tmp_path / "output")}, "api_base": "https://registry.invalid"}
+
+
+def page(cursor, more=False, rows=ROWS):
+    return {"rows": {d: [dict(rows[d], cursor=cursor)] if d in rows else [] for d in catalog.DOMAINS},
+            "more": more}
+
+
+def subject_rgb(scene):
+    target = next(b["target"] for b in scene.bindings if b["domain"] == "color")
+    return tuple(next(layer["color"] for layer in scene.spec.scene_layers if layer["id"] == target))
+
+
+def test_all_four_on_later_page_and_after_a_restart(config, monkeypatch):
+    calls = []
+
+    def fetch(base, method, url, **kwargs):
+        calls.append(url)
+        assert method == "GET" and "Ocean" not in url
+        if parse_qs(urlparse(url).query)["color"] == ["0"]:
+            return page(1, True, {"color": {**ROWS["color"], "key": "other", "name": "Ocean"}})
+        return page(2)
+
+    monkeypatch.setattr(api_client, "api_request", fetch)
+    first = plan.compile_scene_plan(PROMPT, 2, config=config, seed=1)
+    assert first.spec.setting == "forest" and first.instruction.theme == "adventure"
+    assert [e["label"] for e in first.instruction.entities if not e.get("is_prop")] == ["ball"]
+    assert subject_rgb(first) == (14, 70, 121)
+    assert first.spec.pure_sounds[0]["ordinal"] == keyspace.sound_v2_key_to_ordinal(KEY)
+    bindings = {b["domain"]: b for b in first.bindings}
+    assert set(bindings) == set(ROWS)
+    for domain, row in ROWS.items():
+        entry = bindings[domain]
+        assert entry["key"] == row["key"] and entry["id"] and entry["source"] == "api"
+        assert entry["confidence"] == 1 and entry["recipe"] and entry["parents"]
+        assert PROMPT[slice(*entry["span"])] == entry["text"]
+    assert not any("ambiguous" in w for w in first.warnings)
+    assert plan.compile_scene_plan(PROMPT, 2, config=config, seed=1).resolutions == first.resolutions
+    assert len(calls) == 2
+    catalog.remote_catalog.cache_clear()
+    assert plan.compile_scene_plan(PROMPT, 2, config=config, seed=1).resolutions == first.resolutions
+    assert len(calls) == 4
+
+
+def test_incremental_refresh_and_failure_keep_last_good_names(config, monkeypatch):
+    state = catalog.remote_catalog(config["api_base"])
+    pages = iter([page(1), page(2, rows={"color": {**ROWS["color"], "key": "new", "name": "Peach Day"}})])
+    monkeypatch.setattr(api_client, "api_request", lambda *a, **kw: next(pages))
+    assert not state.lookup(config["api_base"], "Peach Day", [])[0]
+    state.next_check = 0
+    assert state.lookup(config["api_base"], "Peach Day", [])[0][0]["key"] == "new"
+
+    def offline(*args, **kwargs):
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(api_client, "api_request", offline)
+    state.next_check = state.rebuild_at = 0
+    hits, warning = state.lookup(config["api_base"], "Peach Day", [])
+    assert hits and warning
+
+
+@pytest.mark.parametrize("domain", catalog.DOMAINS)
+def test_aliases_and_ambiguity(domain):
+    index = catalog.Catalog()
+    row = dict(ROWS[domain], aliases=["L'été bleu", "Still Lake"])
+    index.add(domain, row, "local")
+    original = catalog.resolve("Still-Lake", [index])[0]
+    for text in (original["name"], original["id"], "L'ÉTÉ BLEU"):
+        assert catalog.resolve(text, [index])[0]["id"] == original["id"]
+    index.add(domain, {**row, "key": "second"}, "local")
+    conflict = catalog.resolve("Still Lake", [index])[0]
+    assert not conflict["confidence"] and len(conflict["candidates"]) == 2
+    assert not catalog.resolve("Still Lakes", [index])
+
+
+def test_offline_examples_and_sound_ids(config):
+    config.pop("api_base")
+    save_static_registry("sound_v2", {"entries": [{"key": KEY, "count": 1},
+                                                 {"key": "s2.00-0-0-0-0", "count": 0}]}, config)
+    assert not catalog.lookup_prompt("s2.00-0-0-0-0", config, {}, {})[0]
+    for text in (KEY, keyspace.sound_v2_cell_id(KEY), catalog.acoustic_name(KEY)):
+        shot = plan.compile_scene_plan(f"A ball. Sound named {text}.", 1, config=config)
+        assert shot.spec.pure_sounds[0]["key"] == KEY
+    audio = generate_audio_from_pure_sounds(shot.spec.pure_sounds, 1000, seed=1)
+    assert len(audio) == 1000 and audio.rms > 0
+    assert len({catalog.acoustic_name(keyspace.sound_v2_ordinal_to_key(i))
+                for i in range(6144)}) == 6144
+
+
+def test_long_color_alias_and_unknown_capability(config):
+    config.pop("api_base")
+    config["registry_mappings"] = [
+        dict(ROWS["color"], domain="color", aliases=["Dawn at the edge of the sea"]),
+        dict(ROWS["semantic"], domain="semantic", target="scene_type"),
+    ]
+    for text in ("Dawn at the edge of the sea", "RGB 14 70 121", "Deep Ocean Blue", "#0E4679"):
+        result = plan.compile_scene_plan(f"A {text} ball. Far Horizon.", 2, config=config)
+        assert subject_rgb(result) == (14, 70, 121)
+        assert result.spec.setting != "ocean"
+        assert any("scene_type" in w for w in result.warnings)
+        assert all(b["domain"] != "semantic" for b in result.bindings)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
+def test_delivered_clip_keeps_named_rgb_and_acoustic_band(config, tmp_path):
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=24)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [dict(ROWS[d], domain=d) for d in ("color", "sound")]
+    prompt = "A solid Deep Ocean Blue frame. Sound named Glass Chime."
+    generator = ProceduralVideoGenerator(config=config)
+    generator.prepare(prompt, 1, seed=42)
+    path = generate_full_video(prompt, 1, generator=generator, config=config, output_path=tmp_path / "named.mp4")
+    decode = ["ffmpeg", "-v", "error", "-i", str(path)]
+    rgb = subprocess.check_output([*decode, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+    pixels = np.frombuffer(rgb, dtype=np.uint8).reshape(-1, 3)
+    assert np.mean(np.all(np.abs(pixels - [14, 70, 121]) <= 8, axis=1)) >= .99
+    data = subprocess.check_output([*decode, "-ac", "1", "-ar", "44100", "-f", "s16le", "-"])
+    pcm = np.frombuffer(data, dtype="<i2").astype(float)
+    assert np.max(np.abs(pcm)) > 500
+    peak = np.argmax(np.abs(np.fft.rfft(pcm))) * 44100 / len(pcm)
+    assert 800 <= peak < 1600

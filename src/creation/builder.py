@@ -960,6 +960,17 @@ def _directed_colors(knowledge: dict[str, Any] | None) -> dict[str, dict]:
                 "source": "local" if source == "_local_colors" else knowledge.get("_color_source", "snapshot"),
                 "locked": True,
             })
+    for hit in (knowledge or {}).get("_resolutions", []):
+        if hit["domain"] != "color":
+            continue
+        name = " ".join(hit["text"].lower().split())
+        if name in origins:
+            continue
+        if not hit["confidence"]:
+            # Keep a sentinel so a shorter suffix cannot silently win.
+            colors[name] = None
+            continue
+        colors[name] = {**hit, "name": name, "rgb": tuple(hit["recipe"]["rgb"]), "locked": True}
     return colors
 
 
@@ -976,10 +987,13 @@ def _subject_color(prompt: str, label: str, colors: dict[str, dict]) -> dict | N
         return None
     match = re.search(r"\b" + re.escape(label) + r"\b", prompt.lower())
     if match:
-        words = list(re.finditer(r"\S+", prompt[:match.start()].lower()))[-4:]
+        width = max((len(name.split()) for name in colors), default=4)
+        words = list(re.finditer(r"\S+", prompt[:match.start()].lower()))[-width:]
         for i, word in enumerate(words):
             name = " ".join(w[0] for w in words[i:])
             if name in colors:
+                if colors[name] is None:
+                    return None
                 return {**colors[name], "span": [word.start(), words[-1].end()]}
     return None
 

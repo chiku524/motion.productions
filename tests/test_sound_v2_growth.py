@@ -72,7 +72,8 @@ def test_payload_cap_per_clip_and_backlog_drains(cfg, monkeypatch):
 def test_payload_shape_is_a_plain_static_sound_row(cfg):
     p = V.record_clip_cells([_seg(2015)], config=cfg, source_prompt="sound v2 cell survey")["payloads"][0]
     assert p["key"] == K.sound_v2_ordinal_to_key(2015) and p["key"].startswith("s2.")
-    assert p["name"] == "sound.L1#02015" and p["evidence_tier"] == "observed"
+    assert p["v2_cell"] == "sound.L1#02015" and p["evidence_tier"] == "observed"
+    assert "Level" in p["name"] and "sound.L1" not in p["name"]
     assert p["depth_breakdown"]["ordinal"] == 2015 and p["depth_breakdown"]["tier"] == "observed"
     assert 0 < p["strength_pct"] <= 100 and p["tone"].startswith("band")
 

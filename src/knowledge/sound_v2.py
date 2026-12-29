@@ -73,6 +73,8 @@ def _entry(idx: dict[int, dict[str, Any]], data: dict[str, Any], ordinal: int) -
 
 
 def _payload(e: dict[str, Any], source_prompt: str) -> dict[str, Any]:
+    from .catalog import acoustic_name
+
     key = e["key"]
     summary = K.sound_v2_cell_summary(key)
     summary["tier"] = normalize_tier(e.get("evidence_tier"))
@@ -82,7 +84,7 @@ def _payload(e: dict[str, Any], source_prompt: str) -> dict[str, Any]:
     bins = summary["bins"]
     return {
         "key": key,
-        "name": e["cell_id"],
+        "name": acoustic_name(key),
         "amplitude": round(amp, 5),
         "weight": round(amp, 5),
         "strength_pct": round(min(1.0, amp) * 100.0, 2),
