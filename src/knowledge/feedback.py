@@ -49,6 +49,37 @@ def _fingerprint(prompt):
     return hashlib.sha256(" ".join(prompt.lower().split()).encode()).hexdigest()
 
 
+_GROUP_CHECKS = {
+    "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
+    "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
+    "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
+}
+
+
+def _group_target(wants, failed, duration):
+    """Reduce a measured group failure to primitive parameters for the two-second slot."""
+    from ..analysis.verification import COLORS
+
+    kind = next((k for k in _GROUP_CHECKS if k in wants), None)
+    if not kind or not failed & _GROUP_CHECKS[kind]:
+        return None
+    names = {rgb: name for name, rgb in COLORS.items()}
+    fields = {"group": kind, "colors": [names[c] for c in wants[kind]]}
+    if kind == "tracks":
+        fields.update(directions=wants["directions"], parallel=wants["parallel"])
+        if wants["boundary"] is not None:
+            # Retain relative timing at 24 fps. Both beats need at least three frames.
+            frame = 48 * wants["boundary"] / duration if duration > 0 else 0
+            if not 3 <= frame <= 45:
+                return None
+            fields["frame"] = round(frame)
+    elif kind == "crossing":
+        fields["front"] = wants["front"]
+    else:
+        fields["impact"] = bool(wants.get("impacts") or wants.get("quieter"))
+    return json.dumps(fields, sort_keys=True)
+
+
 def _targets(prompt, plan, report):
     from ..analysis.verification import _requirements
     from .color_cells import rgb_to_id
@@ -62,7 +93,10 @@ def _targets(prompt, plan, report):
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
-    if failed & temporal and wants.get("ball"):
+    group = _group_target(wants, failed, plan.duration)
+    if group:
+        yield "balanced", group
+    elif failed & temporal and wants.get("ball"):
         # Only constrained fields are stored; no raw brief, user identifiers or media.
         yield "balanced", json.dumps({
             "direction": wants.get("direction", "right"), "count": wants.get("bounce") or 2,
@@ -235,6 +269,44 @@ def semantic_result(probe, prompt, instruction):
         finish("semantic", probe[1], getattr(instruction, field, None) == value)
 
 
+def _probe_prompt(fields):
+    kind = fields.get("group")
+    if kind is None:
+        # Existing desktop queues store single-ball targets without a group.
+        counts = {1: "once", 2: "twice", 3: "three times"}
+        prompt = f"A red ball bounces {counts[fields['count']]} to the {fields['direction']}"
+        if fields["impact"]:
+            prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
+        return prompt
+    first, second = fields["colors"]
+    if kind == "tracks":
+        a, b = fields["directions"]
+        link = "while" if fields["parallel"] else "then"
+        if "frame" in fields:
+            link += f" at {fields['frame'] / 24:.5f} seconds"
+        return f"A {first} ball moves {a}, {link} a {second} ball moves {b}."
+    if kind == "crossing":
+        relation = "behind" if fields["front"] == 1 else "in front of"
+        return f"A {first} ball passes {relation} a {second} ball."
+    if kind == "collision":
+        sound = " with an impact sound" if fields["impact"] else ""
+        return f"A {first} ball hits a {second} ball{sound}."
+    raise ValueError("Unknown group probe")
+
+
+def _probe_hit(fields, result):
+    if result.get("status") != "pass":
+        return False
+    kind = fields.get("group")
+    if kind is None:
+        return True
+    required = _GROUP_CHECKS[kind]
+    if kind == "collision" and not fields["impact"]:
+        required = required - {"audible_impacts", "impact_sync"}
+    checks = result.get("checks", {})
+    return all(checks.get(name, {}).get("status") == "pass" for name in required)
+
+
 def balanced_probe(cycle):
     """Run a small isolated temporal probe, outside publication and registry writes."""
     if cycle % 8 or os.getenv("D1_BUDGET_NAME") != "balanced":
@@ -248,10 +320,7 @@ def balanced_probe(cycle):
         from ..procedural.generator import ProceduralVideoGenerator
 
         fields = json.loads(target)
-        counts = {1: "once", 2: "twice", 3: "three times"}
-        prompt = f"A red ball bounces {counts[fields['count']]} to the {fields['direction']}"
-        if fields["impact"]:
-            prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
+        prompt = _probe_prompt(fields)
         with tempfile.TemporaryDirectory(prefix="motion-probe-") as root:
             cfg = {"generation_mode": "production", "feedback_probe": True,
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
@@ -260,8 +329,9 @@ def balanced_probe(cycle):
             generator.prepare(prompt, 2, seed=cycle)
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")
             result = generator.last_verification or {}
-            finish("balanced", target, result.get("status") == "pass")
-            logger.info("Balanced temporal probe %s", result.get("status"))
+            hit = _probe_hit(fields, result)
+            finish("balanced", target, hit)
+            logger.info("Balanced %s probe %s", fields.get("group", "bounce"), "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")
 

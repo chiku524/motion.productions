@@ -6,7 +6,7 @@ The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer l
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
 | Sound | One slot per v2 survey can target a failed sound cell. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
-| Balanced | At most once every eight loop iterations run a separate two-second 256×144 motion and audio probe using a primitive ball. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
+| Balanced | At most once every eight loop iterations run one two-second 256×144 motion and audio probe using one or two primitive balls. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
 | Interpret | Prioritize pending or backfill prompts matching a local fingerprint. Substitute one controlled setting or theme test into an existing generated language batch. | Retire processed priorities and check the resulting instruction against the selected primitive. |
 
 A probe hit means the focused test succeeded. It does not certify the original video, fix an encoder, verify narrative fidelity or directly promote a registry entry. An unattainable cell can still fail. The normal color queue, underfilled-family weighting, unseen sound survey, cross-axis pairing, novelty gates, discovery/production split and D1 write limits remain active.
@@ -14,6 +14,18 @@ A probe hit means the focused test succeeded. It does not certify the original v
 Each target is deduplicated and ranked by request frequency discounted by attempts. Claims use a transaction and a cooldown. After three reservations another failure after a day is required for a new round. Rows expire after seven days without demand. The table holds at most 256 priorities. Interpretation matching uses a stable local digest, so treat the database as private. It contains no raw user prompts or media. An inaccessible database logs a warning and leaves generation available.
 
 Inspect locally with `docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback`. Rows mark the demand, attempts, next eligible time and latest outcome. The queue does not replay user content. To test without a fleet, run `python -m pytest tests/test_discovery_feedback.py`.
+
+## Two-ball probes
+
+The balanced worker shares its existing slot between bounce tests and three kinds of failed group checks.
+
+* For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
+* For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.
+* For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
+
+The worker builds a new procedural test from those parameters. Camera placement, setting, material, unrelated text and engine-specific characteristics are outside its scope. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
+
+In an offline test a studio clip showing a red ball behind a blue ball failed a request for the opposite order. The small probe passed and the outcome stayed pending. A subsequent matching studio render showed full cover at frame 24, retained at least 98.9% of the foreground hue area and closed the case as a pass.
 
 ## Later production deliveries
 

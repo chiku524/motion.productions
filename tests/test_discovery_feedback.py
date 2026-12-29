@@ -165,6 +165,36 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("prompt,reason,kind", [
+    ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
+    ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
+    ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),
+    ("A red ball moves left, then at 1.5 seconds a blue ball moves right.", "motion_timing", "tracks"),
+])
+def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch, prompt, reason, kind):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    record(prompt + " Private details.", reason, duration=4)
+    rows = feedback.priorities()
+    assert len(rows) == 1 and rows[0]["role"] == "balanced"
+    fields = json.loads(rows[0]["target"])
+    assert fields["group"] == kind and "private" not in str(fields).lower()
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    if "1.5 seconds" in prompt:
+        assert fields["frame"] == 18
+    feedback.balanced_probe(8)
+    row, = feedback.priorities()
+    assert row["outcome"] == "hit" and row["attempts"] == 1
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+
+
+def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
+    record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
+    record("A blue ball passes behind a navy ball.", "occlusion")
+    record("A red ball hits a blue ball.", "video_decode")
+    assert not feedback.priorities()
+
+
 def test_off_switch_and_bound(monkeypatch):
     monkeypatch.setattr(feedback, "LIMIT", 2)
     for name in ("green", "blue", "red"):
