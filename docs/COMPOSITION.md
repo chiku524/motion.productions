@@ -11,6 +11,14 @@ Give each copy a unique name in double quotes after `named` or `called`. Declare
 
 The independent verifier resolves a two-ball introduction with distinct [registry or primitive hues](OUTPUT_VERIFICATION.md#registry-colors-in-two-subject-checks) followed by one reference to each name. Same-hue identity and longer chains remain unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
 
+## Percentage paths
+
+Try “A red ball moves from (20%, 70%) via (50%, 20%) to (80%, 70%). Fixed camera.” Each pair gives the subject center as a percentage of frame width from the left and height from the top. Use 2–12 points between 0% and 100%, including the start and end. Allow space around each center to keep the entire subject visible.
+
+The planner divides the action duration evenly among straight segments. Repeat `via` for additional turns or repeat a point to hold the position for one segment. The studio and procedural renderer share the same positions. Video AI shows the percentages in the action preview.
+
+“A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).” The cube waits at its first coordinate. A later path for an actor that has already moved must begin at its previous endpoint.
+
 ## Other directions
 
 * “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.

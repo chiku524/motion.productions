@@ -190,6 +190,18 @@ def _requirements(prompt, bindings):
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
+    # Reconstruct requested screen positions directly from the unplanned brief.
+    coord = r"\d{1,3}(?:\.\d+)?\s*%"
+    point = rf"\(\s*{coord}\s*,\s*{coord}\s*\)"
+    route = re.search(rf"\b(?:moves?|slides?|travels?)\s+from\s*{point}"
+                      rf"(?:\s*,?\s*via\s*{point}){{0,10}}\s*,?\s*to\s*{point}", text)
+    if route:
+        text = text[:route.start()] + " " + text[route.end():]
+        values = [float(n) / 100 for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", route[0])]
+        if max(values) > 1 or re.search(r"\b(?:then|while|via)\b", text):
+            unsupported.append("path_sequence")
+        else:
+            wants["path"] = list(zip(values[::2], values[1::2]))
     direction = take(r"(?:from )?(?:left to right|right to left)|to (?:the )?(?:right|left)|rightward|leftward")
     if direction:
         wants["direction"] = "right" if direction[0].removesuffix("ward").endswith("right") else "left"
@@ -202,14 +214,14 @@ def _requirements(prompt, bindings):
         wants["impacts"] = True
     if take(r"solid|uniform|flat"):
         wants["solid"] = True
-    if take(r"ball|circle"):
+    if take(r"ball|circle|sphere"):
         wants["ball"] = True
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
     if "rgb" in wants and "ball" not in wants and "solid" not in wants:
         unsupported.append("color_target")
-    if "ball" not in wants and any(k in wants for k in ("direction", "bounce")):
+    if "ball" not in wants and any(k in wants for k in ("direction", "bounce", "path")):
         unsupported.append("subject_tracking")
     if "ball" in wants and "solid" in wants:
         unsupported.append("multiple_targets")
@@ -606,6 +618,19 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("ball_hue_shape", visible, len(centers), frames)
         if visible:
             hits = _contacts(centers)
+        if "path" in wants:
+            points = np.array(wants["path"])
+            if not visible or duration <= 0 or frames < 3 * (len(points) - 1):
+                check("waypoints", None)
+            else:
+                times = np.linspace(0., duration, len(points))
+                samples = np.arange(frames) / fps
+                expected = np.column_stack([np.interp(samples, times, axis) for axis in points.T])
+                errors = np.linalg.norm(np.asarray(centers) - expected, axis=1)
+                worst = int(errors.argmax())
+                check("waypoints", errors[worst] <= .045,
+                      {"maxError": round(float(errors[worst]), 4), "frame": worst},
+                      "position error <= 0.045 in normalized frame coordinates")
         if "direction" in wants:
             dx = centers[-1][0] - centers[0][0] if visible else 0
             sign = 1 if wants["direction"] == "right" else -1

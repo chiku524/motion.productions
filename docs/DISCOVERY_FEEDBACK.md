@@ -23,6 +23,10 @@ When a decoded delivery misses requested rain or snow, the interpret worker test
 
 An offline check scored a rain clip against the snow alias Winter Veil. The lowest one-second window scored zero. Both local probes passed and both follow-ups stayed pending until a matching snow clip scored 100%. That one delivery closed both follow-ups. The private alias was absent from the synthetic prompts.
 
+## Percentage path probes
+
+When the decoded single-ball trajectory misses a requested path, the balanced worker can revisit the color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both subject tracking and the per-frame position check.
+
 ## Two-ball probes
 
 The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks.

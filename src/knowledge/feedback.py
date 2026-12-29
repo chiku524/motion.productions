@@ -111,6 +111,9 @@ def _targets(prompt, plan, report):
     group = _group_target(wants, failed, plan.duration)
     if group:
         yield "balanced", group
+    elif "waypoints" in failed and "path" in wants and "rgb" in wants:
+        points = [[round(x * 100, 2), round(y * 100, 2)] for x, y in wants["path"]]
+        yield "balanced", json.dumps({"path": points, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
     elif failed & temporal and wants.get("ball"):
         # Only constrained fields are stored; no raw brief, user identifiers or media.
         yield "balanced", json.dumps({
@@ -285,6 +288,9 @@ def semantic_result(probe, prompt, instruction):
 
 
 def _probe_prompt(fields):
+    if "path" in fields:
+        points = [f"({x}%, {y}%)" for x, y in fields["path"]]
+        return f"A {fields['colors'][0]} ball moves from " + " via ".join(points[:-1]) + " to " + points[-1]
     if "weather" in fields:
         subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
         return subject + fields["weather"] + "."
@@ -318,6 +324,8 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "path" in fields:
+        return all(checks.get(k, {}).get("status") == "pass" for k in ("ball_hue_shape", "waypoints"))
     if "weather" in fields:
         required = {"falling_" + fields["weather"]}
         if fields["colors"]:
@@ -361,8 +369,8 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            logger.info("Balanced %s probe %s", fields.get("group") or fields.get("weather", "bounce"),
-                        "hit" if hit else "miss")
+            kind = fields.get("group") or fields.get("weather") or ("path" if "path" in fields else "bounce")
+            logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")
 

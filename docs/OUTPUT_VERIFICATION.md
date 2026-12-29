@@ -67,6 +67,12 @@ For two separately colored balls with explicit horizontal travel, the verifier l
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
 
+## Percentage paths
+
+For one colored ball, read the percentages directly from the original prompt. Compare the measured center in every decoded frame against equal-duration linear segments between the requested waypoints. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. Fewer than three frames per segment, boxes and sequences of multiple paths are outside this check.
+
+A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
+
 ## Orbital motion
 
 Track both distinct ball hues in every decoded frame. Measure the angle of the moving ball around the other ball using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.

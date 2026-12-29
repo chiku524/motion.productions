@@ -209,7 +209,9 @@
         }
         $("actions").textContent = (plan.actions || []).map(a =>
           [a.start.toFixed(2) + "–" + a.end.toFixed(2) + " s", actors.get(a.subject),
-           a.verb, a.count ? "×" + a.count : "", a.direction, actors.get(a.object)].filter(Boolean).join(" ")
+           a.verb, a.count ? "×" + a.count : "", a.direction, actors.get(a.object),
+           a.points?.map(point => "(" + point.map(n => Number((100*n).toFixed(2)) + "%").join(", ") + ")").join(" → ")
+          ].filter(Boolean).join(" ")
         ).join(" · ");
         $("camera").textContent = "Camera · " + plan.camera.motion + " · " + plan.camera.steadiness;
         const cues = plan.audio.events.map(e => e.kind + " at " + Number(e.t_sec).toFixed(2) + " s");

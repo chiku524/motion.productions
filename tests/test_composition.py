@@ -196,6 +196,41 @@ def test_named_orbit_closes_before_next_action(config):
     assert not bad.preview()["actions"] and any("whole turns" in w for w in bad.warnings)
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_measured_screen_path_requires_each_leg(config, tmp_path, engine):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = "A red ball moves from (20%, 70%) via (50%, 20%) to (80%, 70%). Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    action, = plan.preview()["actions"]
+    assert action["points"] == [(.2, .7), (.5, .2), (.8, .7)]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "path.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    assert gen.last_verification["checks"]["waypoints"]["observed"]["maxError"] < .03
+    for wrong in (prompt.replace("via (50%, 20%) ", ""), prompt.replace("50%", "30%")):
+        assert verify_output(path, wrong, 2)["checks"]["waypoints"]["status"] == "fail"
+
+
+def test_delayed_path_holds_at_declared_first_point(config):
+    prompt = ("A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds "
+              "a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).")
+    plan = compile_scene_plan(prompt, 3.5, config=config, seed=42)
+    first, second = plan.spec.scene_layers
+    assert sample_layer_at(second, 0)["x"] == .755
+    assert sample_layer_at(second, 1.5) == sample_layer_at(second, 0)
+    assert sample_layer_at(second, 2.5)["y"] == .4
+    assert sample_layer_at(first, 3.5)["x"] == .8
+
+
+@pytest.mark.parametrize("route", ["(110%, 20%) to (50%, 50%)", "(10%, 10%) via (50%, 50%)",
+                                   "(20%, 20%) to (40%, 40%), then moves from (20%, 30%) to (90%, 80%)"])
+def test_invalid_or_discontinuous_paths_warn(config, route):
+    plan = compile_scene_plan("A red ball moves from " + route, 2, config=config)
+    assert not plan.preview()["actions"]
+    assert any("points" in warning or "endpoint" in warning for warning in plan.warnings)
+
+
 def test_named_subjects_bounce_independently(config):
     config["registry_mappings"] = [{"domain": "color", "key": "sea", "name": "Ocean Crest",
                                     "r": 10, "g": 130, "b": 180}]

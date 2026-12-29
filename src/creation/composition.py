@@ -20,6 +20,36 @@ _BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3])
 _COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
 _ORBIT_COUNT = {**_COUNT, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}
 _RADIUS = .058
+_PATH_START = re.compile(r"\b(?:moves?|slides?|travels?)\s+from\s*(?=\()", re.I)
+_PERCENT = r"(\d{1,3}(?:\.\d+)?)\s*%"
+_POINT = re.compile(rf"\(\s*{_PERCENT}\s*,\s*{_PERCENT}\s*\)")
+_LINK = re.compile(r"\s*,?\s*(via|to)\b\s*", re.I)
+
+
+def _waypoints(text):
+    """Read an explicit screen-space polyline. The first and last points are mandatory."""
+    match = _PATH_START.search(text)
+    if not match:
+        return None
+    points = []
+    pos, final = match.end(), False
+    while len(points) < 12:
+        point = _POINT.match(text, pos)
+        if not point:
+            break
+        x, y = (float(value) / 100 for value in point.groups())
+        if max(x, y) > 1:
+            break
+        points.append((x, y))
+        link = _LINK.match(text, point.end())
+        if final:
+            if not link:
+                return points
+            break
+        if not link:
+            break
+        pos, final = link.end(), link[1].lower() == "to"
+    raise ValueError("Use 2–12 points from (x%, y%) via optional points to (x%, y%), each within 0–100%.")
 
 
 @dataclass
@@ -144,7 +174,10 @@ def compose(plan):
     except ValueError as exc:
         plan.warnings.append(str(exc))
         return False
-    if len(actors) < 2:
+    path_request = _PATH_START.search(prompt)
+    if len(actors) < 2 and not (path_request and actors):
+        if path_request:
+            plan.warnings.append("A path needs a colored ball or box.")
         if len(mentions) >= 2 and re.search(r"\band (?:a|another) ", prompt, re.I):
             plan.warnings.append("Repeated identical subjects need distinct quoted names or colors.")
         return False
@@ -156,7 +189,7 @@ def compose(plan):
         plan.warnings.append("Sequence boundaries must increase within the clip.")
         return False
     for i, actor in enumerate(actors):
-        actor.x = .19 + .62 * i / (len(actors) - 1)
+        actor.x = .19 + .62 * i / max(1, len(actors) - 1)
         # Pre-position later actors before their turn. They must hold still
         # through earlier beats rather than jump to their start point.
         for idx, (_, after, subject) in enumerate(mentions):
@@ -164,12 +197,20 @@ def compose(plan):
                 continue
             stop = mentions[idx + 1][0] if idx + 1 < len(mentions) else len(prompt)
             clause = prompt[after:stop]
-            if not actor.label or _MOVE.search(clause) or _BOUNCE.search(clause) or _RELATION.search(clause):
+            if (not actor.label or _MOVE.search(clause) or _BOUNCE.search(clause)
+                    or _RELATION.search(clause) or _PATH_START.search(clause)):
                 break
+        if _PATH_START.search(clause):
+            try:
+                actor.x, actor.y = _waypoints(clause)[0]
+            except ValueError as exc:
+                plan.warnings.append(str(exc))
+                return False
+            continue
         move = _MOVE.search(clause)
         if move and move[1].lower() in ("left", "right"):
             actor.x = .15 if move[1].lower() == "right" else .85
-            actor.y = .24 + .52 * i / (len(actors) - 1)
+            actor.y = .24 + .52 * i / max(1, len(actors) - 1)
         if _BOUNCE.search(clause):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}
@@ -196,7 +237,21 @@ def compose(plan):
             pair = _RELATION.search(words) if other else None
             layer = layers[actor.key]
             action = {"subject": actor.key, "start": start, "end": end}
-            if pair and other[2] is not actor:
+            try:
+                path = _waypoints(words)
+            except ValueError as exc:
+                plan.warnings.append(str(exc))
+                return False
+            if path:
+                if start and math.dist((actor.x, actor.y), path[0]) > 1e-6:
+                    plan.warnings.append("A later path must start at the actor's previous endpoint.")
+                    return False
+                for i, (x, y) in enumerate(path):
+                    t = end if i == len(path)-1 else start + (end-start) * i / (len(path)-1)
+                    _put(layer, t, x, y)
+                actor.x, actor.y = path[-1]
+                action.update(verb="path", points=path)
+            elif pair and other[2] is not actor:
                 partner = other[2]
                 dest = layers[partner.key]
                 relation = pair[0].lower()
@@ -272,7 +327,7 @@ def compose(plan):
                 direction = move[1].lower() if move else None
                 if not start and direction in ("left", "right") and not jump:
                     actor.x = .15 if direction == "right" else .85
-                    actor.y = .24 + .52 * actors.index(actor) / (len(actors) - 1)
+                    actor.y = .24 + .52 * actors.index(actor) / max(1, len(actors) - 1)
                 x = {"right": .85, "left": .15}.get(direction, actor.x)
                 y = {"up": .2, "down": .8}.get(direction, actor.y)
                 if jump:
