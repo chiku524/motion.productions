@@ -249,8 +249,20 @@ async function proxyProceduralRender(
   if (meta.planId && res.headers.get("X-Motion-Plan") !== meta.planId) {
     return json({ error: "Renderer did not confirm the requested scene plan" }, 502);
   }
+  const evidence = res.headers.get("X-Motion-Verification");
+  let verification: string | undefined;
+  if (evidence && evidence.length <= 4096) {
+    try {
+      const report = JSON.parse(evidence);
+      if (report?.version === "motion.verification.v1" && report.planId &&
+          report.planId === res.headers.get("X-Motion-Plan") &&
+          ["pass", "fail", "unsupported", "error"].includes(report.status) &&
+          report.checks && typeof report.checks === "object") verification = evidence;
+    } catch { /* Preserve the download if a legacy renderer sends invalid evidence. */ }
+  }
   return new Response(res.body, {
     headers: {
+      ...(verification ? { "X-Motion-Verification": verification } : {}),
       ...(meta.planId ? { "X-Motion-Plan": String(meta.planId) } : {}),
       "Content-Type": "video/mp4",
       "Cache-Control": "no-store",

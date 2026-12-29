@@ -91,6 +91,9 @@ def main() -> None:
         config=config,
     )
     print(f"Done. Video: {path}")
+    if generator.last_verification:
+        import json
+        print(json.dumps({"verification": generator.last_verification}))
 
     if args.learn:
         from src.learning import log_run

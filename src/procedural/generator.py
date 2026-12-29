@@ -35,6 +35,7 @@ class ProceduralVideoGenerator(VideoGenerator):
         self._config = config
         self._prepared = plan
         self.last_plan: ScenePlan | None = None
+        self.last_verification: dict | None = None
 
     def prepare(self, prompt: str, duration: float, seed: int | None = None) -> ScenePlan:
         """Freeze an entire directed shot sequence for a subsequent render."""
@@ -110,6 +111,7 @@ class ProceduralVideoGenerator(VideoGenerator):
         elif plan.prompt != prompt or plan.duration != duration_seconds or plan.seed != seed:
             raise ValueError("Render inputs differ from the prepared scene plan")
         self.last_plan = plan
+        self.last_verification = None
         base_spec, instruction, scene_script = plan.spec, plan.instruction, plan.script
         render_cfg = (config or {}).get("render") or {}
         # Enhanced path defaults to 720p unless draft quality is forced or size already larger

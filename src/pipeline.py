@@ -12,6 +12,15 @@ from .prompt import enrich_prompt
 from .video_generator.base import VideoGenerator
 
 
+def _verify_delivery(generator, path, prompt, duration, *, segmented=False):
+    plan = getattr(generator, "last_plan", None)
+    if plan is None or plan.spec.instance.get("generation_mode") != "production":
+        return
+    from .analysis.verification import verify_render
+    # No single plan ID or registry binding covers the assembled timeline.
+    generator.last_verification = verify_render(path, None if segmented else plan, prompt, duration)
+
+
 def generate_full_video(
     prompt: str,
     duration_seconds: float,
@@ -63,6 +72,7 @@ def generate_full_video(
         output_path = _add_audio(
             output_path, config, prompt, spec=spec, instruction=instruction, cut_times=cut_times
         )
+        _verify_delivery(generator, output_path, prompt, duration_seconds)
         return output_path
 
     # Long-form: segments with temporal continuation, then concat
@@ -106,6 +116,7 @@ def generate_full_video(
         output_path, config, effective_prompt, spec=spec, instruction=instruction, cut_times=cut_times
     )
 
+    _verify_delivery(generator, output_path, prompt, duration_seconds, segmented=True)
     for p in segment_paths:
         try:
             p.unlink(missing_ok=True)

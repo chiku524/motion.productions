@@ -241,6 +241,9 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         self.send_header("X-Motion-Engine", engine)
         if generator.last_plan:
             self.send_header("X-Motion-Plan", generator.last_plan.plan_id)
+        if generator.last_verification:
+            from src.analysis.verification import header_value
+            self.send_header("X-Motion-Verification", header_value(generator.last_verification))
         self.end_headers()
         self.wfile.write(data)
 

@@ -13,6 +13,7 @@ Requires: the API must be deployed. Jobs stay "pending" until this script (or si
 processes them and uploads the video.
 """
 import argparse
+import json
 import os
 import time
 from pathlib import Path
@@ -95,6 +96,8 @@ def process_job(job: dict, api_base: str, config: dict, learn: bool) -> bool:
             output_path=out_path,
             config=config,
         )
+        if generator.last_verification:
+            print(json.dumps({"job_id": job_id, "verification": generator.last_verification}))
         upload_video(api_base, job_id, path)
         print(f"  Uploaded: {path}")
 

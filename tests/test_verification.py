@@ -1,0 +1,153 @@
+"""Counterexamples are deliberately independent of the procedural renderer."""
+import json
+import shutil
+import subprocess
+from threading import Thread
+
+import imageio_ffmpeg
+import numpy as np
+import pytest
+import requests
+
+from scripts import procedural_render_server as server
+from scripts.verify_output import evaluate
+from src.analysis.verification import header_value, verify_output
+from src.pipeline import generate_full_video
+from src.procedural.generator import ProceduralVideoGenerator
+
+BRIEF = "A red ball bounces twice to the right with progressively quieter impact sounds. Fixed camera."
+
+
+def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False):
+    frames = []
+    y, x = np.indices((144, 256))
+    for i in range(48):
+        background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
+        frame = np.repeat(background[..., None], 3, axis=2)
+        if solid:
+            frame[:] = (255, 0, 0)
+        elif not (missing and i == 20):
+            cy = 40 + 68 * (1 - abs(i % 24 - 12) / 12) ** 2
+            frame[(x - (25 + 4 * i)) ** 2 + (y - cy) ** 2 < 16 ** 2] = (240, 14, 14)
+        frames.append(frame)
+    pcm = np.zeros(48000)
+    for i, start in enumerate([12000, 36000]):
+        amp = [12000, 5000][1 - i if reverse else i]
+        pcm[start + delay:start + delay + 1200] = amp * np.sin(np.arange(1200) * .13)
+    audio = path.with_suffix(".pcm")
+    audio.write_bytes(pcm.astype("<i2").tobytes())
+    args = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "rawvideo",
+            "-s", "256x144", "-pix_fmt", "rgb24", "-framerate", "24", "-i", "-",
+            "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(audio), "-c:v", "libx264",
+            "-pix_fmt", "yuv420p", "-c:a", "aac"]
+    if mute:
+        args += ["-af", "volume=0"]
+    subprocess.run([*args, str(path)], input=np.asarray(frames).tobytes(), check=True)
+    return path
+
+
+@pytest.fixture(scope="module")
+def delivery(tmp_path_factory):
+    return encode(tmp_path_factory.mktemp("delivery") / "reference.mp4")
+
+
+def test_measurements_come_from_media_and_prompt_not_planned_events(delivery):
+    fake = [{"domain": "motion", "count": 7}, {"domain": "color", "name": "red", "rgb": [0, 0, 255]}]
+    report = verify_output(delivery, BRIEF, 2, bindings=fake)
+    assert report["status"] == "pass", report
+    assert report["contactFrames"] == [12, 36]
+    assert report["onsetSeconds"] == pytest.approx([.5, 1.5], abs=.01)
+    assert json.loads(header_value(report)) == report
+
+
+@pytest.mark.parametrize("prompt,key", [
+    (BRIEF.replace("red", "blue"), "ball_hue_shape"),
+    (BRIEF.replace("right", "left"), "direction"),
+    (BRIEF.replace("twice", "three times"), "bounces"),
+    ("A red ball. No audio.", "silence"),
+    ("A solid red frame. No motion.", "stillness"),
+])
+def test_reject_wrong_brief(delivery, prompt, key):
+    result = verify_output(delivery, prompt, 2)
+    assert result["status"] == result["checks"][key]["status"] == "fail"
+
+
+@pytest.mark.parametrize("changes,key", [
+    ({"delay": 3600}, "impact_sync"), ({"reverse": True}, "decreasing_energy"),
+    ({"drift": True}, "fixed_background"), ({"missing": True}, "ball_hue_shape"),
+    ({"mute": True}, "audible_impacts"),
+])
+def test_reject_wrong_delivery(tmp_path, changes, key):
+    report = verify_output(encode(tmp_path / "altered.mp4", **changes), BRIEF, 2)
+    assert report["status"] == report["checks"][key]["status"] == "fail", report
+
+
+def test_solid_and_silent_with_unsupported_camera(tmp_path):
+    video = encode(tmp_path / "still.mp4", solid=True, mute=True)
+    brief = "A solid red frame. No motion. Silent."
+    report = verify_output(video, brief, 2)
+    assert report["status"] == "pass", report
+    assert verify_output(video, brief.replace("red", "blue"), 2)["status"] == "fail"
+    assert verify_output(video, brief + " Fixed camera.", 2)["status"] == "unsupported"
+
+
+def test_unreadable_and_unsupported_clips_stay_in_denominator(delivery):
+    suite = [{"video": delivery.name, "prompt": BRIEF, "duration": 2},
+             {"video": delivery.name, "prompt": "A taxi in the rain.", "duration": 2},
+             {"video": delivery.name, "prompt": BRIEF, "duration": 1},
+             {"video": "missing.mp4", "prompt": BRIEF, "duration": 2}]
+    report = evaluate(suite, delivery.parent)
+    assert report["counts"] == {"pass": 1, "unsupported": 1, "fail": 2}
+    assert report["passRate"] == .25
+    assert verify_output(delivery, BRIEF, 61)["status"] == "unsupported"
+
+
+def test_acoustic_cell_requires_all_five_bins(delivery):
+    bins = dict(amp=11, band=4, flat=0, attack=2, zcr=1)
+    bindings = [{"domain": "sound", "text": "glass chime",
+                 "recipe": {"space": "sound.L1", "bins": bins}}]
+    result = verify_output(delivery, "Sound named glass chime.", 2, bindings=bindings)
+    assert result["status"] == "fail"
+    assert result["checks"]["sound_cell"]["status"] == "fail"
+    assert all("sound_" + key in result["checks"] for key in bins)
+
+
+def test_missing_audio_is_not_silence(delivery, tmp_path):
+    muted = tmp_path / "no-track.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", str(delivery),
+                    "-an", "-c:v", "copy", str(muted)], check=True)
+    assert verify_output(muted, "Silent.", 2)["checks"]["audio_decode"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="renderer needs system FFmpeg")
+def test_renderer_returns_measured_report_for_same_plan(tmp_path, monkeypatch):
+    monkeypatch.delenv("API_BASE", raising=False)
+    monkeypatch.setenv("MOTION_API_SECRET", "test-only")
+    monkeypatch.setattr(server, "_persist_discoveries", lambda *a: None)
+    monkeypatch.setattr(server, "load_config", lambda _: {"output": {"dir": str(tmp_path)}})
+    body = {"prompt": "A red ball bounces twice to the right. Fixed camera.",
+            "duration_seconds": 2, "seed": 42, "width": 256, "height": 144, "fps": 24, "engine": "procedural"}
+    with server.ThreadingHTTPServer(("127.0.0.1", 0), server.ProceduralRenderHandler) as http:
+        thread = Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{http.server_port}/render"
+            res = requests.post(url, json=body, headers={"Authorization": "Bearer test-only"}, timeout=60)
+            assert res.status_code == 200
+            report = json.loads(res.headers["X-Motion-Verification"])
+            assert report["planId"] == res.headers["X-Motion-Plan"]
+            assert report["status"] == "pass", report
+            assert report["contactFrames"] == [16, 39]
+        finally:
+            http.shutdown()
+            thread.join()
+
+
+def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):
+    from src.analysis import verification
+    monkeypatch.setattr(verification, "verify_render", lambda *a: pytest.fail("verified discovery"))
+    config = {"generation_mode": "discovery", "output": {"dir": str(tmp_path), "width": 128,
+                                                          "height": 96, "fps": 12}}
+    gen = ProceduralVideoGenerator(config=config)
+    generate_full_video("A solid blue frame.", 1, generator=gen, config=config, output_path=tmp_path / "d.mp4")
+    assert gen.last_verification is None

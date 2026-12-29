@@ -19,6 +19,8 @@ async function call(route, data) {
 
 test("Python preview and render use the same plan and never substitute Node solids", async (t) => {
   const calls = [];
+  const report = JSON.stringify({version: "motion.verification.v1", planId: plan.id,
+    status: "fail", checks: {direction: {status: "fail"}}});
   t.mock.method(globalThis, "fetch", async (url, request) => {
     const body = JSON.parse(request.body);
     assert.equal(request.headers.Authorization, "Bearer test");
@@ -28,15 +30,30 @@ test("Python preview and render use the same plan and never substitute Node soli
     calls.push(url);
     if (url.endsWith("/plan")) return Response.json({ plan, expiresIn: 900 });
     assert.equal(body.plan_id, plan.id);
-    return new Response("mp4", { headers: { "X-Motion-Plan": plan.id } });
+    return new Response("mp4", { headers: { "X-Motion-Plan": plan.id, "X-Motion-Verification": report } });
   });
   const preview = await (await call("plan", input)).json();
   assert.deepEqual(preview.plan, plan);
   assert.equal(preview.recipe.meta.planId, plan.id);
   const result = await call("render", { recipe: preview.recipe });
   assert.equal(result.headers.get("X-Motion-Plan"), plan.id);
+  assert.equal(result.headers.get("X-Motion-Verification"), report);
   assert.equal(await result.text(), "mp4");
   assert.deepEqual(calls, ["https://renderer.invalid/plan", "https://renderer.invalid/render"]);
+});
+
+test("invalid reports and reports for a different plan never attach to the delivery", async t => {
+  const bad = ["not-json", JSON.stringify({version: "motion.verification.v1", planId: "b".repeat(32),
+    status: "pass", checks: {}})];
+  t.mock.method(globalThis, "fetch", async () => new Response("mp4", {
+    headers: {"X-Motion-Plan": plan.id, "X-Motion-Verification": bad.shift()}
+  }));
+  const recipe = { meta: { engine: input.engine, prompt: input.prompt, planId: plan.id }, scenes: [{durationSec: 2}] };
+  for (let i = 0; i < 2; i++) {
+    const result = await call("render", { recipe });
+    assert.equal(result.headers.get("X-Motion-Verification"), null);
+    assert.equal(await result.text(), "mp4");
+  }
 });
 
 test("failed or incompatible previews cannot silently become renders", async (t) => {

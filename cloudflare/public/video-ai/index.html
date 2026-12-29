@@ -171,6 +171,11 @@
       </form>
 
       <p class="status" id="status" role="status"></p>
+      <section id="verification" hidden aria-live="polite">
+        <h2 id="verdict"></h2>
+        <ul id="measurements"></ul>
+        <details><summary>View measurements</summary><pre id="evidence"></pre></details>
+      </section>
       <section id="brief" hidden>
         <h2 id="overview"></h2>
         <p id="subjects"></p>
@@ -225,6 +230,7 @@
       let revision = 0;
       function refreshInputs() {
         revision++;
+        $("verification").hidden = true;
         const python = $("engine").value !== "recipe";
         $("target").closest(".row").style.display = python ? "none" : "";
         $("procDuration").parentElement.hidden = !python;
@@ -248,6 +254,7 @@
 
       async function plan(ev) {
         ev.preventDefault();
+        $("verification").hidden = true;
         const prompt = $("prompt").value.trim();
         if (!prompt) {
           setStatus("Enter a prompt.");
@@ -293,8 +300,25 @@
         }
       }
 
+      function showVerification(report) {
+        const verdicts = { pass: "All measured requirements passed", fail: "Some requirements failed",
+          unsupported: "Some requirements could not be checked", error: "Verification unavailable" };
+        $("verdict").textContent = verdicts[report.status];
+        const list = $("measurements");
+        list.replaceChildren();
+        for (const [name, check] of Object.entries(report.checks)) {
+          const item = document.createElement("li");
+          item.textContent = name.replaceAll("_", " ") + " · " + check.status;
+          list.append(item);
+        }
+        $("evidence").textContent = JSON.stringify(report, null, 2);
+        $("verification").hidden = false;
+      }
+
       async function render() {
         if (!lastRecipe) return;
+        const submitted = lastRecipe;
+        $("verification").hidden = true;
         setStatus("Rendering (may take a bit)…");
         renderBtn.disabled = true;
         try {
@@ -325,7 +349,11 @@
           a.download = "video-ai-output.mp4";
           a.click();
           URL.revokeObjectURL(url);
-          setStatus("Download started.");
+          if (submitted !== lastRecipe) return;
+          const report = res.headers.get("X-Motion-Verification");
+          setStatus(submitted.meta?.planId && !report ?
+            "Download started. This renderer did not return a verification report." : "Download started.");
+          if (report) showVerification(JSON.parse(report));
         } catch (e) {
           setStatus(String(e.message || e));
         } finally {

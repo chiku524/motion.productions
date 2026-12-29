@@ -1,0 +1,316 @@
+"""Measure the delivered file. No scene graph, animation curves or scheduled events are evidence."""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import subprocess
+from pathlib import Path
+
+import imageio_ffmpeg
+import numpy as np
+
+from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
+from ..audio.features import measure_audio_frame
+from ..knowledge.keyspace import SOUND_V2_FIELDS, sound_v2_bins
+
+VERSION = "motion.verification.v1"
+MAX_SECONDS = 60
+RATE = 44100
+COLORS = dict(COLOR_ORIGIN_PRIMITIVES)
+COUNTS = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
+
+
+def _requirements(prompt, bindings):
+    """Extract explicit requirements independently. Only registry values come from the plan."""
+    text = prompt.lower()
+    wants = {}
+    unsupported = []
+
+    def take(pattern):
+        nonlocal text
+        found = re.search(r"\b(?:" + pattern + r")\b", text)
+        if found:
+            text = text[:found.start()] + " " + text[found.end():]
+        return found
+
+    if take(r"sound named|sound of|audio of"):
+        sound = next((b for b in bindings if b["domain"] == "sound" and b.get("recipe")), None)
+        if sound and sound["recipe"].get("space") == "sound.L1" and sound["text"].lower() in text:
+            wants["acoustics"] = sound["recipe"]["bins"]
+            text = text.replace(sound["text"].lower(), " ", 1)
+        else:
+            unsupported.append("named_sound")
+    if take(r"no (?:audio|sound|music or sound)|silent|silence|without (?:any )?(?:sound|audio)|muted audio"):
+        wants["silence"] = True
+    if take(r"(?:keep (?:the )?)?camera (?:is |stays |remains )?(?:still|locked|fixed|static|stationary)|"
+            r"(?:fixed|locked|static|stationary) camera|no camera movement"):
+        wants["camera"] = True
+    if take(r"no motion|no movement|motionless|still|static"):
+        wants["still"] = True
+    direction = take(r"(?:from )?(?:left to right|right to left)|to (?:the )?(?:right|left)|rightward|leftward")
+    if direction:
+        wants["direction"] = "right" if direction[0].removesuffix("ward").endswith("right") else "left"
+    bounce = take(r"bounc(?:e|es|ing)(?: (once|twice|(?:one|two|three|[123]) times?))?")
+    if bounce:
+        wants["bounce"] = COUNTS.get((bounce[1] or "").split(" ")[0])
+    if take(r"(?:(?:progressively|gradually|successively) )?quieter(?: (?:on|with) each (?:bounce|impact))?"):
+        wants["quieter"] = True
+    if take(r"(?:synchroni[sz]ed )?(?:impacts?|bounce|thump)(?: sounds?| audio| sfx)?|sound on each bounce"):
+        wants["impacts"] = True
+    if take(r"solid|uniform|flat"):
+        wants["solid"] = True
+    if take(r"ball|circle"):
+        wants["ball"] = True
+    # Use literal primitive colors even if a broken planner chose a different RGB.
+    for binding in bindings:
+        if binding["domain"] != "color":
+            continue
+        name = binding["name"].lower()
+        if name not in COLORS and take(re.escape(name)):
+            wants["rgb"] = binding["rgb"]
+            break
+    if "rgb" not in wants:
+        color = take("|".join(COLORS))
+        if color:
+            wants["rgb"] = COLORS[color[0]]
+    if "rgb" in wants and "ball" not in wants and "solid" not in wants:
+        unsupported.append("color_target")
+    if "ball" not in wants and any(k in wants for k in ("direction", "bounce")):
+        unsupported.append("subject_tracking")
+    if "ball" in wants and "solid" in wants:
+        unsupported.append("multiple_targets")
+    if "solid" in wants:
+        take(r"frame|screen|background")
+    residue = re.sub(r"\b(?:a|an|the|and|with|that|it|is|keep|make|show|please|producing)\b", " ", text)
+    if re.search(r"\w", residue) or not wants:
+        unsupported.append("unmeasured_prompt")
+    return wants, unsupported
+
+
+def _ball(frame, hue):
+    """Locate one compact, approximately circular patch of the requested hue."""
+    chroma = frame - frame.min(axis=2, keepdims=True)
+    strength = chroma.max(axis=2)
+    mask = strength > 18
+    y, x = np.nonzero(mask)
+    if x.size < 16:
+        return None
+    selected = np.max(np.abs(chroma[y, x] - strength[y, x, None] * hue), axis=1) <= strength[y, x] * .31
+    y, x = y[selected], x[selected]
+    # Require a local majority to suppress codec speckle and thin outlines.
+    mask.fill(False)
+    mask[y, x] = True
+    padded = np.pad(mask, 1)
+    support = sum(padded[y + i, x + j].astype(np.uint8) for i in range(3) for j in range(3))
+    x, y = x[support >= 5], y[support >= 5]
+    if x.size < 16:
+        return None
+    # Reject isolated matching pixels in textured scenery, without consulting
+    # the planned location. A disk's median radius is about .71 of its radius.
+    distances = np.hypot(x - np.median(x), y - np.median(y))
+    core = distances <= 1.85 * np.median(distances)
+    x, y = x[core], y[core]
+    left, top = int(x.min()), int(y.min())
+    width, height = int(np.ptp(x)) + 1, int(np.ptp(y)) + 1
+    fill = len(x) / (width * height)
+    if not (.42 <= fill <= .91 and .68 <= width / height <= 1.45 and .001 <= len(x) / mask.size <= .45):
+        return None
+    return (float(x.mean()) / frame.shape[1], float(y.mean()) / frame.shape[0],
+            (left, top, width, height))
+
+
+def _contacts(centers):
+    """Detect a downward excursion followed by a rebound, with 4% height hysteresis."""
+    hits = []
+    low = peak = 0
+    for i, (_, y) in enumerate(centers):
+        if y > centers[peak][1]:
+            peak = i
+        if centers[peak][1] - y >= .04:
+            if centers[peak][1] - centers[low][1] >= .04:
+                hits.append(peak)
+            low = peak = i
+        elif y < centers[low][1]:
+            low = i
+    return hits
+
+
+def _background(frame, first, boxes):
+    keep = np.ones(frame.shape[:2], dtype=bool)
+    for box in boxes:
+        if box:
+            x, y, w, h = box
+            keep[max(0, y-h//3):y+h+h//3, max(0, x-w//3):x+w+w//3] = False
+    # Textureless backgrounds offer no evidence of camera stability.
+    if keep.mean() < .25 or np.max(first[keep].std(axis=0)) < 6:
+        return None
+    return float(np.abs(frame - first)[keep].mean())
+
+
+def _video(path, wants):
+    reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
+    rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
+    hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
+    track = wants.get("ball") and np.ptp(rgb) >= 32
+    centers, drift = [], []
+    change, coverage, frames = 0., 1., 0
+    previous = None
+    try:
+        meta = next(reader)
+        fps = meta["fps"]
+        w, h = meta["size"]
+        if not 1 <= fps <= 120 or w * h > 4096 * 2160:
+            raise ValueError("unsupported video format")
+        step = max(1, (max(w, h) + 319) // 320)
+        for raw in reader:
+            if frames >= (MAX_SECONDS + 1) * fps:
+                raise ValueError("video too long")
+            frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[::step, ::step].astype(np.int16)
+            if wants.get("solid") and "rgb" in wants:
+                coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
+            point = _ball(frame, hue) if track else None
+            box = point[2] if point else None
+            if point:
+                centers.append(point[:2])
+            if previous is None:
+                first, first_box = frame, box
+            else:
+                if wants.get("still"):
+                    change = max(change, float(abs(frame - previous).mean()))
+                if wants.get("camera"):
+                    drift.append(_background(frame, first, (first_box, box)))
+            previous = frame
+            frames += 1
+    finally:
+        reader.close()
+    if not frames:
+        raise ValueError("no frames")
+    return frames, fps, centers, coverage, change, drift, track, step
+
+
+def _audio(path):
+    # Preserve any initial audio offset. Never infer silence from a missing stream.
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
+               "-i", str(path), "-map", "0:a:0", "-t", str(MAX_SECONDS + 1),
+               "-af", f"aresample={RATE}:first_pts=0", "-ac", "1", "-f", "s16le", "-"]
+    decoded = subprocess.run(command, capture_output=True, timeout=30, check=True)
+    samples = np.frombuffer(decoded.stdout, dtype="<i2").astype(float)
+    if len(samples) < RATE // 100:
+        raise ValueError("no audio samples")
+    block = RATE // 100
+    blocks = samples[:len(samples) // block * block].reshape(-1, block)
+    power = (blocks ** 2).mean(axis=1)
+    active = np.flatnonzero(power > max(100**2, power.max() * .01))
+    events = np.split(active, np.flatnonzero(np.diff(active) > 5) + 1) if active.size else []
+    return samples, [float(e[0]) / 100 for e in events], [float(power[e].sum()) for e in events]
+
+
+def _acoustics(samples, fps, frames, bins, check):
+    target = [bins[key] for key in SOUND_V2_FIELDS]
+    measured = []
+    for i in range(frames):
+        x = samples[round(i * RATE / fps):round((i + 1) * RATE / fps)]
+        m = measure_audio_frame(x, RATE)
+        measured.append(sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"],
+                                      m["attack_ratio"], m["zcr"]))
+    matches = np.asarray(measured) == target
+    for i, field in enumerate(SOUND_V2_FIELDS):
+        fraction = float(matches[:, i].mean())
+        check("sound_" + field, fraction > .5, round(fraction, 3), {"bin": target[i], "fraction": "> 0.5"})
+    fraction = float(matches.all(axis=1).mean())
+    check("sound_cell", fraction > .5, round(fraction, 3), "all five bins in > 50% of frames")
+
+
+def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
+    """Return JSON-safe evidence. A partial or unreadable clip can never earn an overall pass."""
+    checks = {}
+    report = {"version": VERSION, "planId": plan_id, "checks": checks}
+
+    def check(key, ok, observed=None, expected=None):
+        status = "unsupported" if ok is None else "pass" if ok else "fail"
+        checks[key] = {"status": status, "observed": observed, "expected": expected}
+
+    def finish():
+        statuses = {item["status"] for item in checks.values()}
+        report["status"] = "fail" if "fail" in statuses else "unsupported" if "unsupported" in statuses else "pass"
+        return report
+
+    if duration > MAX_SECONDS:
+        check("duration_limit", None, duration, MAX_SECONDS)
+        return finish()
+    wants, unsupported = _requirements(prompt, bindings)
+    for reason in unsupported:
+        check(reason, None)
+    try:
+        frames, fps, centers, coverage, change, drift, track, step = _video(path, wants)
+    except (ValueError, RuntimeError, OSError, StopIteration):
+        check("video_decode", False)
+        return finish()
+    report.update(frames=frames, fps=fps, pixelStride=step)
+    check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
+    if wants.get("solid"):
+        check("solid_rgb", coverage >= .99 if "rgb" in wants else None,
+              round(coverage, 4) if "rgb" in wants else None, wants.get("rgb"))
+    if wants.get("still"):
+        check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
+    if wants.get("camera"):
+        score = max(drift) if drift and None not in drift else None
+        check("fixed_background", score <= 5 if score is not None else None,
+              round(score, 3) if score is not None else None, "mean drift <= 5")
+    hits = []
+    if wants.get("ball"):
+        visible = len(centers) == frames if track else None
+        check("ball_hue_shape", visible, len(centers), frames)
+        if visible:
+            hits = _contacts(centers)
+        if "direction" in wants:
+            dx = centers[-1][0] - centers[0][0] if visible else 0
+            sign = 1 if wants["direction"] == "right" else -1
+            check("direction", sign * dx >= .10 if visible else None, round(dx, 3), wants["direction"])
+        if "bounce" in wants:
+            count = wants["bounce"]
+            check("bounces", (len(hits) == count if count else bool(hits)) if visible else None,
+                  len(hits) if visible else None, count or "at least one")
+            report["contactFrames"] = hits[:12]
+    try:
+        samples, onsets, energies = _audio(path)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        check("audio_decode", False)
+        return finish()
+    check("audio_duration", abs(len(samples) / RATE - duration) <= max(.05, 1 / fps),
+          round(len(samples) / RATE, 3), duration)
+    peak = float(np.abs(samples).max())
+    if wants.get("silence"):
+        check("silence", peak <= 1, int(peak), "peak <= 1")
+    if "acoustics" in wants:
+        _acoustics(samples, fps, frames, wants["acoustics"], check)
+    if wants.get("impacts") or wants.get("quieter"):
+        report["onsetSeconds"] = onsets[:12]
+        check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),
+              len(onsets), len(hits) or "at least one")
+        offsets = [round(abs(t * fps - f), 3) for t, f in zip(onsets, hits)]
+        check("impact_sync", (len(onsets) == len(hits) and max(offsets, default=2) <= 1)
+              if hits else None, offsets[:12], "within 1 frame")
+        if wants.get("quieter"):
+            check("decreasing_energy", len(energies) >= 2 and all(a > b for a, b in zip(energies, energies[1:])),
+                  [round(x / max(energies), 3) for x in energies[:12]], "strictly decreasing")
+    return finish()
+
+
+def verify_render(path, plan, prompt, duration):
+    """Keep verification errors visible without losing an otherwise playable render."""
+    try:
+        return verify_output(path, prompt, duration, bindings=plan.bindings if plan else (),
+                             plan_id=plan.plan_id if plan else None)
+    except Exception:
+        logging.getLogger(__name__).exception("Output verification unavailable")
+        return {"version": VERSION, "planId": plan.plan_id if plan else None, "status": "error", "checks": {}}
+
+
+def header_value(report):
+    """Bound the HTTP projection. Detailed reports stay available to Python callers."""
+    value = json.dumps(report, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+    if len(value) > 4096:
+        value = json.dumps({**report, "checks": {k: {"status": v["status"]} for k, v in report["checks"].items()}})
+    return value
