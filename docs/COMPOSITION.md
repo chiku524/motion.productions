@@ -13,6 +13,7 @@ The independent verifier resolves a two-ball introduction with distinct primitiv
 
 ## Other directions
 
+* “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
 * “A red ball moves right, then at 1.5 seconds a blue ball moves right.” The second actor waits in its own lane. Without a time, then splits the interval evenly.
 * “An orange ball bounces twice while a purple cube slides left.” Each actor has separate keyframes. Multiple bounce contacts share the sound timeline.
 * “A red ball hits a blue ball with an impact sound. Fixed camera.” Equal masses transfer horizontal velocity at contact. Impact audio is scheduled at the same instant. “Silent” removes the events.

@@ -1,6 +1,7 @@
 """Directed primitive subjects with independent identities and a common time axis."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -11,11 +12,13 @@ _LABEL = re.compile(r'["“]([A-Za-z][A-Za-z0-9_-]{0,31})["”]')
 _NAMING = re.compile(r"\s+(?:named|called)\s+", re.I)
 _RELATION = re.compile(
     r"\b(hits?|strikes?|collides? with|bumps? into|passes? behind|passes? in front of|"
-    r"follows?|left of|right of|above|below)\b", re.I)
+    r"orbits?|follows?|left of|right of|above|below)\b", re.I)
+_TURNS = re.compile(r"(?<!\w)(once|twice|(?:one|two|three|four|five|six|[-\d.]+) (?:times?|turns?))\b", re.I)
 _MOVE = re.compile(r"\b(?:move[sd]?|rolls?|slides?|travels?|goes|drifts?|bounces?)\s+"
                    r"(?:from (?:left|right) to |to |to the )?(left|right|up|down)\b", re.I)
 _BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3]) times?)\b", re.I)
 _COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
+_ORBIT_COUNT = {**_COUNT, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}
 _RADIUS = .058
 
 
@@ -97,6 +100,19 @@ def _put(layer, t, x, y):
     if layer.keyframes and layer.keyframes[-1].t == t:
         layer.keyframes.pop()
     layer.keyframes.append(LayerKeyframe(t, x, y))
+
+
+def _orbit(layer, actor, partner, end, turns, direction):
+    """Sample an ellipse in frame coordinates. Screen y increases downward."""
+    partner.x = partner.y = .5
+    steps = 48 * turns
+    sign = -1 if direction == "counterclockwise" else 1
+    for i in range(steps + 1):
+        angle = sign * math.tau * (i % 48) / 48
+        actor.x = partner.x + .27 * math.cos(angle)
+        actor.y = partner.y + .27 * math.sin(angle)
+        _put(layer, end * i / steps, actor.x, actor.y)
+    layer.keyframes[-1].t = end
 
 
 def _jump(layer, start, end, x, dest, count, events):
@@ -194,6 +210,22 @@ def compose(plan):
                         actor.y, partner.y = (.29, .71) if relation == "above" else (.71, .29)
                     else:
                         actor.x, partner.x = (.25, .75) if relation == "left of" else (.75, .25)
+                elif relation.startswith("orbit"):
+                    if start or partner.key in claimed:
+                        plan.warnings.append("Orbit needs an unclaimed center in the opening beat.")
+                        continue
+                    tail = entries[index+2][0] if index + 2 < len(entries) else right
+                    motion = prompt[stop:tail]
+                    count = _TURNS.search(motion)
+                    token = count[1].lower().split()[0] if count else "once"
+                    turns = _ORBIT_COUNT.get(token)
+                    if not turns:
+                        plan.warnings.append("Orbit supports one to six whole turns.")
+                        continue
+                    direction = ("counterclockwise" if re.search(
+                        r"\b(?:counter[- ]?|anti[- ]?)clockwise\b", motion, re.I) else "clockwise")
+                    _orbit(layer, actor, partner, end, turns, direction)
+                    action.update(verb="orbit", count=turns, direction=direction)
                 elif relation.startswith("pass"):
                     if not start:
                         actor.x, partner.x = .15, .5

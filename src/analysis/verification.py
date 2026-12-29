@@ -92,9 +92,27 @@ def _requirements(prompt, bindings):
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
     crossing = take(rf"({palette}) (?:ball|sphere|circle) passes (behind|in front of) "
                     rf"(?:(?:a|the) )?({palette}) (?:ball|sphere|circle)")
-    if sum(bool(m) for m in (collision, tracks, crossing)) > 1:
+    rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
+    orbit = take(rf"({palette}) (?:ball|sphere|circle) orbits (?:({rotation_word}) )?(?:around )?(?:(?:a|the) )?"
+                 rf"({palette}) (?:ball|sphere|circle)")
+    if sum(bool(m) for m in (collision, tracks, crossing, orbit)) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
+    elif orbit:
+        colors = [COLORS[orbit[1]], COLORS[orbit[3]]]
+        count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
+        token = count[0].split()[0] if count else "once"
+        turns = {**COUNTS, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}.get(token)
+        suffix = take(rotation_word)
+        rotation = orbit[2] or (suffix[0] if suffix else None)
+        if not turns or (orbit[2] and suffix):
+            unsupported.append("orbit_instruction")
+        elif _distinct_hues(colors):
+            wants["orbit"] = colors
+            wants["turns"] = turns
+            wants["rotation"] = "counterclockwise" if rotation and rotation != "clockwise" else rotation
+        else:
+            unsupported.append("indistinct_subjects")
     elif crossing:
         colors = [COLORS[crossing[1]], COLORS[crossing[3]]]
         if _distinct_hues(colors):
@@ -145,7 +163,7 @@ def _requirements(prompt, bindings):
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
     if "named_subjects" in unsupported:
-        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera"):
+        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera", "orbit"):
             wants.pop(key, None)
     return wants, unsupported
 
@@ -226,7 +244,7 @@ def _video(path, wants):
     track = wants.get("ball") and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
-    for color in wants.get("collision") or wants.get("tracks") or wants.get("crossing", []):
+    for color in wants.get("collision") or wants.get("tracks") or wants.get("crossing") or wants.get("orbit", []):
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
@@ -345,6 +363,36 @@ def _tracks(paired, frames, fps, duration, wants, check):
                                                 "toleranceFrames": tolerance})
 
 
+def _orbit(paired, frames, wants, check):
+    """Measure winding about a stationary disk, including reversals and radial drift."""
+    check("two_subjects", len(paired) == frames, len(paired), frames)
+    if len(paired) != frames:
+        return
+    turns = wants["turns"]
+    if frames < 8 * turns:
+        check("orbit_turns", None)
+        return
+    positions = np.array([[p[:2] for p in pair] for pair, _ in paired])
+    center = positions[:, 1]
+    drift = np.linalg.norm(center - center[0], axis=1).max()
+    check("orbit_center", drift <= .035, round(float(drift), 3), "drift <= 3.5%")
+    delta = positions[:, 0] - center
+    radii = np.linalg.norm(delta, axis=1)
+    spread = np.ptp(radii)
+    check("orbit_radius", radii.min() >= .1 and spread <= .05,
+          round(float(spread), 3), "radius >= 10%, variation <= 5% in frame coordinates")
+    angles = np.unwrap(np.arctan2(delta[:, 1], delta[:, 0])) / (2 * np.pi)
+    winding = float(angles[-1] - angles[0])
+    steps = np.diff(angles)
+    # The last sample precedes the loop endpoint by one frame.
+    complete = abs(abs(winding) - turns) <= turns / frames + .04
+    steady = np.abs(steps).max() < .2 and np.abs(steps).sum() - abs(winding) < .08
+    check("orbit_turns", complete and steady, round(abs(winding), 3), turns)
+    if wants["rotation"]:
+        direction = "clockwise" if winding > 0 else "counterclockwise"
+        check("orbit_direction", direction == wants["rotation"], direction, wants["rotation"])
+
+
 def _collision(paired, frames, check):
     """Find closest approach and test transfer of motion, independent of authored poses."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
@@ -434,6 +482,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
+    if wants.get("orbit"):
+        _orbit(paired, frames, wants, check)
     if wants.get("crossing"):
         _crossing(paired, wants["front"], check)
     if wants.get("tracks"):

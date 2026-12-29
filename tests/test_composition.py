@@ -164,6 +164,38 @@ def test_named_collision_independent_of_planner_ids(config, tmp_path):
     assert same["status"] == "unsupported"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_decoded_orbit_direction_count_and_center(config, tmp_path):
+    prompt = "A red ball orbits a blue ball twice counterclockwise. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    action, = plan.preview()["actions"]
+    assert action["verb"] == "orbit" and action["count"] == 2
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "orbit.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    alias = "A red ball orbits anti-clockwise around a blue ball 2 times."
+    assert verify_output(path, alias, 2)["status"] == "pass"
+    assert verify_output(path, alias.replace("2 times", "2.5 times"), 2)["status"] == "unsupported"
+    for wrong, check in [(prompt.replace("counterclockwise", "clockwise"), "orbit_direction"),
+                         (prompt.replace("twice", "once"), "orbit_turns"),
+                         ("A blue ball orbits a red ball twice counterclockwise.", "orbit_center")]:
+        assert verify_output(path, wrong, 2)["checks"][check]["status"] == "fail"
+
+
+def test_named_orbit_closes_before_next_action(config):
+    prompt = ('A red ball named "Pip" and a blue box named "Dot". '
+              '"Pip" orbits "Dot" clockwise 3 times, then "Pip" moves left.')
+    plan = compile_scene_plan(prompt, 4, config=config, seed=42)
+    layer, target = plan.spec.scene_layers
+    assert plan.preview()["actions"][0]["count"] == 3
+    assert sample_layer_at(layer, 0) == sample_layer_at(layer, 2)
+    assert sample_layer_at(layer, 1/6)["y"] > .7
+    assert sample_layer_at(target, 0) == sample_layer_at(target, 4)
+    assert sample_layer_at(layer, 4)["x"] < .2
+    bad = compile_scene_plan("A red ball orbits a blue box 99 times.", 2, config=config)
+    assert not bad.preview()["actions"] and any("whole turns" in w for w in bad.warnings)
+
+
 def test_named_subjects_bounce_independently(config):
     config["registry_mappings"] = [{"domain": "color", "key": "sea", "name": "Ocean Crest",
                                     "r": 10, "g": 130, "b": 180}]

@@ -17,11 +17,12 @@ Inspect locally with `docker compose -f docker-compose.local.yml --profile free 
 
 ## Two-ball probes
 
-The balanced worker shares its existing slot between bounce tests and three kinds of failed group checks.
+The balanced worker shares its existing slot between bounce tests and four kinds of failed group checks.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
+* For orbits, recreate the requested turn count and direction around a stationary center. Check center drift, radius variation and angular travel on the decoded file.
 
 The worker builds a new procedural test from those parameters. Camera placement, setting, material, unrelated text and engine-specific characteristics are outside its scope. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 

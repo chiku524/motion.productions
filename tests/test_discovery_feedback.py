@@ -167,6 +167,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("prompt,reason,kind", [
+    ("A red ball orbits a blue ball twice counterclockwise.", "orbit_turns", "orbit"),
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
     ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
     ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),

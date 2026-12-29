@@ -47,6 +47,12 @@ For two separately colored balls with explicit horizontal travel, the verifier l
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
 
+## Orbital motion
+
+Track both distinct ball hues in every decoded frame. Measure the angle of the moving ball around the other ball using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.
+
+In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
+
 ## Depth order during a pass
 
 For “a red ball passes behind a blue ball” and “in front of”, track the two hues separately. Require both disks at the endpoints, the moving disk on opposite sides of the target, and a close approach on each side. At the deepest overlap the front disk must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must drop below 38% with partial cover on both sides of the minimum. A cut that removes the rear ball abruptly fails this test.

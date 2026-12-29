@@ -50,6 +50,7 @@ def _fingerprint(prompt):
 
 
 _GROUP_CHECKS = {
+    "orbit": {"two_subjects", "orbit_center", "orbit_radius", "orbit_turns", "orbit_direction"},
     "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
     "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
@@ -73,6 +74,8 @@ def _group_target(wants, failed, duration):
             if not 3 <= frame <= 45:
                 return None
             fields["frame"] = round(frame)
+    elif kind == "orbit":
+        fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
     elif kind == "crossing":
         fields["front"] = wants["front"]
     else:
@@ -279,6 +282,8 @@ def _probe_prompt(fields):
             prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
         return prompt
     first, second = fields["colors"]
+    if kind == "orbit":
+        return f"A {first} ball orbits a {second} ball {fields['turns']} times {fields['rotation']}."
     if kind == "tracks":
         a, b = fields["directions"]
         link = "while" if fields["parallel"] else "then"
