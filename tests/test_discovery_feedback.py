@@ -19,9 +19,78 @@ def local(tmp_path, monkeypatch):
     monkeypatch.setattr("src.api_client.api_request", lambda *a, **kw: pytest.fail("network request"))
 
 
-def record(prompt, reason, bindings=(), status="fail"):
-    feedback.capture(prompt, SimpleNamespace(bindings=bindings, warnings=[]),
+def record(prompt, reason, bindings=(), status="fail", duration=1, engine="procedural"):
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=duration,
+                           spec=SimpleNamespace(render_engine=engine))
+    feedback.capture(prompt, plan,
                      {"status": status, "checks": {reason: {"status": status}}})
+
+
+def test_followup_needs_a_probe_and_matching_delivery(monkeypatch):
+    now = 10_000_000
+    monkeypatch.setattr(feedback.time, "time", lambda: now)
+    prompt = "A solid blue frame."
+    record(prompt, "solid_rgb")
+    feedback.finish("explorer", "255", True)  # no reservation
+    assert feedback.delivery_outcomes() == []
+    feedback.finish("explorer", feedback.claim("explorer"), False)
+    for extra in (dict(duration=2), dict(engine="photoreal")):
+        record(prompt, "solid_rgb", status="pass", **extra)
+    record("A different prompt.", "solid_rgb", status="pass")
+    first = feedback.delivery_outcomes()[0]
+    assert first["probe"] == "miss" and first["awaiting"] == 1 and first["measured"] == 0
+    now += 601
+    feedback.finish("explorer", feedback.claim("explorer"), True)
+    record(prompt, "solid_rgb")
+    record(prompt, "solid_rgb", status="pass")
+    assert feedback.delivery_outcomes() == [
+        dict(role="explorer", baseline="fail", probe="hit", total=1,
+             awaiting=0, measured=1, failed=1, passed=0, unsupported=0)]
+    now += feedback.TTL + 1
+    assert feedback.delivery_outcomes() == []
+
+
+def test_language_followups_are_private_and_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(feedback, "LIMIT", 2)
+    for i in range(12):
+        prompt = f"A private scene {i}"
+        record(prompt, "unmeasured_prompt", status="unsupported")
+        feedback.language_processed(prompt)
+        record(prompt, "unmeasured_prompt", status="pass" if i < 11 else "unsupported")
+    rows = feedback.delivery_outcomes()
+    assert len(rows) == 1 and rows[0]["probe"] == "processed"
+    assert rows[0]["unsupported"] == 1 and rows[0]["measured"] == feedback.LIMIT * 4 - 1
+    assert "private" not in json.dumps(rows)
+    assert b"private scene" not in (tmp_path / "priorities" / "priorities.sqlite3").read_bytes()
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_decoded_followup_after_color_survey(tmp_path, monkeypatch):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config = {"output": {"dir": str(tmp_path / "output"), "width": 256, "height": 144, "fps": 24},
+              "generation_mode": "production", "render": {"engine": "procedural"}}
+    prompt = "A solid green frame."
+    wrong = "A solid red frame."
+    generator = ProceduralVideoGenerator(config=config)
+    generator.prepare(wrong, 1, seed=42)
+    path = generate_full_video(wrong, 1, generator=generator, config=config, output_path=tmp_path / "red.mp4")
+    plan = generator.prepare(prompt, 1, seed=43)
+    report = verify_output(path, prompt, 1)
+    assert report["checks"]["solid_rgb"]["status"] == "fail"
+    feedback.capture(prompt, plan, report)
+    monkeypatch.setenv("D1_BUDGET_NAME", "explorer")
+    monkeypatch.setattr(color_survey.SurveySettings, "from_env", lambda: color_survey.SurveySettings(
+        tile=16, rows=4, cols=4, fps=4, seconds=1.0))
+    color_survey.run_survey_iteration(clips=1, sync=False)
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+    generate_full_video(prompt, 1, generator=generator, config=config, output_path=tmp_path / "green.mp4")
+    assert generator.last_verification["status"] == "pass"
+    assert feedback.delivery_outcomes() == [
+        dict(role="explorer", baseline="fail", probe="hit", total=1,
+             awaiting=0, measured=1, failed=0, passed=1, unsupported=0)]
 
 
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
@@ -93,6 +162,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     feedback.balanced_probe(8)
     rows = feedback.priorities()
     assert len(rows) == 1 and rows[0]["outcome"] == "hit"
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
 def test_off_switch_and_bound(monkeypatch):

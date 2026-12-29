@@ -31,8 +31,14 @@ def _run(operation, default=None):
             db.execute("""CREATE TABLE IF NOT EXISTS priorities (
                 role TEXT, target TEXT, demand INTEGER, attempts INTEGER, ready INTEGER,
                 updated INTEGER, outcome TEXT, PRIMARY KEY(role,target))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS followups (
+                role TEXT, target TEXT, brief TEXT, baseline TEXT, probe TEXT,
+                delivery TEXT, updated INTEGER)""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS pending_followup
+                ON followups(role,target,brief) WHERE delivery IS NULL""")
             now = int(time.time())
             db.execute("DELETE FROM priorities WHERE updated < ?", (now - TTL,))
+            db.execute("DELETE FROM followups WHERE updated < ?", (now - TTL,))
             return operation(db, now)
     except Exception as exc:
         logger.warning("Local discovery feedback unavailable (%s)", type(exc).__name__)
@@ -77,11 +83,20 @@ def _targets(prompt, plan, report):
 
 
 def capture(prompt, plan, report):
-    if not plan or report.get("status") not in ("fail", "unsupported"):
+    """Pair a probe with the next comparable production delivery, once per target."""
+    status = report.get("status")
+    if not plan or status not in ("pass", "fail", "unsupported"):
         return
 
     def write(db, now):
-        for role, target in _targets(prompt, plan, report):
+        brief = _fingerprint(json.dumps([_fingerprint(prompt), float(plan.duration), plan.spec.render_engine]))
+        db.execute("""UPDATE followups SET delivery=?, updated=?
+            WHERE brief=? AND probe IS NOT NULL AND delivery IS NULL""", (status, now, brief))
+        # A fresh delivery supersedes failures that never reached a probe.
+        db.execute("DELETE FROM followups WHERE brief=? AND probe IS NULL", (brief,))
+        if status == "pass":
+            return
+        for role, target in sorted(set(_targets(prompt, plan, report))):
             db.execute("""INSERT INTO priorities VALUES (?,?,1,0,0,?,'pending')
                 ON CONFLICT(role,target) DO UPDATE SET
                 demand=MIN(100,demand+1), updated=excluded.updated,
@@ -89,9 +104,16 @@ def capture(prompt, plan, report):
                               THEN 0 ELSE attempts END,
                 outcome=CASE WHEN outcome='hit' OR (attempts>=? AND ready<=excluded.updated)
                              THEN 'pending' ELSE outcome END""", (role, target, now, MAX_TRIES, MAX_TRIES))
+            db.execute("""INSERT INTO followups(role,target,brief,baseline,updated)
+                        VALUES (?,?,?,?,?)""", (role, target, brief, status, now))
         db.execute("""DELETE FROM priorities WHERE rowid IN
             (SELECT rowid FROM priorities ORDER BY outcome='hit', attempts>=?, updated DESC, demand DESC
              LIMIT -1 OFFSET ?)""", (MAX_TRIES, LIMIT))
+        db.execute("""DELETE FROM followups WHERE probe IS NULL AND NOT EXISTS
+            (SELECT 1 FROM priorities p WHERE p.role=followups.role AND p.target=followups.target)""")
+        db.execute("""DELETE FROM followups WHERE rowid IN
+            (SELECT rowid FROM followups ORDER BY updated DESC, rowid DESC LIMIT -1 OFFSET ?)""",
+                   (LIMIT * 4,))
     _run(write)
 
 
@@ -110,11 +132,32 @@ def claim(role):
     return _run(pick)
 
 
-def finish(role, target, hit):
+def _note_probe(db, role, target, outcome, now):
+    db.execute("""UPDATE followups SET probe=?, updated=?
+        WHERE role=? AND target=? AND delivery IS NULL""", (outcome, now, role, target))
+
+
+def finish(role, target, hit, *, measured=True):
     def settle(db, now):
-        db.execute("""UPDATE priorities SET outcome=?, ready=MAX(ready,?) WHERE role=? AND target=?
-                   AND outcome='testing'""", ("hit" if hit else "miss", now + 600, role, target))
+        result = "hit" if hit else "miss"
+        changed = db.execute("""UPDATE priorities SET outcome=?, ready=MAX(ready,?) WHERE role=? AND target=?
+                   AND outcome='testing'""", (result, now + 600, role, target))
+        if changed.rowcount and measured:
+            _note_probe(db, role, target, result, now)
     _run(settle)
+
+
+def delivery_outcomes():
+    """Local counts by baseline and latest probe. Never expose the brief fingerprint."""
+    return _run(lambda db, _: [dict(row) for row in db.execute("""
+        SELECT role, baseline, probe, COUNT(*) AS total,
+               SUM(delivery IS NULL) AS awaiting,
+               COUNT(delivery) AS measured,
+               COUNT(*) FILTER (WHERE delivery='pass') AS passed,
+               COUNT(*) FILTER (WHERE delivery='fail') AS failed,
+               COUNT(*) FILTER (WHERE delivery='unsupported') AS unsupported
+        FROM followups WHERE probe IS NOT NULL
+        GROUP BY role, baseline, probe ORDER BY role, baseline, probe""")], [])
 
 
 def priorities():
@@ -134,8 +177,11 @@ def prioritize_language(items, prompt_of):
 def language_processed(prompt):
     """Retire a priority only after its existing queue item was processed."""
     def settle(db, now):
-        db.execute("UPDATE priorities SET outcome='hit', ready=? WHERE role='interpret' AND target=?",
-                   (now + 600, _fingerprint(prompt)))
+        target = _fingerprint(prompt)
+        changed = db.execute("""UPDATE priorities SET outcome='hit', ready=?
+            WHERE role='interpret' AND target=? AND outcome!='hit'""", (now + 600, target))
+        if changed.rowcount:
+            _note_probe(db, "interpret", target, "processed", now)
     _run(settle)
 
 
@@ -179,7 +225,7 @@ def semantic_probe(generated, avoid):
         phrase = f"{subject} in a {label} setting" if field == "setting" else f"{subject} with a theme of {label}"
         if phrase not in avoid and phrase not in generated:
             return [phrase, *generated[1:]], (phrase, target)
-    finish("semantic", target, False)
+    finish("semantic", target, False, measured=False)
     return generated, None
 
 
@@ -221,4 +267,8 @@ def balanced_probe(cycle):
 
 
 if __name__ == "__main__":
-    print(json.dumps(priorities(), indent=2))
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--outcomes", action="store_true", help="Summarize later production deliveries")
+    print(json.dumps(delivery_outcomes() if parser.parse_args().outcomes else priorities(), indent=2))

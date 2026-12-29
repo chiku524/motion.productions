@@ -14,3 +14,19 @@ A probe hit means the focused test succeeded. It does not certify the original v
 Each target is deduplicated and ranked by request frequency discounted by attempts. Claims use a transaction and a cooldown. After three reservations another failure after a day is required for a new round. Rows expire after seven days without demand. The table holds at most 256 priorities. Interpretation matching uses a stable local digest, so treat the database as private. It contains no raw user prompts or media. An inaccessible database logs a warning and leaves generation available.
 
 Inspect locally with `docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback`. Rows mark the demand, attempts, next eligible time and latest outcome. The queue does not replay user content. To test without a fleet, run `python -m pytest tests/test_discovery_feedback.py`.
+
+## Later production deliveries
+
+Run this on the desktop to inspect how often a later delivery passes verification after a local probe.
+
+```powershell
+docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback --outcomes
+```
+
+The summary groups observations by worker role, original whole-clip status (`fail` or `unsupported`) and latest probe result (`hit`, `miss` or `processed` for language queue work). Each row shows how many cases are awaiting another delivery and how many were measured. Divide `passed` by `measured` only when the denominator is positive. Both `failed` and `unsupported` remain in the denominator. An empty list means there are no retained probe results or feedback is unavailable.
+
+* A case begins when a production report creates a priority. The next comparable production delivery after probe completion closes it once. A new failure can start another case. Multiple probes before a delivery use the most recent result. A delivery before any probe supersedes the previous baseline.
+* Comparison uses a local digest of the normalized prompt, duration and render engine. Seeds, registry values, resolution and code versions can change. Segmented output and synthetic probes do not count as production deliveries. A brief can contribute to multiple targets, so totals across roles are not unique video counts.
+* The SQLite table is created automatically and holds at most 1,024 cases. Cases expire after seven days without an update. The summary excludes fingerprints and targets. Keep the database private. No media or raw prompts are stored, no additional renders are scheduled, and no data is sent to D1.
+
+The offline integration test deliberately presented a decoded red MP4 against a green brief. A successful color survey left one case awaiting delivery. Only the subsequent decoded green MP4 recorded a production pass. This controlled test checks the accounting. Observed changes do not establish that a probe caused an improvement.
