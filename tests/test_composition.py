@@ -212,6 +212,29 @@ def test_measured_screen_path_requires_each_leg(config, tmp_path, engine):
         assert verify_output(path, wrong, 2)["checks"]["waypoints"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_decoded_box_and_ball_are_not_interchangeable(config, tmp_path, engine):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    for shape, wrong in [("cube", "ball"), ("ball", "cube")]:
+        prompt = f"A blue {shape} slides from (20%, 60%) via (40%, 30%) to (80%, 60%)."
+        gen = ProceduralVideoGenerator(config=config)
+        gen.prepare(prompt, 1, seed=42)
+        path = generate_full_video(prompt, 1, generator=gen, config=config, output_path=tmp_path / f"{shape}.mp4")
+        assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+        assert gen.last_verification["checks"]["waypoints"]["status"] == "pass"
+        wrong_report = verify_output(path, prompt.replace(shape, wrong) + " Fixed camera.", 1)
+        key = "box_hue_shape" if wrong == "cube" else "ball_hue_shape"
+        assert wrong_report["checks"][key]["status"] == "fail", wrong_report
+        assert wrong_report["checks"]["fixed_background"]["status"] == "unsupported"
+
+
+def test_single_cube_geometry_matches_group(config):
+    plan = compile_scene_plan("A red cube. Fixed camera.", 2, config=config, seed=42)
+    layer, = plan.spec.scene_layers
+    assert layer["kind"] == "rect" and layer["width_radius"] > 0
+
+
 def test_delayed_path_holds_at_declared_first_point(config):
     prompt = ("A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds "
               "a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).")

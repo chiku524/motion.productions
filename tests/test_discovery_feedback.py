@@ -250,12 +250,14 @@ def test_contrast_failure_preserves_weather_and_color_only(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
-def test_path_probe_reuses_coordinates_and_measures_delivery(monkeypatch):
+@pytest.mark.parametrize("shape", ["ball", "box"])
+def test_path_probe_reuses_coordinates_and_measures_delivery(monkeypatch, shape):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    record("A blue ball moves from (20%, 60%) via (40.5%, 20%) to (70%, 65%).", "waypoints")
+    record(f"A blue {shape} moves from (20%, 60%) via (40.5%, 20%) to (70%, 65%).", "waypoints")
     row, = feedback.priorities()
     fields = json.loads(row["target"])
     assert fields["path"] == [[20, 60], [40.5, 20], [70, 65]]
+    assert f"blue {shape}" in feedback._probe_prompt(fields)
     assert not feedback._probe_hit(fields, {"status": "pass"})
     feedback.balanced_probe(8)
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"

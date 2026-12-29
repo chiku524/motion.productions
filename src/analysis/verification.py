@@ -216,14 +216,17 @@ def _requirements(prompt, bindings):
         wants["solid"] = True
     if take(r"ball|circle|sphere"):
         wants["ball"] = True
+    elif take(r"box|cube|square|block"):
+        wants["box"] = True
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
-    if "rgb" in wants and "ball" not in wants and "solid" not in wants:
+    subject = "ball" in wants or "box" in wants
+    if "rgb" in wants and not subject and "solid" not in wants:
         unsupported.append("color_target")
-    if "ball" not in wants and any(k in wants for k in ("direction", "bounce", "path")):
+    if not subject and any(k in wants for k in ("direction", "bounce", "path")):
         unsupported.append("subject_tracking")
-    if "ball" in wants and "solid" in wants:
+    if subject and "solid" in wants:
         unsupported.append("multiple_targets")
     if "solid" in wants:
         take(r"frame|screen|background")
@@ -231,7 +234,7 @@ def _requirements(prompt, bindings):
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
     if "named_subjects" in unsupported:
-        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera", "orbit", "mirror"):
+        for key in ("ball", "box", "rgb", "tracks", "crossing", "collision", "camera", "orbit", "mirror"):
             wants.pop(key, None)
     return wants, unsupported
 
@@ -258,8 +261,8 @@ def _hue_pixels(frame, hue):
     return x[support >= 5], y[support >= 5]
 
 
-def _ball(frame, pixels):
-    """Locate one compact, approximately circular patch of the requested hue."""
+def _patch(frame, pixels, *, box=False):
+    """Locate a compact colored silhouette and distinguish its projected shape."""
     x, y = pixels
     if x.size < 16:
         return None
@@ -271,16 +274,30 @@ def _ball(frame, pixels):
     left, top = int(x.min()), int(y.min())
     width, height = int(np.ptp(x)) + 1, int(np.ptp(y)) + 1
     fill = len(x) / (width * height)
-    if not (.42 <= fill <= .91 and .68 <= width / height <= 1.45 and .001 <= len(x) / (frame.size // 3) <= .45):
+    if not .001 <= len(x) / (frame.size // 3) <= .45:
+        return None
+    # Projected boxes retain colored corners beyond the inscribed ellipse,
+    # including when a rotated face or specular highlight reduces coverage.
+    dx = np.abs((x - left + .5) / width - .5)
+    dy = np.abs((y - top + .5) / height - .5)
+    corners = np.mean((dx > .36) & (dy > .36))
+    outside = np.mean(dx*dx + dy*dy > .25)
+    angular = corners >= .02 and outside >= .085
+    if box:
+        if not (angular and fill >= .56 and .45 <= width / height <= 2.2):
+            return None
+        return ((left + (width-1)/2) / frame.shape[1], (top + (height-1)/2) / frame.shape[0],
+                (left, top, width, height))
+    if angular or not (.42 <= fill <= .91 and .68 <= width / height <= 1.45):
         return None
     return (float(x.mean()) / frame.shape[1], float(y.mean()) / frame.shape[0],
             (left, top, width, height))
 
 
-def _single_ball(frame, hue):
-    """Separate a saturated disk from broad, weaker scenery of the same hue."""
+def _single_subject(frame, hue, *, box=False):
+    """Separate a saturated subject from broad, weaker scenery of the same hue."""
     x, y = _hue_pixels(frame, hue)
-    point = _ball(frame, (x, y))
+    point = _patch(frame, (x, y), box=box)
     if point or x.size < frame.shape[0] * frame.shape[1] * .06:
         return point
     strength = np.ptp(frame[y, x], axis=1)
@@ -288,7 +305,7 @@ def _single_ball(frame, hue):
     strong = strength >= cutoff
     if strong.sum() >= x.size / 2:
         return None
-    candidate = _ball(frame, (x[strong], y[strong]))
+    candidate = _patch(frame, (x[strong], y[strong]), box=box)
     if not candidate:
         return None
     # Require a distinct boundary against the surrounding matching pixels.
@@ -333,7 +350,7 @@ def _video(path, wants):
     reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
-    track = wants.get("ball") and np.ptp(rgb) >= 32
+    track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
     for color in wants.get("collision") or wants.get("tracks") or wants.get("crossing") or wants.get("orbit", []):
@@ -362,12 +379,12 @@ def _video(path, wants):
             frame = native[::step, ::step].astype(np.int16)
             if wants.get("solid") and "rgb" in wants:
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
-            point = _single_ball(frame, hue) if track else None
+            point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
-                pair = [_ball(frame, p) for p in pixels]
+                pair = [_patch(frame, p) for p in pixels]
                 if wants.get("mirror"):
                     # Keep tracking after a missed sample so counts reflect
                     # actual detections. Limit full-frame searches on blanks.
@@ -600,7 +617,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("still"):
         check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
     if wants.get("camera"):
-        score = max(drift) if drift and None not in drift else None
+        # A missed actor leaves foreground motion in the background mask.
+        single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames
+        pair_missing = any(k in wants for k in ("orbit", "tracks", "collision")) and len(paired) != frames
+        score = max(drift) if drift and None not in drift and not (single_missing or pair_missing) else None
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
@@ -613,9 +633,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits
-    if wants.get("ball"):
+    if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
-        check("ball_hue_shape", visible, len(centers), frames)
+        check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
         if visible:
             hits = _contacts(centers)
         if "path" in wants:

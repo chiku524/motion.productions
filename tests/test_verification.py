@@ -207,17 +207,17 @@ def test_subject_color_does_not_tint_weather(tmp_path, color, weather):
 
 
 def test_isolate_disk_from_same_hue_scenery_without_accepting_a_solid_or_stripe():
-    from src.analysis.verification import _single_ball
+    from src.analysis.verification import _single_subject
 
     image = np.full((144, 256, 3), [60, 60, 100], dtype=np.int16)
     hue = np.array([0., 0., 1.])
-    assert _single_ball(image, hue) is None
+    assert _single_subject(image, hue) is None
     image[:, 130:138] = (0, 0, 230)
-    assert _single_ball(image, hue) is None
+    assert _single_subject(image, hue) is None
     image[:, 130:138] = (60, 60, 100)
     y, x = np.indices(image.shape[:2])
     image[(y-57)**2 + (x-183)**2 < 18**2] = (0, 0, 230)
-    center = _single_ball(image, hue)
+    center = _single_subject(image, hue)
     assert center[:2] == pytest.approx((183/256, 57/144), abs=.01)
 
 

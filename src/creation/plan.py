@@ -306,6 +306,14 @@ def compile_scene_plan(
             from ..cinematography import ShotSpec
             plan.script = SceneScript([ShotSpec(duration_seconds=duration)])
             spec.cut_times = spec.cut_transitions = None
+        else:
+            # Keep single cubes consistent with the box geometry used by groups.
+            squares = {e.get("id") for e in instruction.entities or [] if e.get("label") in ("cube", "square")}
+            for layer in spec.scene_layers or []:
+                if layer["id"] in squares and layer["kind"] in ("composed", "rect"):
+                    layer["kind"] = "rect"
+                    if spec.render_engine not in ("photoreal", "realistic"):
+                        layer["width_radius"] = .075
         for binding in ([] if group else spec.instance.get("color_bindings", [])):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})

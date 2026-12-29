@@ -33,8 +33,8 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 
 * Count decoded frames against requested duration times media FPS. Check decoded audio length within 50 ms or one frame, whichever is larger.
 * Read every frame on a spatial grid with maximum side 320 samples. Record the stride. Require at least 99% of samples in every solid frame within eight RGB levels per channel. Stillness requires maximum adjacent-frame mean channel change below one.
-* Track one saturated, approximately circular patch by hue, density and shape. Missing detections fail continuity. Require horizontal displacement of at least 10% of frame width. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
-* For fixed cameras compare the textured background with the first frame outside both subject boxes. Allow mean channel drift up to five. Blank backgrounds are inconclusive. Moving scenery and lighting can confound the check.
+* Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require horizontal displacement of at least 10% of frame width. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
+* For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
@@ -69,7 +69,9 @@ In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both
 
 ## Percentage paths
 
-For one colored ball, read the percentages directly from the original prompt. Compare the measured center in every decoded frame against equal-duration linear segments between the requested waypoints. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. Fewer than three frames per segment, boxes and sequences of multiple paths are outside this check.
+For one colored ball or box, read the percentages directly from the original prompt. Compare the measured center in every decoded frame against equal-duration linear segments between the requested waypoints. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. Fewer than three frames per segment and sequences of multiple paths are outside this check.
+
+The box check requires a compact silhouette with colored corners and coverage beyond the inscribed ellipse. It treats a cube, square, box or block as a projected box. A highly rotated or partly hidden object can fail, and the check cannot certify physical depth. A 720p Bright Ember cube followed the same four-point route as the ball example below. All 48 frames passed with maximum error 0.0028. Rescoring the cube as a ball yielded zero matching frames.
 
 A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
 

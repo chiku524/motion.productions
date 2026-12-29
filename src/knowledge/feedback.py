@@ -95,7 +95,7 @@ def _targets(prompt, plan, report):
     checks = report["checks"]
     failed = {k for k, v in checks.items() if v["status"] == "fail"}
     wants, _ = _requirements(prompt, plan.bindings)
-    if failed & {"solid_rgb", "ball_hue_shape"} and "rgb" in wants:
+    if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
     if "sound_cell" in failed:
         bins = wants["acoustics"]
@@ -113,7 +113,10 @@ def _targets(prompt, plan, report):
         yield "balanced", group
     elif "waypoints" in failed and "path" in wants and "rgb" in wants:
         points = [[round(x * 100, 2), round(y * 100, 2)] for x, y in wants["path"]]
-        yield "balanced", json.dumps({"path": points, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
+        fields = {"path": points, "colors": [_probe_color(wants["rgb"])]}
+        if wants.get("box"):
+            fields["box"] = True
+        yield "balanced", json.dumps(fields, sort_keys=True)
     elif failed & temporal and wants.get("ball"):
         # Only constrained fields are stored; no raw brief, user identifiers or media.
         yield "balanced", json.dumps({
@@ -290,7 +293,8 @@ def semantic_result(probe, prompt, instruction):
 def _probe_prompt(fields):
     if "path" in fields:
         points = [f"({x}%, {y}%)" for x, y in fields["path"]]
-        return f"A {fields['colors'][0]} ball moves from " + " via ".join(points[:-1]) + " to " + points[-1]
+        shape = "box" if fields.get("box") else "ball"
+        return f"A {fields['colors'][0]} {shape} moves from " + " via ".join(points[:-1]) + " to " + points[-1]
     if "weather" in fields:
         subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
         return subject + fields["weather"] + "."
@@ -325,7 +329,8 @@ def _probe_hit(fields, result):
         return False
     checks = result.get("checks", {})
     if "path" in fields:
-        return all(checks.get(k, {}).get("status") == "pass" for k in ("ball_hue_shape", "waypoints"))
+        shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
+        return all(checks.get(k, {}).get("status") == "pass" for k in (shape, "waypoints"))
     if "weather" in fields:
         required = {"falling_" + fields["weather"]}
         if fields["colors"]:

@@ -25,7 +25,7 @@ An offline check scored a rain clip against the snow alias Winter Veil. The lowe
 
 ## Percentage path probes
 
-When the decoded single-ball trajectory misses a requested path, the balanced worker can revisit the color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both subject tracking and the per-frame position check.
+When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
 ## Two-ball probes
 
