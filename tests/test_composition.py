@@ -314,6 +314,38 @@ def test_delayed_path_uses_absolute_times_and_explicit_hold(config):
     assert not bad.preview()["actions"]
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,link", [("procedural", "while"), ("photoreal", "then at 0.75 seconds"),
+                                        ("procedural", "then")])
+def test_pair_paths_require_both_tracks_and_stationary_intervals(config, tmp_path, engine, link):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = ('A blue box named "Dot" and a red ball named "Pip". '
+              '"Pip" moves from (20%, 35%) via (55%, 17%) at 0.4s to (80%, 35%), '
+              f'{link} "Dot" slides from (80%, 65%) via (45%, 83%) at 1.5s to (20%, 65%). Fixed camera.')
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "pair-paths.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["two_subjects"]["observed"] == 48
+    for i in (1, 2):
+        assert report["checks"][f"waypoints_{i}"]["observed"]["maxError"] < .03
+    # A wrong turn on one track must leave the other track's evidence intact.
+    for i, turn in enumerate(("17%", "83%"), 1):
+        changed = verify_output(path, prompt.replace(turn, "50%"), 2, bindings=shot.bindings)
+        assert changed["checks"][f"waypoints_{i}"]["status"] == "fail"
+        assert changed["checks"][f"waypoints_{3-i}"]["status"] == "pass"
+    opposite = "then" if link == "while" else "while"
+    assert verify_output(path, prompt.replace(link, opposite), 2)["status"] == "fail"
+    swapped = verify_output(path, prompt.replace("blue box", "blue ball"), 2)["checks"]
+    assert swapped["two_subjects"]["status"] == "fail"
+    assert swapped["waypoints_1"]["status"] == "pass"
+    assert swapped["waypoints_2"]["status"] == "unsupported"
+    assert swapped["fixed_background"]["status"] == "unsupported"
+    assert verify_output(path, prompt.replace("blue", "red"), 2)["status"] == "unsupported"
+    assert verify_output(path, prompt.replace("0.4s", "0.02s"), 2)["status"] == "unsupported"
+
+
 def test_delayed_path_holds_at_declared_first_point(config):
     prompt = ("A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds "
               "a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).")

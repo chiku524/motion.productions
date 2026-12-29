@@ -43,9 +43,10 @@ For timed paths, the worker scales the reconstructed arrival times to the neares
 
 ## Two-subject probes
 
-The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
+The balanced worker shares its existing slot between setting checks, single-subject tests and five kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
+* For two percentage paths, preserve both coordinate lists and timing, including holds. A miss on either path triggers a single joint probe. Require both subjects and both measured paths to pass. Skip the probe if scaling would leave any segment under three frames.
 * For depth order, preserve who moves and who passes in front. Require separate endpoints, a change of sides and gradual occlusion.
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
 * For orbits, recreate the requested turn count and direction around a stationary center. Check center drift, radius variation and angular travel on the decoded file.

@@ -169,28 +169,57 @@ def _requirements(prompt, bindings):
     subject = rf"(?P<hue2>{palette})\s+(?P<shape2>{_SHAPE})"
     second = article + subject
     move = r"\s+(?:moves?|slides?|rolls?)\s+(?:to (?:the )?)?"
-    tracks = take(rf"{first}{move}(?P<dir1>left|right)\s*,?\s+"
-                  r"(?:(?:and )?then(?: at (?P<time>\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
-                  rf"|(?P<parallel>while|as))\s+{second}{move}(?P<dir2>left|right)")
-    if tracks:
-        colors = [terms[tracks["hue1"]], terms[tracks["hue2"]]]
+    link = (r"\s*,?\s+(?:(?:and )?then(?: at (?P<time>\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
+            r"|(?P<parallel>while|as))\s+")
+    # Parse percentages and optional absolute times directly from the brief.
+    coord = r"\d{1,3}(?:\.\d+)?\s*%"
+    point = rf"\(\s*{coord}\s*,\s*{coord}\s*\)"
+    via = rf"\s*,?\s*via\s*{point}(?:\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b)?"
+    route = (rf"\b(?:moves?|slides?|travels?)\s+from\s*{point}"
+             rf"(?:{via}){{0,10}}\s*,?\s*to\s*{point}(?!\s+at\b)")
+
+    def read_path(clause):
+        values = [float(n) / 100 for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", clause)]
+        if max(values) > 1:
+            return None
+        result = {"path": list(zip(values[::2], values[1::2]))}
+        arrivals = [float(m[1]) if m[1] else None for m in re.finditer(via, clause)]
+        if any(t is not None for t in arrivals):
+            result["arrivals"] = arrivals
+        return result
+
+    paths = re.search(rf"\b{first}\s+(?P<path1>{route}){link}{second}\s+(?P<path2>{route})", text)
+    if paths:
+        text = text[:paths.start()] + " " + text[paths.end():]
+    tracks = take(rf"{first}{move}(?P<dir1>left|right){link}{second}{move}(?P<dir2>left|right)")
+    pair = paths or tracks
+    if pair:
+        colors = [terms[pair["hue1"]], terms[pair["hue2"]]]
         if not _distinct_hues(colors):
             unsupported.append("indistinct_subjects")
         else:
-            wants["tracks"] = colors
-            wants["pair_boxes"] = _pair_boxes(tracks)
-            wants["directions"] = [tracks["dir1"], tracks["dir2"]]
-            wants["parallel"] = bool(tracks["parallel"])
-            wants["boundary"] = float(tracks["time"]) if tracks["time"] else None
+            wants["pair_boxes"] = _pair_boxes(pair)
+            wants["parallel"] = bool(pair["parallel"])
+            wants["boundary"] = float(pair["time"]) if pair["time"] else None
+            if paths:
+                routes = [read_path(paths[key]) for key in ("path1", "path2")]
+                if all(routes):
+                    wants.update(paths=colors, routes=routes)
+                else:
+                    unsupported.append("path_sequence")
+            else:
+                wants["tracks"] = colors
+                wants["directions"] = [tracks["dir1"], tracks["dir2"]]
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
-    if sum(bool(m) for m in (collision, tracks, crossing, orbit)) > 1:
+    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit)) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
+        wants.pop("paths", None)
     elif orbit:
         colors = [terms[orbit["hue1"]], terms[orbit["hue2"]]]
         boxes = _pair_boxes(orbit)
@@ -224,22 +253,14 @@ def _requirements(prompt, bindings):
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
-    # Reconstruct requested screen positions directly from the unplanned brief.
-    coord = r"\d{1,3}(?:\.\d+)?\s*%"
-    point = rf"\(\s*{coord}\s*,\s*{coord}\s*\)"
-    via = rf"\s*,?\s*via\s*{point}(?:\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b)?"
-    route = re.search(rf"\b(?:moves?|slides?|travels?)\s+from\s*{point}"
-                      rf"(?:{via}){{0,10}}\s*,?\s*to\s*{point}(?!\s+at\b)", text)
-    if route:
-        text = text[:route.start()] + " " + text[route.end():]
-        values = [float(n) / 100 for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", route[0])]
-        if max(values) > 1 or re.search(r"\b(?:then|while|via)\b", text):
+    single = re.search(route, text)
+    if single:
+        text = text[:single.start()] + " " + text[single.end():]
+        requested = read_path(single[0])
+        if not requested or paths or re.search(r"\b(?:then|while|via)\b", text):
             unsupported.append("path_sequence")
         else:
-            wants["path"] = list(zip(values[::2], values[1::2]))
-            arrivals = [float(m[1]) if m[1] else None for m in re.finditer(via, route[0])]
-            if any(t is not None for t in arrivals):
-                wants["arrivals"] = arrivals
+            wants.update(requested)
     direction = take(r"(?:(?:moves?|slides?|rolls?) )?(?:from )?(?:left to right|right to left)|"
                      r"(?:moves?|slides?|rolls?) (?:to (?:the )?)?(?:right|left)|"
                      r"to (?:the )?(?:right|left)|rightward|leftward")
@@ -274,8 +295,11 @@ def _requirements(prompt, bindings):
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
     if "named_subjects" in unsupported:
-        for key in ("ball", "box", "rgb", "tracks", "crossing", "collision", "camera", "orbit", "mirror"):
+        for key in ("ball", "box", "rgb", "tracks", "paths", "crossing", "collision", "camera", "orbit", "mirror"):
             wants.pop(key, None)
+    if "indistinct_subjects" in unsupported or "path_sequence" in unsupported:
+        # Untracked foreground motion cannot be evidence of a camera move.
+        wants.pop("camera", None)
     return wants, unsupported
 
 
@@ -438,7 +462,8 @@ def _video(path, wants):
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
-    for color in wants.get("collision") or wants.get("tracks") or wants.get("crossing") or wants.get("orbit", []):
+    colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit") if k in wants), [])
+    for color in colors:
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
@@ -477,7 +502,7 @@ def _video(path, wants):
                 pixels = [_hue_pixels(frame, c) for c in hues]
                 shapes = wants.get("pair_boxes", (False, False))
                 # Depth checks need unmodified area counts for partial silhouettes.
-                contrast = wants.get("tracks") or (wants.get("orbit") and not wants.get("mirror"))
+                contrast = wants.get("tracks") or wants.get("paths") or (wants.get("orbit") and not wants.get("mirror"))
                 locate = _subject_patch if contrast else _patch
                 pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
                 if wants.get("mirror"):
@@ -491,6 +516,9 @@ def _video(path, wants):
                 pair_boxes = [p[2] for p in pair if p]
                 if wants.get("crossing"):
                     paired.append((pair, [len(x) for x, _ in pixels]))
+                elif wants.get("paths"):
+                    # Preserve the other track if one subject is obscured.
+                    paired.append((pair, None))
                 elif all(pair):
                     evidence = (aligned_reflection(native, step, pair[0], disk, hues[0])
                                 if wants.get("mirror") else frame.shape[1])
@@ -711,14 +739,36 @@ def _acoustics(samples, fps, frames, bins, check):
           "all five bins in > 50% of frames in each roughly one-second window")
 
 
-def _requested_times(wants, duration):
+def _requested_times(wants, end, start=0.):
     """Reconstruct clip-relative timing using only percentages and times from the brief."""
     count = len(wants["path"])
     anchors = [(i, t) for i, t in enumerate(wants.get("arrivals", []), 1) if t is not None]
-    indices, times = zip((0, 0.), *anchors, (count-1, duration))
+    indices, times = zip((0, start), *anchors, (count-1, end))
     if not np.all(np.diff(times) > 0):
         return None
     return np.interp(np.arange(count), indices, times)
+
+
+def _path_intervals(wants, duration):
+    if wants["parallel"]:
+        return [(0., duration), (0., duration)]
+    cut = duration / 2 if wants["boundary"] is None else wants["boundary"]
+    return [(0., cut), (cut, duration)]
+
+
+def _check_path(key, route, centers, frames, fps, start, end, check):
+    times = _requested_times(route, end, start)
+    if len(centers) != frames or times is None or np.min(np.diff(times)) * fps < 3 - 1e-6:
+        check(key, None)
+        return
+    # Interpolation holds the endpoint outside the subject's active interval.
+    samples = np.arange(frames) / fps
+    expected = np.column_stack([np.interp(samples, times, axis) for axis in np.array(route["path"]).T])
+    errors = np.linalg.norm(np.asarray(centers) - expected, axis=1)
+    worst = int(errors.argmax())
+    check(key, errors[worst] <= .045,
+          {"maxError": round(float(errors[worst]), 4), "frame": worst},
+          "position error <= 0.045 in normalized frame coordinates")
 
 
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
@@ -764,10 +814,11 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
               round(coverage, 4) if "rgb" in wants else None, wants.get("rgb"))
     if wants.get("still"):
         check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
+    visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames
-        pair_missing = any(k in wants for k in ("orbit", "tracks", "collision")) and len(paired) != frames
+        pair_missing = any(k in wants for k in ("orbit", "tracks", "paths", "collision")) and visible_pairs != frames
         score = max(drift) if drift and None not in drift and not (single_missing or pair_missing) else None
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
@@ -778,6 +829,14 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _crossing(paired, wants["front"], check, wants["pair_boxes"])
     if wants.get("tracks"):
         _tracks(paired, frames, fps, duration, wants, check)
+    if wants.get("paths"):
+        check("two_subjects", visible_pairs == frames, visible_pairs, frames)
+        for i, (start, end) in enumerate(_path_intervals(wants, duration)):
+            if not 0 <= start < end <= duration:
+                check(f"waypoints_{i+1}", None)
+                continue
+            positions = [pair[i][:2] for pair, _ in paired if pair[i]]
+            _check_path(f"waypoints_{i+1}", wants["routes"][i], positions, frames, fps, start, end, check)
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits
@@ -787,18 +846,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         if visible:
             hits = _contacts(centers)
         if "path" in wants:
-            points = np.array(wants["path"])
-            times = _requested_times(wants, duration)
-            if not visible or times is None or np.min(np.diff(times)) * fps < 3 - 1e-6:
-                check("waypoints", None)
-            else:
-                samples = np.arange(frames) / fps
-                expected = np.column_stack([np.interp(samples, times, axis) for axis in points.T])
-                errors = np.linalg.norm(np.asarray(centers) - expected, axis=1)
-                worst = int(errors.argmax())
-                check("waypoints", errors[worst] <= .045,
-                      {"maxError": round(float(errors[worst]), 4), "frame": worst},
-                      "position error <= 0.045 in normalized frame coordinates")
+            _check_path("waypoints", wants, centers, frames, fps, 0., duration, check)
         if "direction" in wants:
             dx = centers[-1][0] - centers[0][0] if visible else 0
             sign = 1 if wants["direction"] == "right" else -1

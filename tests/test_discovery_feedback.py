@@ -315,6 +315,27 @@ def test_timed_probe_scales_to_two_seconds_and_rejects_short_legs(monkeypatch):
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("link", ["while", "then at 1.5 seconds"])
+def test_paired_path_probe_retains_timing_and_omits_aliases(monkeypatch, link):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A Private Ocean cube moves from (20%, 25%) via (45%, 35%) at 0.5s to (80%, 25%), "
+              f"{link} a red ball moves from (80%, 70%) via (45%, 82%) at 3s to (20%, 70%).")
+    bindings = [{"domain": "color", "name": "Private Ocean", "rgb": [14, 70, 121]}]
+    record(prompt.replace("3s", "3.95s"), "two_subjects", bindings, duration=4)
+    assert not feedback.priorities()
+    record(prompt, "waypoints_2", bindings, duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == "paths" and fields["boxes"] == [True, False]
+    assert fields.get("frame") == (None if link == "while" else 18)
+    assert [r["viaFrames"] for r in fields["routes"]] == [[6], [36]]
+    assert "private" not in row["target"].lower()
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    feedback.balanced_probe(8)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

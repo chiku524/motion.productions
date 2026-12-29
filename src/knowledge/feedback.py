@@ -52,6 +52,7 @@ def _fingerprint(prompt):
 _GROUP_CHECKS = {
     "orbit": {"two_subjects", "orbit_center", "orbit_radius", "orbit_turns", "orbit_direction"},
     "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
+    "paths": {"two_subjects", "waypoints_1", "waypoints_2"},
     "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
 }
@@ -65,6 +66,21 @@ def _probe_color(rgb):
     return names.get(tuple(rgb)) or "#%02x%02x%02x" % tuple(map(round, rgb))
 
 
+def _probe_route(route, duration, start, end):
+    from ..analysis.verification import _requested_times
+
+    times = _requested_times(route, end, start)
+    if times is None or duration <= 0:
+        return None
+    frames = [round(48 * float(t) / duration) for t in times]
+    if any(b - a < 3 for a, b in zip(frames, frames[1:])):
+        return None
+    fields = {"path": [[round(x * 100, 2), round(y * 100, 2)] for x, y in route["path"]]}
+    if "arrivals" in route:
+        fields["viaFrames"] = frames[1:-1]
+    return fields
+
+
 def _group_target(wants, failed, duration):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
@@ -73,8 +89,17 @@ def _group_target(wants, failed, duration):
     fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
     if any(wants.get("pair_boxes", ())):
         fields["boxes"] = wants["pair_boxes"]
-    if kind == "tracks":
-        fields.update(directions=wants["directions"], parallel=wants["parallel"])
+    if kind in ("tracks", "paths"):
+        fields["parallel"] = wants["parallel"]
+        if kind == "paths":
+            from ..analysis.verification import _path_intervals
+
+            fields["routes"] = [_probe_route(r, duration, start, end)
+                                for r, (start, end) in zip(wants["routes"], _path_intervals(wants, duration))]
+            if not all(fields["routes"]):
+                return None
+        else:
+            fields["directions"] = wants["directions"]
         if wants["boundary"] is not None:
             # Retain relative timing at 24 fps. Both beats need at least three frames.
             frame = 48 * wants["boundary"] / duration if duration > 0 else 0
@@ -91,7 +116,7 @@ def _group_target(wants, failed, duration):
 
 
 def _targets(prompt, plan, report):
-    from ..analysis.verification import _requested_times, _requirements
+    from ..analysis.verification import _requirements
     from .color_cells import rgb_to_id
 
     checks = report["checks"]
@@ -120,17 +145,11 @@ def _targets(prompt, plan, report):
     if group:
         yield "balanced", group
     elif "waypoints" in failed and "path" in wants and "rgb" in wants:
-        points = [[round(x * 100, 2), round(y * 100, 2)] for x, y in wants["path"]]
-        fields = {"path": points, "colors": [_probe_color(wants["rgb"])]}
-        if wants.get("box"):
-            fields["box"] = True
-        if "arrivals" in wants:
-            times = _requested_times(wants, plan.duration)
-            if times is not None:
-                frames = [round(48 * float(t) / plan.duration) for t in times]
-                if all(b - a >= 3 for a, b in zip(frames, frames[1:])):
-                    fields["viaFrames"] = frames[1:-1]
-        if "arrivals" not in wants or "viaFrames" in fields:
+        fields = _probe_route(wants, plan.duration, 0., plan.duration)
+        if fields:
+            fields["colors"] = [_probe_color(wants["rgb"])]
+            if wants.get("box"):
+                fields["box"] = True
             yield "balanced", json.dumps(fields, sort_keys=True)
     elif ("direction" in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
@@ -312,6 +331,13 @@ def semantic_result(probe, prompt, instruction):
         finish("semantic", probe[1], getattr(instruction, field, None) == value)
 
 
+def _route_prompt(fields):
+    points = [f"({x}%, {y}%)" for x, y in fields["path"]]
+    for i, frame in enumerate(fields.get("viaFrames", []), 1):
+        points[i] += f" at {frame / 24:.8f} seconds"
+    return "moves from " + " via ".join(points[:-1]) + " to " + points[-1]
+
+
 def _probe_prompt(fields):
     if fields.get("starfield"):
         return "Space. Fixed camera."
@@ -319,11 +345,8 @@ def _probe_prompt(fields):
         shape = "box" if fields["box"] else "ball"
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
     if "path" in fields:
-        points = [f"({x}%, {y}%)" for x, y in fields["path"]]
-        for i, frame in enumerate(fields.get("viaFrames", []), 1):
-            points[i] += f" at {frame / 24:.8f} seconds"
         shape = "box" if fields.get("box") else "ball"
-        return f"A {fields['colors'][0]} {shape} moves from " + " via ".join(points[:-1]) + " to " + points[-1]
+        return f"A {fields['colors'][0]} {shape} {_route_prompt(fields)}"
     if "weather" in fields:
         subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
         return subject + fields["weather"] + "."
@@ -339,12 +362,15 @@ def _probe_prompt(fields):
     left, right = ("box" if box else "ball" for box in fields.get("boxes", (False, False)))
     if kind == "orbit":
         return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
-    if kind == "tracks":
-        a, b = fields["directions"]
+    if kind in ("tracks", "paths"):
+        if kind == "paths":
+            a, b = map(_route_prompt, fields["routes"])
+        else:
+            a, b = ("moves " + d for d in fields["directions"])
         link = "while" if fields["parallel"] else "then"
         if "frame" in fields:
-            link += f" at {fields['frame'] / 24:.5f} seconds"
-        return f"A {first} {left} moves {a}, {link} a {second} {right} moves {b}."
+            link += f" at {fields['frame'] / 24:.8f} seconds"
+        return f"A {first} {left} {a}, {link} a {second} {right} {b}."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         return f"A {first} {left} passes {relation} a {second} {right}."

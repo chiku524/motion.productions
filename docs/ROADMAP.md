@@ -19,7 +19,7 @@ Video generation software that can utilize any aspect within the movie industry 
 | P2.1–2.2 | [Four-registry resolution and descriptive names](REGISTRY_LOOKUP.md) | Scale the cold index and expand language coverage. |
 | P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including named sound continuity and a timed change, ball and box paths, registry-colored pairs, brightness contrast on similar hues, precipitation and persistent starfields | Handle textured backgrounds, longer sound sequences and settings with more complex geometry. |
 | P2.4 | [Desktop discovery priorities, weather, starfield and group probes, and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
-| P3 | [Directed groups](COMPOSITION.md) with independent sound and motion timing, interactions, quoted subject names, orbits, timed percentage paths and holds | General actors, complex occlusions, smooth curves and verification of simultaneous paths. |
+| P3 | [Directed groups](COMPOSITION.md) with independent sound and motion timing, interactions, quoted subject names, orbits and verified simultaneous or sequential percentage paths | General actors, complex occlusions, smooth curves and verification of longer action sequences. |
 | P4 | [Analytic studio](STUDIO.md) for spheres and boxes with one-bounce sphere reflections | Detailed geometry, environments, broader light transport, character motion and general photoreal video. |
 
 Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.

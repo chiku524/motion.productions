@@ -39,6 +39,12 @@ In a two-second clip the ball holds its position for the middle second. The stud
 
 “A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).” The cube waits at its first coordinate. A later path for an actor that has already moved must begin at its previous endpoint.
 
+Use “while” for two simultaneous routes. In this two-second example the ball reaches its turn before the box reaches its own.
+
+> A red ball moves from (20%, 35%) via (55%, 17%) at 0.4s to (80%, 35%), while a blue box slides from (80%, 65%) via (45%, 83%) at 1.5s to (20%, 65%). Fixed camera.
+
+Replace “while” with “then at 0.75 seconds” to give the ball the first 0.75 seconds and the box the remaining 1.25 seconds. Keep the actors visually separated for [independent verification of both routes](OUTPUT_VERIFICATION.md#percentage-paths).
+
 ## Other directions
 
 * “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
