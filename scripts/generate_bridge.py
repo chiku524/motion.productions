@@ -85,6 +85,9 @@ def process_job(job: dict, api_base: str, config: dict, learn: bool) -> bool:
     out_path = out_dir / f"job_{job_id}.mp4"
 
     try:
+        if duration <= 60:
+            plan = generator.prepare(prompt, duration)
+            print(f"  Scene plan {plan.plan_id} ({plan.spec.render_engine})")
         path = generate_full_video(
             prompt,
             duration,

@@ -1,0 +1,9 @@
+{
+  "version": "motion.scene.v1",
+  "prompt": "A red ball bounces twice to the right. Keep the camera still.",
+  "engine": "procedural",
+  "seed": 42,
+  "durationSeconds": 2,
+  "camera": {"motion": "static", "steadiness": "locked"},
+  "binding": {"domain": "color", "name": "red", "key": "red", "target": "e0", "rgb": [255, 0, 0], "source": "origin", "span": [2, 5], "locked": true}
+}

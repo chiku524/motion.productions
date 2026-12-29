@@ -6,6 +6,7 @@ Supports SceneScript (multi-shot with transitions and pacing). Phase 2.
 from pathlib import Path
 from typing import Any
 
+from ..creation.plan import ScenePlan, compile_scene_plan
 from ..video_generator.base import VideoGenerator
 from ..photoreal import get_render_backend
 
@@ -23,6 +24,7 @@ class ProceduralVideoGenerator(VideoGenerator):
         height: int = 512,
         fps: int = 24,
         config: dict | None = None,
+        plan: ScenePlan | None = None,
     ):
         from ..config import resolve_output_config
         cfg = config or {}
@@ -31,9 +33,18 @@ class ProceduralVideoGenerator(VideoGenerator):
         self.height = out.get("height", height) or height
         self.fps = out.get("fps", fps) or fps
         self._config = config
+        self._prepared = plan
+        self.last_plan: ScenePlan | None = None
+
+    def prepare(self, prompt: str, duration: float, seed: int | None = None) -> ScenePlan:
+        """Freeze an entire directed shot sequence for a subsequent render."""
+        self._prepared = compile_scene_plan(prompt, duration, config=self._config, seed=seed)
+        return self._prepared
 
     def max_clip_seconds(self) -> float:
-        # Pipeline uses this for "single call" vs segmenting. Long-form = multiple segments.
+        if self._prepared is not None:
+            return self._prepared.duration
+        # Unplanned long-form calls retain their existing segmentation.
         if self._config:
             v = self._config.get("video", {})
             return float(v.get("max_single_clip_seconds", 15))
@@ -58,6 +69,8 @@ class ProceduralVideoGenerator(VideoGenerator):
         from ..random_utils import fresh_seed
 
         # Discovery and production both accept a caller-supplied seed.
+        if seed is None and self._prepared is not None:
+            seed = self._prepared.seed
         seed = int(seed) if seed is not None else fresh_seed()
         if config is None:
             config = self._config
@@ -86,55 +99,19 @@ class ProceduralVideoGenerator(VideoGenerator):
         if fps <= 0:
             fps = float(self.fps)
 
-        from ..interpretation import interpret_user_prompt
-        from ..creation import build_spec_from_instruction
-        from ..creation.scene_script import (
-            build_scene_script_from_instruction,
-            spec_from_shot,
-            cut_times_from_script,
-            cut_meta_from_script,
-        )
-        from ..knowledge import get_knowledge_for_creation
+        from ..creation.scene_script import spec_from_shot
 
-        linguistic_registry = None
-        try:
-            from ..interpretation.linguistic_client import fetch_linguistic_registry
-            api_base = (config or {}).get("api_base") or (config or {}).get("API_BASE")
-            if api_base:
-                linguistic_registry = fetch_linguistic_registry(str(api_base).rstrip("/"))
-        except Exception:
-            linguistic_registry = None
-
-        knowledge = get_knowledge_for_creation(config)
-        instruction = interpret_user_prompt(
-            prompt,
-            default_duration=duration_seconds,
-            linguistic_registry=linguistic_registry,
-            knowledge=knowledge,
-        )
-        base_spec = build_spec_from_instruction(
-            instruction, knowledge=knowledge, creation_seed=seed,
-            generation_mode=(config or {}).get("generation_mode", "production"),
-        )
-
-        # Optional render overrides from config / HTTP render service
+        plan = self._prepared
+        if plan is None:
+            plan = compile_scene_plan(
+                prompt, duration_seconds, config=config, seed=seed,
+                segment_index=segment_index, total_segments=total_segments,
+            )
+        elif plan.prompt != prompt or plan.duration != duration_seconds or plan.seed != seed:
+            raise ValueError("Render inputs differ from the prepared scene plan")
+        self.last_plan = plan
+        base_spec, instruction, scene_script = plan.spec, plan.instruction, plan.script
         render_cfg = (config or {}).get("render") or {}
-        engine_override = (render_cfg.get("engine") or render_cfg.get("render_engine") or "").strip().lower()
-        if engine_override:
-            base_spec.render_engine = engine_override
-        if render_cfg.get("film_look") is True or engine_override in ("enhanced", "photoreal", "realistic"):
-            if (base_spec.render_engine or "").lower() == "cel":
-                base_spec.render_engine = "procedural"
-            base_spec.film_look = True
-            base_spec.depth_parallax = True
-            if not engine_override and base_spec.render_engine == "procedural":
-                base_spec.render_engine = "enhanced"
-        if (
-            base_spec.render_engine in ("photoreal", "realistic")
-            and base_spec.creation_mode != "pure_per_frame"
-        ):
-            from ..photoreal import bind_spec_to_registries
-            bind_spec_to_registries(base_spec, knowledge)
         # Enhanced path defaults to 720p unless draft quality is forced or size already larger
         out_cfg = (config or {}).get("output") or {}
         if (
@@ -147,21 +124,6 @@ class ProceduralVideoGenerator(VideoGenerator):
             width, height = 1280, 720
             fps = max(float(fps), 24.0)
 
-        scene_script = build_scene_script_from_instruction(
-            instruction,
-            duration_seconds=duration_seconds,
-            segment_index=segment_index,
-            total_segments=total_segments,
-        )
-        cuts, cut_trans = cut_meta_from_script(scene_script)
-        base_spec.cut_times = cuts or cut_times_from_script(scene_script)
-        base_spec.cut_transitions = cut_trans or None
-        # Re-time SFX events to actual duration
-        if base_spec.sfx_events:
-            for ev in base_spec.sfx_events:
-                if isinstance(ev, dict) and ev.get("t_sec") is None:
-                    ev["t_sec"] = 0.5
-        base_spec.creation_seed = seed
         self._last_spec = base_spec  # Pipeline uses this for audio (pure_sounds mixing)
         self._last_instruction = instruction
         self._last_cut_times = base_spec.cut_times

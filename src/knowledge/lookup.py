@@ -78,9 +78,12 @@ def get_knowledge_for_creation(
             knowledge["origin_camera"] = data.get("origin_camera", [])
             knowledge["origin_motion"] = data.get("origin_motion", [])
             knowledge["interpretation_prompts"] = data.get("interpretation_prompts", [])
+            knowledge["_color_source"] = "api"
+            knowledge["_sound_source"] = "api"
             knowledge["static_colors"] = data.get("static_colors", {})
             knowledge["color_by_name"] = data.get("color_by_name", {})
             knowledge["static_sound"] = data.get("static_sound", [])
+            knowledge["_narrative_source"] = "api"
             knowledge["narrative"] = data.get("narrative", {})
         except Exception as e:
             from ..api_client import APIError
@@ -152,12 +155,14 @@ def get_knowledge_for_creation(
                     "name": e.get("name"),
                     "count": e.get("count"),
                 }
+            knowledge["_color_source"] = "local"
             knowledge["static_colors"] = static_colors
         except Exception:
             knowledge["static_colors"] = {}
     if not knowledge.get("static_sound"):
         try:
             from .static_registry import load_static_registry
+            knowledge["_sound_source"] = "local"
             sound_data = load_static_registry("sound", config)
             entries = sound_data.get("entries", [])
             knowledge["static_sound"] = [
@@ -185,6 +190,7 @@ def get_knowledge_for_creation(
                         for e in entries
                         if e.get("key") or e.get("entry_key")
                     ]
+            knowledge["_narrative_source"] = "local"
             knowledge["narrative"] = narrative
         except Exception:
             knowledge["narrative"] = {}

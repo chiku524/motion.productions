@@ -177,6 +177,7 @@ function proceduralDurationFromRecipe(recipe: unknown): number {
 async function proxyProceduralRender(
   env: VideoAiEnv,
   recipe: unknown,
+  planning = false,
 ): Promise<Response> {
   const base = env.PROCEDURAL_RENDER_URL?.replace(/\/$/, "");
   if (!base) {
@@ -203,7 +204,11 @@ async function proxyProceduralRender(
     headers["X-Motion-Api-Key"] = secret;
   }
   const engine = String(meta.engine || "procedural");
+  if (meta.planId !== undefined && (typeof meta.planId !== "string" || !/^[a-f0-9]{32}$/.test(meta.planId))) {
+    return json({ error: "Invalid scene plan ID" }, 400);
+  }
   const payload = {
+    plan_id: meta.planId,
     prompt,
     duration_seconds: proceduralDurationFromRecipe(recipe),
     width: meta.width,
@@ -215,18 +220,38 @@ async function proxyProceduralRender(
     film_look: engine === "enhanced" || engine === "photoreal" ? true : undefined,
     recipe,
   };
-  const url = `${base}/render`;
+  const url = base + (planning ? "/plan" : "/render");
   let res = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload) });
   if (res.status === 503) {
     await new Promise((r) => setTimeout(r, 2500));
     res = await fetch(url, { method: "POST", headers, body: JSON.stringify(payload) });
   }
   if (!res.ok) {
+    if (res.status === 409) return json({ error: "Scene plan expired or changed. Plan again." }, 409);
     const text = await res.text();
     return json({ error: `Procedural render ${res.status}`, detail: text.slice(0, 400) }, 502);
   }
+  if (planning) {
+    const { plan, expiresIn } = await res.json() as {
+      plan: { version: string; id: string; prompt: string; engine: string; seed: number; durationSeconds: number };
+      expiresIn: number;
+    };
+    if (plan?.version !== "motion.scene.v1" || !/^[a-f0-9]{32}$/.test(plan.id) ||
+        plan.engine !== engine || plan.prompt !== prompt || !Number.isSafeInteger(plan.seed) ||
+        plan.durationSeconds !== payload.duration_seconds) {
+      return json({ error: "Renderer returned an incompatible scene plan" }, 502);
+    }
+    return json({
+      source: "registry", plan, expiresIn,
+      recipe: { meta: { ...meta, seed: plan.seed, planId: plan.id }, scenes: [{ durationSec: plan.durationSeconds }] },
+    });
+  }
+  if (meta.planId && res.headers.get("X-Motion-Plan") !== meta.planId) {
+    return json({ error: "Renderer did not confirm the requested scene plan" }, 502);
+  }
   return new Response(res.body, {
     headers: {
+      ...(meta.planId ? { "X-Motion-Plan": String(meta.planId) } : {}),
       "Content-Type": "video/mp4",
       "Cache-Control": "no-store",
       ...corsHeaders,
@@ -269,7 +294,7 @@ export async function handleVideoAiApi(
   }
 
   if (route === "/plan" && request.method === "POST") {
-    let body: { prompt?: string; targetDurationSec?: number; maxDurationSec?: number };
+    let body: { prompt?: string; engine?: string; seed?: number; targetDurationSec?: number; maxDurationSec?: number };
     try {
       body = await request.json();
     } catch {
@@ -278,6 +303,18 @@ export async function handleVideoAiApi(
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) return json({ error: "Missing prompt" }, 400);
     try {
+      if (body.engine && body.engine !== "recipe") {
+        const duration = body.targetDurationSec ?? 6;
+        if (!["procedural", "enhanced", "photoreal"].includes(body.engine) ||
+            !Number.isFinite(duration) || duration < 0.5 || duration > 60 || prompt.length > 2000 ||
+            (body.seed !== undefined && !Number.isSafeInteger(body.seed))) {
+          return json({ error: "Invalid engine, duration, prompt length or seed" }, 400);
+        }
+        return await proxyProceduralRender(env, {
+          meta: { prompt, engine: body.engine, seed: body.seed, width: 1280, height: 720, fps: 24 },
+          scenes: [{ durationSec: duration }],
+        }, true);
+      }
       const { recipe, source } = await planRecipe({
         prompt,
         targetDurationSec: body.targetDurationSec,

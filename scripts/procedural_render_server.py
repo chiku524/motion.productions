@@ -2,8 +2,9 @@
 """
 HTTP render service for Video AI engine=procedural|enhanced|photoreal.
 
+POST /plan accepts the same inputs and returns a preview plus a short-lived plan ID.
 POST /render  JSON {
-  prompt, duration_seconds?, width?, height?, fps?, seed?,
+  prompt, duration_seconds?, width?, height?, fps?, seed?, plan_id?,
   engine?: "procedural"|"enhanced"|"photoreal",
   quality?: "draft"|"standard"|"high",
   film_look?: bool
@@ -21,6 +22,10 @@ import json
 import logging
 import os
 import tempfile
+import time
+from collections import OrderedDict
+from copy import deepcopy
+from threading import Lock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -48,6 +53,29 @@ def _authorized(handler: BaseHTTPRequestHandler) -> bool:
     return bearer == secret or key == secret
 
 
+# Only an opaque ID returns from the browser. Never deserialize client-authored layers.
+PLAN_TTL_SECONDS = 900
+_MAX_PLANS = 64
+_plans = OrderedDict()
+_plan_lock = Lock()
+
+
+def _cache_plan(plan, config):
+    with _plan_lock:
+        _plans[plan.plan_id] = (time.monotonic() + PLAN_TTL_SECONDS, plan, config)
+        while len(_plans) > _MAX_PLANS:
+            _plans.popitem(last=False)
+
+
+def _load_plan(plan_id):
+    with _plan_lock:
+        entry = _plans.get(plan_id)
+        if not entry or entry[0] <= time.monotonic():
+            _plans.pop(plan_id, None)
+            return None
+        return deepcopy(entry[1:])
+
+
 class ProceduralRenderHandler(BaseHTTPRequestHandler):
     server_version = "MotionProceduralRender/1.0"
 
@@ -58,6 +86,7 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -78,13 +107,16 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path != "/render":
+        if path not in ("/render", "/plan"):
             self._send_json(404, {"error": "Not found"})
             return
         if not _authorized(self):
             self._send_json(401, {"error": "Unauthorized"})
             return
         length = int(self.headers.get("Content-Length") or "0")
+        if length > 1024 * 1024:
+            self._send_json(413, {"error": "Request too large"})
+            return
         raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
             body = json.loads(raw.decode("utf-8") or "{}")
@@ -96,15 +128,22 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
             return
 
         prompt = str(body.get("prompt") or "").strip()
+        recipe = body.get("recipe") if isinstance(body.get("recipe"), dict) else None
+        meta = recipe.get("meta") if recipe and isinstance(recipe.get("meta"), dict) else {}
         if not prompt:
-            recipe = body.get("recipe") if isinstance(body.get("recipe"), dict) else None
-            meta = recipe.get("meta") if recipe and isinstance(recipe.get("meta"), dict) else {}
             prompt = str(meta.get("prompt") or body.get("title") or "").strip()
         if not prompt:
             self._send_json(400, {"error": "Missing prompt"})
             return
 
-        duration = float(body.get("duration_seconds") or body.get("durationSec") or 6)
+        if len(prompt) > 2000:
+            self._send_json(400, {"error": "Prompt exceeds 2000 characters"})
+            return
+        try:
+            duration = float(body.get("duration_seconds") or body.get("durationSec") or 6)
+        except (TypeError, ValueError):
+            self._send_json(400, {"error": "Invalid duration"})
+            return
         duration = max(0.5, min(duration, 60.0))
         seed = body.get("seed")
         try:
@@ -112,8 +151,6 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             seed_i = None
 
-        recipe = body.get("recipe") if isinstance(body.get("recipe"), dict) else None
-        meta = recipe.get("meta") if recipe and isinstance(recipe.get("meta"), dict) else {}
         engine = str(
             body.get("engine")
             or body.get("render_engine")
@@ -141,15 +178,40 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         elif engine in ("enhanced", "photoreal") and not body.get("width") and not meta.get("width"):
             config["output"]["quality"] = "standard"
 
-        if body.get("width") or meta.get("width"):
-            config["output"]["width"] = int(body.get("width") or meta.get("width"))
-        if body.get("height") or meta.get("height"):
-            config["output"]["height"] = int(body.get("height") or meta.get("height"))
-        if body.get("fps") or meta.get("fps"):
-            config["output"]["fps"] = int(body.get("fps") or meta.get("fps"))
-
-        generator = ProceduralVideoGenerator(config=config)
         try:
+            for key, limit in (("width", 4096), ("height", 4096), ("fps", 120)):
+                value = body.get(key) or meta.get(key)
+                if value is not None:
+                    if not 1 <= int(value) <= limit:
+                        raise ValueError(key)
+                    config["output"][key] = int(value)
+        except (ValueError, TypeError, OverflowError):
+            self._send_json(400, {"error": "Invalid output dimensions or frame rate"})
+            return
+
+        try:
+            if path == "/plan":
+                generator = ProceduralVideoGenerator(config=config)
+                plan = generator.prepare(prompt, duration, seed_i)
+                preview = plan.preview()
+                _cache_plan(plan, config)
+                self._send_json(200, {"plan": preview, "expiresIn": PLAN_TTL_SECONDS})
+                return
+            if "plan_id" in body:
+                plan_id = body["plan_id"]
+                cached = _load_plan(plan_id) if isinstance(plan_id, str) else None
+                if cached is None:
+                    self._send_json(409, {"error": "Scene plan expired. Plan again before rendering."})
+                    return
+                plan, config = cached
+                if (prompt, duration, engine, seed_i) != (plan.prompt, plan.duration, plan.spec.render_engine, plan.seed):
+                    self._send_json(409, {"error": "Scene inputs changed. Plan again before rendering."})
+                    return
+                generator = ProceduralVideoGenerator(config=config, plan=plan)
+            else:
+                # Backwards-compatible direct requests still use the shared planner.
+                generator = ProceduralVideoGenerator(config=config)
+                generator.prepare(prompt, duration, seed_i)
             with tempfile.TemporaryDirectory(prefix="motion-proc-") as tmp:
                 out_path = Path(tmp) / "out.mp4"
                 path_out = generate_full_video(
@@ -177,6 +239,8 @@ class ProceduralRenderHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Motion-Engine", engine)
+        if generator.last_plan:
+            self.send_header("X-Motion-Plan", generator.last_plan.plan_id)
         self.end_headers()
         self.wfile.write(data)
 

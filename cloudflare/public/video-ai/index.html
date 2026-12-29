@@ -112,6 +112,10 @@
         font-size: 0.78rem;
         max-height: 22rem;
       }
+      #brief { border-left: 2px solid var(--accent); padding-left: 1rem; margin: 1.25rem 0; }
+      #brief h2 { font-size: 1rem; margin: 0 0 .4rem; }
+      #brief p { margin: .3rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+      summary { color: var(--accent); cursor: pointer; font-size: .875rem; }
       .status {
         margin-top: 0.75rem;
         font-size: 0.85rem;
@@ -127,8 +131,8 @@
       <p class="back"><a href="/">← Motion home</a> · <a href="/pdf-library/">PDF library</a></p>
       <h1>Video AI lab</h1>
       <p class="lead">
-        Experimental side project: prompt → recipe JSON on this Worker (<code>/video-ai/api/</code>) → MP4 via FFmpeg.
-        Use <strong>Queue job (R2)</strong> for async renders (recipe + output in R2, status in D1), or <strong>Render MP4 (sync)</strong> to stream through the Worker.
+        Preview registry choices, subjects, camera and sound before rendering.
+        Python renders reuse the plan for up to 15 minutes. Select Node recipes for queued R2 jobs.
       </p>
 
       <form id="f">
@@ -148,8 +152,8 @@
           <div>
             <label for="engine">Render engine</label>
             <select id="engine" name="engine" style="width:100%;border-radius:10px;border:1px solid #2a2a36;background:#14141c;color:var(--fg);padding:0.65rem 0.75rem;font:inherit">
-              <option value="recipe" selected>Recipe (Node FFmpeg solids)</option>
-              <option value="procedural">Procedural (fast Python)</option>
+              <option value="procedural" selected>Procedural (registry plan)</option>
+              <option value="recipe">Recipe (Node FFmpeg solids)</option>
               <option value="enhanced">Enhanced (film look + depth + 720p)</option>
               <option value="photoreal">Photoreal (enhanced stand-in until generative 7.4)</option>
             </select>
@@ -160,14 +164,24 @@
           </div>
         </div>
         <div class="actions">
-          <button type="submit" id="planBtn">Plan (recipe)</button>
+          <button type="submit" id="planBtn">Preview plan</button>
           <button type="button" id="renderBtn" disabled>Render MP4 (sync)</button>
           <button type="button" id="jobBtn" disabled>Queue job (R2)</button>
         </div>
       </form>
 
-      <p class="status" id="status"></p>
-      <pre id="out" hidden></pre>
+      <p class="status" id="status" role="status"></p>
+      <section id="brief" hidden>
+        <h2 id="overview"></h2>
+        <p id="subjects"></p>
+        <p id="camera"></p>
+        <p id="sound"></p>
+        <p id="bindings"></p>
+      </section>
+      <details id="details" hidden>
+        <summary>View full plan JSON</summary>
+        <pre id="out"></pre>
+      </details>
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
@@ -175,7 +189,34 @@
       const outEl = $("out");
       const renderBtn = $("renderBtn");
       const jobBtn = $("jobBtn");
+      function showPlan(plan) {
+        $("overview").textContent = [plan.engine, plan.durationSeconds + " s",
+          plan.shots.length + (plan.shots.length === 1 ? " shot" : " shots")].join(" · ");
+        const subjects = plan.subjects.map(s => s.kind + " (" + s.id + ")");
+        $("subjects").textContent = subjects.length ? subjects.join(", ") : plan.composition;
+        $("camera").textContent = "Camera · " + plan.camera.motion + " · " + plan.camera.steadiness;
+        const cues = plan.audio.events.map(e => e.kind + " at " + Number(e.t_sec).toFixed(2) + " s");
+        $("sound").textContent = ["Audio", plan.audio.presence, ...plan.audio.sounds, ...cues].join(" · ");
+        $("bindings").textContent = plan.bindings.map(b =>
+          [b.domain, b.name || b.key, b.count ? "×" + b.count : "", "(" + b.source + ")"].filter(Boolean).join(" ")
+        ).join(" · ");
+        $("brief").hidden = false;
+      }
       let lastRecipe = null;
+      let revision = 0;
+      function refreshInputs() {
+        revision++;
+        const python = $("engine").value !== "recipe";
+        $("target").closest(".row").style.display = python ? "none" : "";
+        $("procDuration").parentElement.hidden = !python;
+        $("target").disabled = $("max").disabled = python;
+        $("procDuration").disabled = !python;
+        lastRecipe = null;
+        renderBtn.disabled = jobBtn.disabled = $("details").hidden = $("brief").hidden = true;
+        setStatus("");
+      }
+      $("f").addEventListener("input", refreshInputs);
+      refreshInputs();
 
       function apiErr(data, fallback) {
         if (!data || typeof data !== "object") return fallback;
@@ -193,9 +234,12 @@
           setStatus("Enter a prompt.");
           return;
         }
-        const targetDurationSec = Number($("target").value || 32);
+        const startRevision = revision;
+        const engine = $("engine").value;
+        const isPython = engine !== "recipe";
+        const targetDurationSec = Number(isPython ? $("procDuration").value : $("target").value);
         const maxDurationSec = Number($("max").value || 120);
-        outEl.hidden = true;
+        $("details").hidden = $("brief").hidden = true;
         renderBtn.disabled = true;
         jobBtn.disabled = true;
         lastRecipe = null;
@@ -205,40 +249,22 @@
           const res = await fetch("/video-ai/api/plan", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ prompt, targetDurationSec, maxDurationSec }),
+            body: JSON.stringify({ prompt, engine, targetDurationSec, maxDurationSec }),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || res.statusText);
+          if (revision !== startRevision) return;
+          if (isPython && !data.plan) throw new Error("Update the renderer to preview scenes.");
           lastRecipe = data.recipe;
-          const engine = ($("engine") && $("engine").value) || "recipe";
-          const isPython = engine === "procedural" || engine === "enhanced" || engine === "photoreal";
-          if (isPython) {
-            const dur = Number(($("procDuration") && $("procDuration").value) || 6);
-            lastRecipe = {
-              ...lastRecipe,
-              meta: {
-                ...(lastRecipe.meta || {}),
-                engine,
-                prompt,
-                seed:
-                  lastRecipe.meta && lastRecipe.meta.seed != null
-                    ? lastRecipe.meta.seed
-                    : Math.floor(Math.random() * 0x7fffffff),
-                quality: engine === "enhanced" || engine === "photoreal" ? "standard" : undefined,
-                width: (lastRecipe.meta && lastRecipe.meta.width) || (engine === "enhanced" ? 1280 : 1280),
-                height: (lastRecipe.meta && lastRecipe.meta.height) || (engine === "enhanced" ? 720 : 720),
-                fps: (lastRecipe.meta && lastRecipe.meta.fps) || 24,
-              },
-              scenes: [{ durationSec: dur, background: { hex: "#1a1a2e" } }],
-            };
-          }
-          outEl.textContent = JSON.stringify({ source: data.source, recipe: lastRecipe }, null, 2);
-          outEl.hidden = false;
+          outEl.textContent = JSON.stringify(data.plan || data.recipe, null, 2);
+          if (data.plan) showPlan(data.plan);
+          $("details").hidden = false;
+          $("details").open = !isPython;
           renderBtn.disabled = false;
           jobBtn.disabled = isPython;
           setStatus(
             isPython
-              ? `${engine} recipe ready (${data.source}). Sync render only.`
+              ? (data.plan.warnings.length ? data.plan.warnings.join(" ") : "Scene plan ready. Render within 15 minutes.")
               : `Recipe ready (${data.source}).`,
           );
         } catch (e) {
@@ -258,7 +284,7 @@
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ recipe: lastRecipe }),
           });
-          if (res.status === 501) {
+          if (res.status === 501 && lastRecipe && !lastRecipe.meta?.planId) {
             res = await fetch("http://127.0.0.1:8788/render", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -266,6 +292,10 @@
             });
           }
           if (!res.ok) {
+            if (res.status === 409) {
+              refreshInputs();
+              throw new Error("This scene plan expired or changed. Preview it again.");
+            }
             const t = await res.text();
             throw new Error(t || res.statusText);
           }
@@ -280,7 +310,7 @@
         } catch (e) {
           setStatus(String(e.message || e));
         } finally {
-          renderBtn.disabled = false;
+          renderBtn.disabled = !lastRecipe;
         }
       }
 
@@ -324,8 +354,8 @@
         } catch (e) {
           setStatus(String(e.message || e));
         } finally {
-          jobBtn.disabled = false;
-          renderBtn.disabled = !!lastRecipe;
+          jobBtn.disabled = !lastRecipe || !!lastRecipe.meta?.planId;
+          renderBtn.disabled = !lastRecipe;
         }
       }
 

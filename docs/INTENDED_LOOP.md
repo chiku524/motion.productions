@@ -22,6 +22,22 @@ Sound v2 coverage follows **declared → observed → verified**. Missing or inv
 
 Run `python -m pytest tests/test_directed_generation.py tests/test_sound_v2_growth.py` from the root and `node --test test/soundKeyspace.test.mjs` from `cloudflare` to check these boundaries. The visual tests decode MP4s and measure color, motion and subject position.
 
+## Shared scene plans
+
+The Python generator, web job bridge and procedural render server use `src/creation/plan.py`. A plan holds the interpreted instruction, SceneSpec, shot sequence, resolved values, seed and audio timeline. Production previews expose a versioned JSON view named `motion.scene.v1`. The server retains the executable plan. A client cannot upload arbitrary scene layers for execution.
+
+The Video AI lab selects the procedural engine by default. For a Python preview the Worker needs `PROCEDURAL_RENDER_URL` pointing to the updated render server through a reachable HTTPS origin, with matching authentication. The Node recipe option still supports queued rendering. Legacy requests without an engine still use the Node planner.
+
+1. POST `{"engine":"procedural","prompt":"A red ball bounces twice to the right. Keep the camera still.","targetDurationSec":2,"seed":42}` to `/video-ai/api/plan`.
+2. Review `plan.bindings`, `subjects`, `shots`, `audio.events` and `warnings`. Color and sound bindings report the selected key and source. Spans are zero-based, end-exclusive offsets in the submitted prompt. Semantic and linguistic matches describe interpretation, without asserting visual verification.
+3. Pass the returned `recipe` unchanged in `{"recipe": ...}` to `/video-ai/api/render`. The Worker checks that the MP4 came from the same plan ID. HTTP 409 means the plan expired, changed or was evicted. Preview again.
+
+The Python service holds at most 64 plans for up to 15 minutes in one process. Restarting the service clears them. Multiple replicas require session affinity. Web jobs prepare their own plan at execution time. Requests up to 60 seconds use one continuous timeline. Longer bridge jobs retain segment-based planning. No D1 migration or additional storage service is required.
+
+The planner supplements the bounded API sample with an indexed local registry when available. Names absent from both sources can remain unresolved. The planner recognizes explicit named sound phrases, fixed-camera instructions, horizontal travel and one to three counted bounces for one ball. A plan describes intended output. Fidelity still needs independent measurement.
+
+Run `python -m pytest tests/test_scene_plan.py` with FFmpeg and ffprobe on PATH for the full audio checks. Run `node --test test/scenePlan.test.mjs` under cloudflare. Both use `tests/vectors/scene_plan.json`.
+
 ## The Foundation
 
 **Base knowledge** is everything that resides within video files: colors, graphics, resolutions, motion, frame rate, composition, brightness, contrast, consistency over time — every aspect that makes a video what it is.

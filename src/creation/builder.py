@@ -250,7 +250,19 @@ def build_spec_from_instruction(
         raise ValueError(f"Unknown generation mode: {generation_mode}")
     discovery = generation_mode == "discovery"
     colors = {} if discovery else _directed_colors(knowledge)
-    solid = None if discovery else _solid_color(raw_prompt, colors)
+    color_bindings = []
+    binding_warnings = []
+    solid = None
+    if not discovery:
+        match = _solid_request(raw_prompt)
+        if match:
+            name = " ".join(match[1].lower().split())
+            entry = colors.get(name)
+            if entry:
+                solid = entry["rgb"]
+                color_bindings.append({**entry, "target": "frame", "span": list(match.span(1))})
+            elif not re.search(r"\b(ball|circle|cube|car|object)\b", name):
+                binding_warnings.append(f"Unresolved or ambiguous color: {name}")
     explicit_pairing = _wants_pixel_pairing(raw_prompt)
     window_pairing = _wants_window_pairing(raw_prompt)
     static_frame_pairing = _wants_static_frame_pairing(raw_prompt)
@@ -612,8 +624,10 @@ def build_spec_from_instruction(
             if not isinstance(entity, dict) or entity.get("is_prop"):
                 continue
             label = str(entity.get("label") or "").strip().lower()
-            rgb = _subject_color(raw_prompt, label, colors)
-            if rgb is not None:
+            binding = _subject_color(raw_prompt, label, colors)
+            if binding:
+                rgb = binding["rgb"]
+                color_bindings.append({**binding, "target": entity.get("id", label)})
                 entity["prop_color"] = rgb
                 if entity.get("kind") == "circle":
                     entity["form"] = {"radius_mul": 1.0, **(entity.get("form") or {})}
@@ -732,6 +746,9 @@ def build_spec_from_instruction(
             "field_mass_count": _mass_count_for_pool(len(pure_colors), window=window_pairing),
         }
     instance = {**(instance or {}), "generation_mode": generation_mode}
+    if not discovery:
+        instance["color_bindings"] = color_bindings
+        instance["binding_warnings"] = binding_warnings
     if studio:
         instance["studio_background"] = True
     if subject_colors:
@@ -912,10 +929,13 @@ _HINT_ORIGIN_FAMILIES: dict[str, tuple[str, ...]] = {
 }
 
 
-def _directed_colors(knowledge: dict[str, Any] | None) -> dict[str, tuple[int, int, int]]:
-    """Resolve exact names from origins, the API index and local registry fallback."""
-    colors = _origin_rgb_by_name()
-    for source in ("color_by_name", "static_colors"):
+def _directed_colors(knowledge: dict[str, Any] | None) -> dict[str, dict]:
+    """Index exact names, keeping origin names reserved and refusing ambiguous aliases."""
+    origins = _origin_rgb_by_name()
+    colors = {name: {"domain": "color", "name": name, "rgb": rgb, "key": name,
+                     "source": "origin", "locked": True} for name, rgb in origins.items()}
+    ambiguous = set()
+    for source in ("color_by_name", "static_colors", "_local_colors"):
         rows = (knowledge or {}).get(source)
         if not isinstance(rows, dict):
             continue
@@ -923,38 +943,44 @@ def _directed_colors(knowledge: dict[str, Any] | None) -> dict[str, tuple[int, i
             if not isinstance(row, dict):
                 continue
             name = str(key if source == "color_by_name" else row.get("name") or "").strip().lower()
-            if name and name not in colors:
-                try:
-                    rgb = _rgb_from_color_dict(row)
-                except (TypeError, ValueError, OverflowError):
-                    continue
-                if rgb is not None:
-                    colors[name] = rgb
+            if not name or name in origins or name in ambiguous:
+                continue
+            try:
+                rgb = _rgb_from_color_dict(row)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if rgb is None:
+                continue
+            if name in colors and colors[name]["rgb"] != rgb:
+                ambiguous.add(name)
+                del colors[name]
+                continue
+            colors.setdefault(name, {
+                "domain": "color", "name": name, "key": row.get("key") or key, "rgb": rgb,
+                "source": "local" if source == "_local_colors" else knowledge.get("_color_source", "snapshot"),
+                "locked": True,
+            })
     return colors
 
 
-def _solid_color(prompt: str, colors: dict[str, tuple[int, int, int]]) -> tuple[int, int, int] | None:
-    """Only collapse a whole-frame color request, never a solid-colored subject."""
-    match = re.fullmatch(
+def _solid_request(prompt: str):
+    return re.fullmatch(
         r"(?:a |an )?(?:solid|uniform|flat) (.+?)(?: frame| screen| background)?"
         r"(?:[., ]+(?:no motion|still|static))?[.! ]*",
-        " ".join(prompt.lower().split()),
+        prompt.strip(), re.I,
     )
-    if not match:
-        return None
-    return colors.get(match.group(1))
 
 
-def _subject_color(prompt: str, label: str, colors: dict[str, tuple[int, int, int]]) -> tuple[int, int, int] | None:
+def _subject_color(prompt: str, label: str, colors: dict[str, dict]) -> dict | None:
     if not label:
         return None
     match = re.search(r"\b" + re.escape(label) + r"\b", prompt.lower())
     if match:
-        words = prompt[:match.start()].lower().split()
-        for count in range(min(4, len(words)), 0, -1):
-            rgb = colors.get(" ".join(words[-count:]))
-            if rgb is not None:
-                return rgb
+        words = list(re.finditer(r"\S+", prompt[:match.start()].lower()))[-4:]
+        for i, word in enumerate(words):
+            name = " ".join(w[0] for w in words[i:])
+            if name in colors:
+                return {**colors[name], "span": [word.start(), words[-1].end()]}
     return None
 
 

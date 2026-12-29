@@ -164,12 +164,13 @@ def mix_audio_to_video(
 
     # Cut accents + event SFX
     from .event_sfx import schedule_sfx_events, cut_accent_events
-    events = list(sfx_events or [])
-    events.extend(cut_accent_events(cut_times, transition_types=cut_transitions))
-    audio = schedule_sfx_events(audio, events, duration_ms=duration_ms)
+    if presence != "silence":
+        events = list(sfx_events or [])
+        events.extend(cut_accent_events(cut_times, transition_types=cut_transitions))
+        audio = schedule_sfx_events(audio, events, duration_ms=duration_ms)
 
     # Offline vocals
-    if audio_vocals or (presence == "music" and audio_genre not in ("none", "")):
+    if presence != "silence" and (audio_vocals or (presence == "music" and audio_genre not in ("none", ""))):
         from .vocals import mix_vocals_into
         # Only force vocal bed when explicitly requested
         if audio_vocals:
@@ -188,7 +189,10 @@ def mix_audio_to_video(
         audio.export(tmp_wav, format="wav")
         try:
             subprocess.run(
-                ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav, "-c:v", "copy", "-c:a", "aac", "-shortest",
+                # Keep every video packet. -shortest can discard the last reordered H.264 frame.
+                ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav,
+                 "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+                 "-af", f"apad,atrim=duration={duration:.6f}",
                  # moov atom at the front: browsers can start playback after the first range request.
                  "-movflags", "+faststart", str(output_path)],
                 capture_output=True,
@@ -226,7 +230,7 @@ def _build_audio_bed(
     presence = (presence or "ambient").lower()
     genre = (audio_genre or "none").lower()
 
-    if presence == "silence":
+    if presence == "silence" or (presence == "events" and not pure_sounds):
         return AudioSegment.silent(duration=duration_ms, frame_rate=44100)
 
     if sound_pairing and pure_sounds:
