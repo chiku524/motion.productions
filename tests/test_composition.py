@@ -60,6 +60,21 @@ def test_occlusion_order(config, rel, channel):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("relation,inverse", [("behind", "in front of"), ("in front of", "behind")])
+def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
+    prompt = f"A red ball passes {relation} a blue ball."
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "overlap.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report["checks"]
+    reversed_depth = verify_output(path, prompt.replace(relation, inverse), 2)
+    assert reversed_depth["checks"]["occlusion"]["status"] == "fail"
+    swapped = verify_output(path, f"A blue ball passes {inverse} a red ball.", 2)
+    assert swapped["checks"]["changes_sides"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_collision_transfers_motion_with_decoded_impact(config, tmp_path):
     gen = ProceduralVideoGenerator(config=config)
     prompt = "A red ball hits a blue ball with an impact sound. Fixed camera."

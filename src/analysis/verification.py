@@ -72,9 +72,18 @@ def _requirements(prompt, bindings):
             wants["boundary"] = float(tracks[3]) if tracks[3] else None
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
-    if collision and tracks:
+    crossing = take(rf"({palette}) (?:ball|sphere|circle) passes (behind|in front of) "
+                    rf"(?:(?:a|the) )?({palette}) (?:ball|sphere|circle)")
+    if sum(bool(m) for m in (collision, tracks, crossing)) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
+    elif crossing:
+        colors = [COLORS[crossing[1]], COLORS[crossing[3]]]
+        if _distinct_hues(colors):
+            wants["crossing"] = colors
+            wants["front"] = 1 if crossing[2] == "behind" else 0
+        else:
+            unsupported.append("indistinct_subjects")
     elif collision:
         wants["collision"] = [COLORS[collision[1]], COLORS[collision[2]]]
         if not _distinct_hues(wants["collision"]):
@@ -120,14 +129,14 @@ def _requirements(prompt, bindings):
     return wants, unsupported
 
 
-def _ball(frame, hue):
-    """Locate one compact, approximately circular patch of the requested hue."""
+def _hue_pixels(frame, hue):
+    """Keep partial silhouettes for measuring occlusion, even when no disk fits."""
     chroma = frame - frame.min(axis=2, keepdims=True)
     strength = chroma.max(axis=2)
     mask = strength > 18
     y, x = np.nonzero(mask)
     if x.size < 16:
-        return None
+        return x[:0], y[:0]
     selected = np.max(np.abs(chroma[y, x] - strength[y, x, None] * hue), axis=1) <= strength[y, x] * .31
     if selected.any():
         # A faint reflection can share the hue but has far less chroma
@@ -139,7 +148,12 @@ def _ball(frame, hue):
     mask[y, x] = True
     padded = np.pad(mask, 1)
     support = sum(padded[y + i, x + j].astype(np.uint8) for i in range(3) for j in range(3))
-    x, y = x[support >= 5], y[support >= 5]
+    return x[support >= 5], y[support >= 5]
+
+
+def _ball(frame, pixels):
+    """Locate one compact, approximately circular patch of the requested hue."""
+    x, y = pixels
     if x.size < 16:
         return None
     # Reject isolated matching pixels in textured scenery, without consulting
@@ -150,7 +164,7 @@ def _ball(frame, hue):
     left, top = int(x.min()), int(y.min())
     width, height = int(np.ptp(x)) + 1, int(np.ptp(y)) + 1
     fill = len(x) / (width * height)
-    if not (.42 <= fill <= .91 and .68 <= width / height <= 1.45 and .001 <= len(x) / mask.size <= .45):
+    if not (.42 <= fill <= .91 and .68 <= width / height <= 1.45 and .001 <= len(x) / (frame.size // 3) <= .45):
         return None
     return (float(x.mean()) / frame.shape[1], float(y.mean()) / frame.shape[0],
             (left, top, width, height))
@@ -191,7 +205,7 @@ def _video(path, wants):
     track = wants.get("ball") and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
-    for color in wants.get("collision", wants.get("tracks", [])):
+    for color in wants.get("collision") or wants.get("tracks") or wants.get("crossing", []):
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
@@ -209,14 +223,17 @@ def _video(path, wants):
             frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[::step, ::step].astype(np.int16)
             if wants.get("solid") and "rgb" in wants:
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
-            point = _ball(frame, hue) if track else None
+            point = _ball(frame, _hue_pixels(frame, hue)) if track else None
             box = point[2] if point else None
             pair_boxes = []
             if hues:
-                pair = [_ball(frame, c) for c in hues]
-                if all(pair):
+                pixels = [_hue_pixels(frame, c) for c in hues]
+                pair = [_ball(frame, p) for p in pixels]
+                pair_boxes = [p[2] for p in pair if p]
+                if wants.get("crossing"):
+                    paired.append((pair, [len(x) for x, _ in pixels]))
+                elif all(pair):
                     paired.append((pair, frame.shape[1]))
-                    pair_boxes = [p[2] for p in pair]
             if point:
                 centers.append(point[:2])
             if previous is None:
@@ -233,6 +250,42 @@ def _video(path, wants):
     if not frames:
         raise ValueError("no frames")
     return frames, fps, centers, coverage, change, drift, track, step, paired
+
+
+def _crossing(paired, front, check):
+    """Check a horizontal pass by measuring the disappearance and return of the rear hue."""
+    if len(paired) < 12:
+        check("occlusion", None)
+        return
+    start, end = paired[0][0], paired[-1][0]
+    visible = all(start + end)
+    check("separate_endpoints", visible)
+    if not visible:
+        return
+    stationary = np.array(start[1][:2])
+    change = np.linalg.norm(np.array(end[1][:2]) - stationary)
+    offsets = [pair[0][0] - stationary[0] for pair in (start, end)]
+    crossed = min(offsets) <= -.1 and max(offsets) >= .1 and change < .035
+    check("changes_sides", crossed, [round(x, 3) for x in offsets], "opposite sides of fixed target")
+    areas = np.array([counts for _, counts in paired], dtype=float)
+    fraction = areas / np.mean(areas[[0, -1]], axis=0)
+    rear = fraction[:, 1-front]
+    i = int(np.argmin(rear))
+    # Disappearance alone is insufficient. Both disks must approach the
+    # crossing and the foreground disk must remain there through the overlap.
+    near = [(n, pair[0][0] - stationary[0]) for n, (pair, _) in enumerate(paired) if all(pair)
+            and abs(pair[0][0] - stationary[0]) < .16 and abs(pair[0][1] - stationary[1]) < .06]
+    approach = (any(n < i and dx * offsets[0] > 0 for n, dx in near)
+                and any(n > i and dx * offsets[1] > 0 for n, dx in near))
+    partial = (rear > .15) & (rear < .88)
+    gradual = partial[:i].any() and partial[i+1:].any()
+    foreground = paired[i][0][front]
+    centered = foreground is not None and np.linalg.norm(np.array(foreground[:2]) - stationary) < .05
+    overlap = rear[i] < .38 and fraction[:, front].min() > .65 and centered and approach and gradual
+    check("occlusion", overlap, {"frame": i, "rearFraction": round(float(rear[i]), 3),
+                                 "minimumFrontFraction": round(float(fraction[:, front].min()), 3),
+                                 "partialBeforeAndAfter": bool(gradual)},
+          "rear below 38%, foreground above 65% at the crossing")
 
 
 def _tracks(paired, frames, fps, duration, wants, check):
@@ -360,6 +413,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
+    if wants.get("crossing"):
+        _crossing(paired, wants["front"], check)
     if wants.get("tracks"):
         _tracks(paired, frames, fps, duration, wants, check)
     if wants.get("collision"):

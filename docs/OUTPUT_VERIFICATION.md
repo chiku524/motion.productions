@@ -40,12 +40,18 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 
 ## Two-subject timing
 
-For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its primitive hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Occlusions and larger groups need additional tracking.
+For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its primitive hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Larger groups need additional tracking.
 
 * For “then”, measure departure and arrival from the first and last positions using a 1% width threshold. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
 * For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% of the frame width.
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
+
+## Depth order during a pass
+
+For “a red ball passes behind a blue ball” and “in front of”, track the two hues separately. Require both disks at the endpoints, the moving disk on opposite sides of the target, and a close approach on each side. At the deepest overlap the front disk must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must drop below 38% with partial cover on both sides of the minimum. A cut that removes the rear ball abruptly fails this test.
+
+A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
 
 ## Acoustic regression example
 

@@ -18,13 +18,18 @@ from src.procedural.generator import ProceduralVideoGenerator
 BRIEF = "A red ball bounces twice to the right with progressively quieter impact sounds. Fixed camera."
 
 
-def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False):
+def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None):
     frames = []
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
         frame = np.repeat(background[..., None], 3, axis=2)
-        if solid:
+        if crossing:
+            distance = 4 * (i - 24)
+            if crossing != "cut" or abs(distance) >= 32:
+                frame[(x - 128 - distance) ** 2 + (y - 72) ** 2 < 16 ** 2] = (240, 14, 14)
+            frame[(x - 128) ** 2 + (y - 72) ** 2 < 16 ** 2] = (14, 14, 240)
+        elif solid:
             frame[:] = (255, 0, 0)
         elif not (missing and i == 20):
             cy = 40 + 68 * (1 - abs(i % 24 - 12) / 12) ** 2
@@ -44,6 +49,15 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
         args += ["-af", "volume=0"]
     subprocess.run([*args, str(path)], input=np.asarray(frames).tobytes(), check=True)
     return path
+
+
+@pytest.mark.parametrize("crossing,expected", [("continuous", "pass"), ("cut", "fail")])
+def test_occlusion_requires_partial_cover_and_reappearance(tmp_path, crossing, expected):
+    path = encode(tmp_path / "pass.mp4", crossing=crossing)
+    report = verify_output(path, "A red ball passes behind a blue ball.", 2)
+    assert report["checks"]["changes_sides"]["status"] == "pass"
+    assert report["checks"]["occlusion"]["status"] == expected, report
+    assert json.loads(header_value(report)) == report
 
 
 @pytest.fixture(scope="module")
