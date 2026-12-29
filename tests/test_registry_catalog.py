@@ -13,6 +13,8 @@ from src.knowledge import catalog, keyspace
 from src.knowledge.static_registry import save_static_registry
 
 KEY = "s2.08-4-0-1-0"
+SECOND = {"domain": "sound", "name": "Copper Tone", "key": "s2.06-3-0-1-0"}
+CUES = "Sound named Glass Chime, then at 1.25 seconds sound named Copper Tone."
 ROWS = {
     "color": {"key": "c434", "name": "Deep Ocean Blue", "r": 14, "g": 70, "b": 121},
     "sound": {"key": KEY, "name": "Glass Chime"},
@@ -184,6 +186,49 @@ def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     peak = np.argmax(np.abs(np.fft.rfft(pcm))) * 44100 / len(pcm)
     assert 800 <= peak < 1600
     assert generator.last_verification["checks"]["sound_cell"]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_two_sound_cells_have_independent_timing(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=320, height=192, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = CUES + " A red ball moves right, then at 2 seconds a blue box moves left."
+    generator = ProceduralVideoGenerator(config=config)
+    shot = generator.prepare(prompt, 3, seed=42)
+    sounds = [b for b in shot.preview()["bindings"] if b["domain"] == "sound"]
+    assert [b["startSeconds"] for b in sounds] == [0, 1.25]
+    path = generate_full_video(prompt, 3, generator=generator, config=config, output_path=tmp_path / "pair.mp4")
+    report = generator.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["motion_timing"]["status"] == "pass"
+    assert report["checks"]["sound_switch"]["expected"]["frame"] == round(fps * 1.25)
+    # Only alias recipes are evidence. Ignore schedule metadata and array order.
+    altered = [dict(b, startSeconds=2.9) for b in reversed(sounds)]
+    assert verify_output(path, prompt, 3, bindings=altered)["status"] == "pass"
+    late = verify_output(path, prompt.replace("1.25", "1.5"), 3, bindings=altered)
+    assert late["checks"]["sound_switch"]["status"] == "fail"
+    reverse = prompt.replace("Glass Chime", "TEMP").replace("Copper Tone", "Glass Chime").replace("TEMP", "Copper Tone")
+    wrong = verify_output(path, reverse, 3, bindings=altered)
+    assert all(wrong["checks"][f"sound_phase_{i}"]["status"] == "fail" for i in (1, 2))
+    for invalid in (altered[:1], altered + altered[:1]):
+        assert verify_output(path, prompt, 3, bindings=invalid)["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("cues", [CUES.replace("1.25", "3"), CUES.replace("Copper Tone", "Missing"),
+                                  CUES.replace("Copper Tone", "Glass Chime")])
+def test_invalid_sound_change_warns_without_partial_lock(config, cues):
+    config.pop("api_base")
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    shot = plan.compile_scene_plan("A solid red frame. " + cues, 3, config=config)
+    assert any("timed sound" in w for w in shot.warnings)
+    assert not any(b["domain"] == "sound" for b in shot.bindings)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")

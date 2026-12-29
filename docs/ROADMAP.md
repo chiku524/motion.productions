@@ -17,9 +17,9 @@ Video generation software that can utilize any aspect within the movie industry 
 | Milestone | Available on main | Remaining scope |
 | --- | --- | --- |
 | P2.1–2.2 | [Four-registry resolution and descriptive names](REGISTRY_LOOKUP.md) | Scale the cold index and expand language coverage. |
-| P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including named sound continuity, ball and box paths, registry-colored pairs, subject contrast and weather | Verify timed sound sequences, handle equal-chroma backgrounds and expand semantic measurement beyond precipitation. |
+| P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including named sound continuity and a timed change, ball and box paths, registry-colored pairs, subject contrast and weather | Handle equal-chroma backgrounds, longer sound sequences and semantic settings beyond precipitation. |
 | P2.4 | [Desktop discovery priorities, weather and group probes, and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
-| P3 | [Directed groups](COMPOSITION.md) with shared timing, interactions, quoted subject names, orbits and percentage paths | General actors, complex occlusions, curved paths with explicit timing and more interactions. |
+| P3 | [Directed groups](COMPOSITION.md) with independent sound and motion timing, interactions, quoted subject names, orbits and percentage paths | General actors, complex occlusions, curved paths with explicit timing and more interactions. |
 | P4 | [Analytic studio](STUDIO.md) for spheres and boxes with one-bounce sphere reflections | Detailed geometry, environments, broader light transport, character motion and general photoreal video. |
 
 Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.

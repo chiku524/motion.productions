@@ -107,7 +107,24 @@ def _requirements(prompt, bindings):
             text = text[:found.start()] + " " + text[found.end():]
         return found
 
-    if take(r"sound named|sound of|audio of"):
+    cue = r"(?:sound named|sound of|audio of)\s+"
+    if len(re.findall(r"\b" + cue, text)) > 1:
+        aliases = {}
+        for binding in bindings:
+            recipe = binding.get("recipe") or {}
+            label = (binding.get("text") or "").lower()
+            if label and binding.get("domain") == "sound" and recipe.get("space") == "sound.L1":
+                aliases.setdefault(label, []).append(recipe["bins"])
+        names = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+        pair = take(rf"{cue}({names})\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
+                    rf"(?:with (?:the )?)?{cue}({names})") if names else None
+        if (pair and len(aliases[pair[1]]) == len(aliases[pair[3]]) == 1
+                and aliases[pair[1]] != aliases[pair[3]]):
+            wants["sound_pair"] = [aliases[pair[1]][0], aliases[pair[3]][0]]
+            wants["sound_time"] = float(pair[2])
+        else:
+            unsupported.append("sound_sequence")
+    elif take(r"sound named|sound of|audio of"):
         sound = next((b for b in bindings if b["domain"] == "sound" and b.get("recipe")), None)
         if sound and sound["recipe"].get("space") == "sound.L1" and sound["text"].lower() in text:
             wants["acoustics"] = sound["recipe"]["bins"]
@@ -579,15 +596,43 @@ def _audio(path):
     return samples, [float(e[0]) / 100 for e in events], [float(power[e].sum()) for e in events]
 
 
-def _acoustics(samples, fps, frames, bins, check):
-    target = [bins[key] for key in SOUND_V2_FIELDS]
+def _measured_bins(samples, fps, frames):
     measured = []
     for i in range(frames):
         x = samples[round(i * RATE / fps):round((i + 1) * RATE / fps)]
         m = measure_audio_frame(x, RATE)
         measured.append(sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"],
                                       m["attack_ratio"], m["zcr"]))
-    matches = np.asarray(measured) == target
+    return np.asarray(measured)
+
+
+def _sound_sequence(measured, fps, wants, check):
+    time = wants["sound_time"]
+    if not 0 < time < len(measured) / fps:
+        check("sound_sequence", None)
+        return
+    cut = round(time * fps)
+    if min(cut, len(measured) - cut) < 4:
+        check("sound_sequence", None, cut, "at least four frames per sound")
+        return
+    masks = []
+    for i, (bins, start, end) in enumerate(zip(wants["sound_pair"], (0, cut), (cut, len(measured)))):
+        match = (measured == [bins[key] for key in SOUND_V2_FIELDS]).all(axis=1)
+        masks.append(match)
+        windows = np.array_split(match[start:end], max(1, round((end - start) / fps)))
+        lowest = min(float(w.mean()) for w in windows)
+        check(f"sound_phase_{i+1}", lowest > .5, round(lowest, 3),
+              "all five bins in > 50% of each roughly one-second window in this phase")
+    # Find the change independently by minimizing total mismatches on either side.
+    scores = np.cumsum(masks[0].astype(int) - masks[1].astype(int))
+    candidates = np.flatnonzero(scores == scores.max()) + 1
+    check("sound_switch", bool(np.max(np.abs(candidates - cut)) <= 1),
+          [int(candidates[0]), int(candidates[-1])], {"frame": cut, "tolerance": 1})
+
+
+def _acoustics(samples, fps, frames, bins, check):
+    target = [bins[key] for key in SOUND_V2_FIELDS]
+    matches = _measured_bins(samples, fps, frames) == target
     for i, field in enumerate(SOUND_V2_FIELDS):
         fraction = float(matches[:, i].mean())
         check("sound_" + field, fraction > .5, round(fraction, 3), {"bin": target[i], "fraction": "> 0.5"})
@@ -700,6 +745,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("silence", peak <= 1, int(peak), "peak <= 1")
     if "acoustics" in wants:
         _acoustics(samples, fps, frames, wants["acoustics"], check)
+    if "sound_pair" in wants:
+        _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
         check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),

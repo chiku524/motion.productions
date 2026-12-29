@@ -166,9 +166,9 @@ def _jump(layer, start, end, x, dest, count, events):
     layer.bounce = True
 
 
-def compose(plan):
+def compose(plan, motion_prompt=None):
     """Return False for ordinary single-subject or unsupported briefs."""
-    prompt, duration = plan.prompt, plan.duration
+    prompt, duration = motion_prompt or plan.prompt, plan.duration
     try:
         actors, mentions, prompt = _actors(prompt, plan.resolutions)
     except ValueError as exc:

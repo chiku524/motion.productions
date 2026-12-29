@@ -25,6 +25,8 @@ An offline check scored a rain clip against the snow alias Winter Veil. The lowe
 
 ## Sound survey timing
 
+For two successive named cells, each failed phase targets its own cell in the existing survey queue. A timing failure alone schedules no cell retry. A single-cell survey cannot demonstrate that the mixer changed sounds at the requested time.
+
 The synthesizer and discovery extractor use rounded sample boundaries per frame. At 44.1 kHz and 24 fps the frame lengths vary between 1,837 and 1,838 samples. The survey distributes leftover frames among targets in order. In a one-second WAV with five targets and seed 42 the targets received 5, 5, 5, 5 and 4 frames. All 24 contained signal and 22 matched their intended cells. A decoded survey hit still needs a later production delivery to evaluate continuity after mixing and AAC encoding.
 
 ## Percentage path probes

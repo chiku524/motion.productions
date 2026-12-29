@@ -607,6 +607,10 @@ def generate_audio_from_pure_sounds(
         raise RuntimeError("pydub is required for audio. Install with: pip install pydub") from e
 
     entries = [e for e in (pure_sounds or []) if isinstance(e, dict)]
+    if pairing_kind == "sequence" and len(entries) == 2:
+        from .v2_synth import synth_v2_cells
+        return synth_v2_cells([e["ordinal"] for e in entries], duration_ms, seed=seed or 0,
+                              sample_rate=sample_rate, fps=fps, switch_seconds=entries[1]["startSeconds"])[0]
     if len(entries) == 1 and entries[0].get("space") == "sound.L1":
         from .v2_synth import synth_v2_cells
         return synth_v2_cells([entries[0]["ordinal"]], duration_ms, seed=seed or 0,

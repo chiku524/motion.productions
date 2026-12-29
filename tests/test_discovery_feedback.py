@@ -139,6 +139,18 @@ def test_unverified_sound_retry_and_failed_target_precedence(monkeypatch, reason
     assert weak[0]["evidence_tier"] == "observed"
 
 
+def test_only_failed_phase_retries_its_cell():
+    bindings = [{"domain": "sound", "text": name,
+                 "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(ordinal))}
+                for name, ordinal in [("Private Tone", 2015), ("Secret Bell", 43)]]
+    prompt = "Sound named Private Tone, then at 1 seconds sound named Secret Bell."
+    record(prompt, "sound_switch", bindings, duration=2)
+    assert not feedback.priorities()
+    record(prompt, "sound_phase_2", bindings, duration=2)
+    row, = feedback.priorities()
+    assert (row["role"], row["target"]) == ("sound", "43")
+
+
 def test_language_privacy_and_semantic_probe():
     prompt = "A personal request in a wooded glade"
     record(prompt, "unmeasured_prompt", [{"domain": "interpretation", "target": "setting",

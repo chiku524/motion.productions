@@ -66,7 +66,20 @@ class ScenePlan:
 
 
 _SILENCE = re.compile(r"\b(?:silent|silence|muted audio|(?:no|without) (?:any )?(?:audio|sound|music or sound))\b", re.I)
-_SOUND = re.compile(r"\b(?:with (?:the )?)?(?:sound of|audio of|sound named)\s+([\w #():-]+(?:\.[\w #():-]+)*)(?=[.,;!?]|$)", re.I)
+_SOUND = re.compile(r"\b(?:with (?:the )?)?(?:sound of|audio of|sound named)\s+"
+                    r"([\w #():-]+?(?:\.(?=\w)[\w #():-]+?)*)(?=\s*[,;!?]|\.(?!\w)|$)", re.I)
+_HANDOFF = re.compile(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+", re.I)
+
+
+def _sound_pair(prompt):
+    cues = list(_SOUND.finditer(prompt))
+    if len(cues) == 2:
+        timing = _HANDOFF.fullmatch(prompt[cues[0].end():cues[1].start()])
+        if timing:
+            return cues, float(timing[1])
+    return None
+
+
 _FIXED = re.compile(
     r"\b(?:(?:keep (?:the )?|the )?camera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)"
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
@@ -200,6 +213,26 @@ def _direct_audio(plan: ScenePlan) -> None:
                               "span": list(silent.span()) if silent else None, "locked": True})
         return
     # Only explicit sound phrases select a named bed. Descriptive prose stays with the interpreter.
+    pair = _sound_pair(plan.prompt)
+    if pair:
+        cues, boundary = pair
+        hits = [[h for h in plan.resolutions if h["domain"] == "sound" and h["confidence"]
+                 and h["span"] == list(cue.span(1)) and h["recipe"].get("space") == "sound.L1"]
+                for cue in cues]
+        if (not 0 < boundary < plan.duration or any(len(group) != 1 for group in hits)
+                or hits[0][0]["key"] == hits[1][0]["key"]):
+            plan.warnings.append("A timed sound change needs two distinct sound.L1 cells and a time inside the clip.")
+            return
+        spec.pure_sounds = []
+        spec.sound_pairing = "sequence"
+        for group, start in zip(hits, (0., boundary)):
+            hit = group[0]
+            spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
+            plan.bindings.append({**hit, "startSeconds": start, "locked": True})
+        return
+    if len(list(_SOUND.finditer(plan.prompt))) > 1:
+        plan.warnings.append("Use two explicit sound names separated by ', then at N seconds '.")
+        return
     match = _SOUND.search(plan.prompt)
     if not match:
         return
@@ -233,6 +266,7 @@ def compile_scene_plan(
     knowledge = get_knowledge_for_creation(config)
     matches, warnings = [], []
     visual = prompt
+    motion_prompt = prompt
     if mode == "production":
         matches, warning = lookup_prompt(prompt, config, knowledge, linguistic)
         if warning:
@@ -242,6 +276,12 @@ def compile_scene_plan(
                 warnings.append(f"Unresolved or ambiguous {hit['domain']}: {hit['text']}")
         knowledge["_resolutions"] = matches
         # Camera and soundtrack directions are controls, not additional visible objects.
+        pair = _sound_pair(prompt)
+        if pair:
+            cues, _ = pair
+            start, end = cues[0].start(), cues[1].end()
+            # The audio change must not create a new visual beat. Preserve registry offsets.
+            motion_prompt = visual = prompt[:start] + " " * (end - start) + prompt[end:]
         for directive in (_FIXED, _SILENCE, _SOUND):
             visual = directive.sub(" ", visual)
         visual = _BOUNCES.sub("bounces", visual)
@@ -260,8 +300,8 @@ def compile_scene_plan(
                                     if e.get("kind") != "composed" or e.get("label") not in adjectives]
         _apply_language(instruction, [m for m in matches if m["text"].lower() in visual.lower()], warnings)
         instruction.duration_seconds = duration
-        travel = _TRAVEL.search(prompt)
-        if travel and len(_TRAVEL.findall(prompt)) == 1:
+        travel = _TRAVEL.search(motion_prompt)
+        if travel and len(_TRAVEL.findall(motion_prompt)) == 1:
             for entity in instruction.entities or []:
                 if not entity.get("is_prop"):
                     entity["trajectory"] = travel[0].lower().split()[-1]
@@ -301,7 +341,7 @@ def compile_scene_plan(
     plan = ScenePlan(prompt, duration, seed, instruction, spec, script, warnings=warnings, resolutions=matches)
     if mode == "production":
         from .composition import compose
-        group = compose(plan)
+        group = compose(plan, motion_prompt)
         if group:
             from ..cinematography import ShotSpec
             plan.script = SceneScript([ShotSpec(duration_seconds=duration)])
@@ -320,7 +360,7 @@ def compile_scene_plan(
         if fixed:
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
-        if travel and not group and len(_TRAVEL.findall(prompt)) > 1:
+        if travel and not group and len(_TRAVEL.findall(motion_prompt)) > 1:
             plan.warnings.append("Multiple travel directions require separate shot instructions.")
         elif travel and not group:
             plan.bindings.append({"domain": "motion", "key": travel[0].lower().split()[-1],

@@ -11,6 +11,16 @@ Give each copy a unique name in double quotes after `named` or `called`. Declare
 
 The independent verifier resolves an introduction of two balls or boxes with distinct [registry or primitive hues](OUTPUT_VERIFICATION.md#registry-colors-in-two-subject-checks) followed by one reference to each name. Same-hue identity and longer chains remain unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
 
+## Independent sound and motion timing
+
+Try this three-second brief with two available registry names.
+
+> Sound named Glass Chime, then at 1.25 seconds sound named Copper Tone. A red ball moves right, then at 2 seconds a blue box moves left.
+
+The example uses local test aliases for `s2.08-4-0-1-0` and `s2.06-3-0-1-0`. Substitute names from your catalog. The Python planner requires two distinct sound.L1 cells, a comma before “then at” and a time inside the clip. Each sound binding in the preview includes its start time in seconds. The first sound plays from frame zero until the change, rounded to the nearest video frame. The motion timeline runs independently.
+
+This supports one change between continuous sounds. Longer sequences, explicit crossfades and simultaneous layers are outside this grammar. Allow at least four frames on either side for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes).
+
 ## Percentage paths
 
 Try “A red ball moves from (20%, 70%) via (50%, 20%) to (80%, 70%). Fixed camera.” Each pair gives the subject center as a percentage of frame width from the left and height from the top. Use 2–12 points between 0% and 100%, including the start and end. Allow space around each center to keep the entire subject visible.

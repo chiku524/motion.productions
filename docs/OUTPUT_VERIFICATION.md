@@ -101,6 +101,12 @@ The verifier splits decoded audio at rounded sample offsets for each video frame
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
+## Timed sound changes
+
+For [two named sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested time from the brief. It uses the bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. The verifier scores every possible switch by counting first-cell matches before it and second-cell matches after it. All equally good switch positions must lie within one frame of the requested change. An ambiguous transition can fail even when both phases pass.
+
+In a three-second 720p studio render at 24 fps, all 72 decoded frames matched their requested cells. The unique best sound change was frame 30. The ball stopped at frame 48 and the box began moving at frame 49. Procedural tests at 24 and 30 fps reject swapped names and a change requested 0.25 seconds late. Reordering the bindings and changing their recorded start times leaves the measurements unchanged. These checks cannot establish perceived timbre, naturalness or exact subframe timing.
+
 ## Acoustic regression example
 
 The Glass Chime fixture binds the alias to `s2.08-4-0-1-0`. A continuous carrier put the dominant frequency in the desired band but crossed zero too often. The synth now tests short tonal bursts over a quiet fundamental when ordinary candidates miss a tonal cell with a low crossing rate. The verifier and its thresholds stay independent of that search.
