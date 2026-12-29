@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Motion Productions · Visibility review</title>
+<style>
+:root{color-scheme:dark;--ice:#79e2cc;--edge:#33404c;--muted:#adbbca}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px;max-width:1152px;background:#0e141a;color:#edf2f7;font:15px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header,nav,.controls,section,.title,.name,#legend{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header,.name,summary,small,#legend{color:var(--muted);font-size:13px}
+strong{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--ice)}
+h1{font-weight:520;font-size:clamp(18px,2vw,23px);margin:10px 0 18px}
+h2{font-weight:550;font-size:17px;margin:0}
+main{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+figure{margin:0;min-width:0}
+figcaption{display:flex;align-items:center;gap:7px;margin:0 0 8px;min-height:32px}
+canvas{display:block;width:100%;background:#172230;border-radius:6px}
+button{cursor:pointer;background:#1a242e;color:inherit;border:1px solid #3c4b59;border-radius:6px;padding:6px 12px;font:inherit;font-size:13px}
+button:hover,button:focus-visible{border-color:var(--ice)}
+button[aria-pressed=true],#play{background:var(--ice);border-color:var(--ice);color:#0b2023}
+button:disabled{opacity:.4;cursor:default}
+#legend{justify-content:flex-start;flex-wrap:wrap;gap:14px;min-height:22px}
+i{display:inline-block;width:10px;height:10px;margin-right:6px;border-radius:2px}
+.controls{padding:14px 0;border-bottom:1px solid var(--edge)}
+input{flex:1;min-width:40px;accent-color:var(--ice)}
+.title{margin:16px 0 12px}
+.row{display:grid;grid-template-columns:165px 1fr 158px;gap:12px;align-items:center;margin-bottom:10px}
+.name{justify-content:flex-start;color:#e4edf4;gap:0}
+.track{height:38px;background:#1a242e;display:flex;gap:2px;border-radius:4px}
+.track button{border:0;flex:1;display:flex;align-items:flex-end;min-width:0;padding:0;border-radius:2px;background:transparent}
+.track button span{width:100%;background:#5589bd;border-radius:2px}
+.track button.hidden span{background:#515d6b}
+.track button[aria-current=true]{outline:2px solid #fff}
+.track button[aria-current=true] span{background:var(--ice)}
+.track button.cut{border-left:2px solid #ffcb50}
+.track button:hover,.track button:focus-visible{outline:1px solid var(--ice)}
+.value{font-size:13px;text-align:right;color:#d1dce4}
+#gaps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+details{border-top:1px solid var(--edge);padding-top:12px;margin-top:14px;font-size:14px;color:var(--muted)}
+summary{cursor:pointer;color:#d9e5f1}
+@media(max-width:760px){body{padding:12px}main{grid-template-columns:1fr}.row{grid-template-columns:1fr auto;gap:4px}.track{grid-column:1/-1;grid-row:2;height:30px}.title,header,section,.controls{flex-wrap:wrap}.controls{gap:6px}button{padding:6px 8px}}
+</style>
+<header><strong>Motion Productions &nbsp; / &nbsp; Visibility review</strong><output id="spec"></output></header>
+<h1 id="brief"></h1>
+<main>
+<figure><figcaption><h2>Decoded frame</h2></figcaption><canvas id="source"></canvas></figure>
+<figure><figcaption id="modes"><button>Reference</button><button>Prediction</button><button>Errors</button></figcaption><canvas id="view"></canvas></figure>
+</main>
+<div class="controls">
+<button id="play" disabled>Play</button><button id="prev" aria-label="Previous frame">◀</button><button id="next" aria-label="Next frame">▶</button>
+<input id="seek" aria-label="Frame" type="range" min="1" value="1"><output id="frame"></output>
+</div>
+<div class="title"><h2>Shape agreement &nbsp; <output id="match"></output></h2><div id="legend"></div></div>
+<div id="subjects"></div>
+<small>Bar height shows each subject’s visible area relative to its largest view. The percentage shows correct shape labels on its visible pixels. Select a bar to inspect that frame.</small>
+<div id="gaps"></div>
+<details><summary>How to read the comparison</summary>
+<p>Reference shows the first surface along each camera ray. Prediction uses decoded video and camera cut times. Colours identify shape classes. Subject numbers and visible area come from renderer IDs. The observer cannot distinguish two objects of the same shape.</p>
+<p>Shape agreement counts correctly classified foreground pixels divided by pixels marked as foreground in either map. The reference labels the front of glass even when a second object is visible through it. Motion blur, soft focus and compression can also create disagreement near edges.</p>
+<p>Return buttons cover intervals with zero visible pixels between sufficiently large views. Each jumps to the first scorable frame after that gap. Yellow lines mark camera cuts.</p>
+</details>
+<script>
+"use strict";
+const data=/*DATA*/null;
+const $=id=>document.getElementById(id), n=data.frames.length;
+const pct=x=>x===null?"—":(x*100).toFixed(1)+"%";
+const create=(tag,parent,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;parent.append(el);return el;};
+function swatch(parent,colour){create("i",parent).style.background="rgb("+colour.join(",")+")";}
+$("brief").textContent=data.prompt;
+$("spec").textContent=data.width+" × "+data.height+"  ·  "+data.fps+" fps  ·  "+(data.multiscale?"Multi-scale":"Temporal");
+$("seek").max=n;
+for(const id of ["source","view"]){$(id).width=data.width;$(id).height=data.height;$(id).style.maxHeight="min(43vh,400px)";$(id).style.objectFit="contain";}
+let at=0,mode=2,timer=null;
+const images=data.frames.map(()=>new Image());
+const ready=Promise.all(images.map((img,i)=>new Promise((resolve,reject)=>{
+  img.onload=resolve;img.onerror=reject;img.src="data:image/webp;base64,"+data.frames[i];
+})));
+const tracks=data.subjects.map(subject=>{
+  const row=create("div",$("subjects"));row.className="row";
+  const name=create("div",row);name.className="name";
+  swatch(name,subject.colour.map(v=>Math.round(255*v)));
+  name.append(subject.id+" · "+subject.material+" "+subject.shape);
+  const track=create("div",row);track.className="track";
+  const max=Math.max(1,...subject.area);
+  const bars=subject.area.map((area,i)=>{
+    const b=create("button",track);
+    b.title="Frame "+(i+1)+" · "+area+" px · "+pct(subject.recall[i]);
+    b.setAttribute("aria-label",subject.shape+" "+b.title);
+    if(data.cuts.includes(i+1))b.classList.add("cut");
+    if(!area)b.classList.add("hidden");
+    create("span",b).style.height=area?Math.max(5,100*area/max)+"%":"3px";
+    b.onclick=()=>jump(i);
+    return b;
+  });
+  const value=create("div",row);value.className="value";
+  return {subject,bars,value};
+});
+function show(i){
+  const before=at;at=i;
+  const img=images[i],w=data.width,h=data.height;
+  function paint(id,k){const ctx=$(id).getContext("2d");ctx.drawImage(img,w*k,0,w,h,0,0,w,h);}
+  if(img.complete&&img.naturalWidth){paint("source",0);paint("view",mode);}
+  else img.addEventListener("load",()=>{if(at===i)show(i);},{once:true});
+  $("seek").value=i+1;$("frame").textContent="Frame "+(i+1)+" / "+n;
+  $("match").textContent=pct(data.agreement[i]);
+  $("prev").disabled=i===0;$("next").disabled=i===n-1;
+  for(const {subject,bars,value} of tracks){
+    bars[before].removeAttribute("aria-current");bars[i].setAttribute("aria-current","true");
+    value.textContent=subject.area[i]?subject.area[i].toLocaleString()+" px  ·  "+pct(subject.recall[i]):"No direct view";
+  }
+}
+function pause(){clearInterval(timer);timer=null;$("play").textContent="Play";}
+function jump(i){pause();show(Math.min(n-1,Math.max(0,i)));}
+function choose(k){
+  mode=k;
+  [...$("modes").children].forEach((b,j)=>b.setAttribute("aria-pressed",k===j+1));
+  $("legend").replaceChildren();
+  const keys=k===3?[["Missed",[255,110,99]],["Extra",[72,198,253]],["Wrong shape",[255,203,80]]]:data.names.slice(1).map((s,j)=>[s,data.colours[j+1]]);
+  for(const [text,col] of keys){const box=create("span",$("legend"));swatch(box,col);box.append(text);}
+  show(at);
+}
+[...$("modes").children].forEach((b,j)=>b.onclick=()=>choose(j+1));
+$("prev").onclick=()=>jump(at-1);$("next").onclick=()=>jump(at+1);
+$("seek").oninput=()=>jump(Number($("seek").value)-1);
+$("play").onclick=()=>{
+  if(timer){pause();return;}
+  const start=performance.now(),first=at;
+  $("play").textContent="Pause";
+  timer=setInterval(()=>{const i=(first+Math.floor((performance.now()-start)*data.fps/1000))%n;if(i!==at)show(i);},25);
+};
+for(const gap of data.gaps){
+  const b=create("button",$("gaps"),"Subject "+gap.identity+"  ·  Hidden "+gap.hidden.join("–")+"  →  Review "+gap.after[0]);
+  b.onclick=()=>jump(gap.after[0]-1);
+}
+choose(2);
+ready.then(()=>{$("play").disabled=false;show(at);}).catch(()=>{$("frame").textContent="Frame decode failed";});
+</script></html>

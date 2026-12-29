@@ -1,6 +1,7 @@
 # Outputs
 /output/native-v01*/
 /output/native-v02*/
+/output/native-v03*/
 output/*.mp4
 output/*.webm
 output/*.mkv
