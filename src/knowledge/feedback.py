@@ -91,7 +91,7 @@ def _group_target(wants, failed, duration):
 
 
 def _targets(prompt, plan, report):
-    from ..analysis.verification import _requirements
+    from ..analysis.verification import _requested_times, _requirements
     from .color_cells import rgb_to_id
 
     checks = report["checks"]
@@ -124,7 +124,14 @@ def _targets(prompt, plan, report):
         fields = {"path": points, "colors": [_probe_color(wants["rgb"])]}
         if wants.get("box"):
             fields["box"] = True
-        yield "balanced", json.dumps(fields, sort_keys=True)
+        if "arrivals" in wants:
+            times = _requested_times(wants, plan.duration)
+            if times is not None:
+                frames = [round(48 * float(t) / plan.duration) for t in times]
+                if all(b - a >= 3 for a, b in zip(frames, frames[1:])):
+                    fields["viaFrames"] = frames[1:-1]
+        if "arrivals" not in wants or "viaFrames" in fields:
+            yield "balanced", json.dumps(fields, sort_keys=True)
     elif ("direction" in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
           and failed & {"direction", "ball_hue_shape", "box_hue_shape"}):
@@ -313,6 +320,8 @@ def _probe_prompt(fields):
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
     if "path" in fields:
         points = [f"({x}%, {y}%)" for x, y in fields["path"]]
+        for i, frame in enumerate(fields.get("viaFrames", []), 1):
+            points[i] += f" at {frame / 24:.8f} seconds"
         shape = "box" if fields.get("box") else "ball"
         return f"A {fields['colors'][0]} {shape} moves from " + " via ".join(points[:-1]) + " to " + points[-1]
     if "weather" in fields:

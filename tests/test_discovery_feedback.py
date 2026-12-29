@@ -301,6 +301,20 @@ def test_path_probe_reuses_coordinates_and_measures_delivery(monkeypatch, shape)
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+def test_timed_probe_scales_to_two_seconds_and_rejects_short_legs(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A red ball moves from (20%, 60%) via (40%, 20%) at 1s via (60%, 80%) to (80%, 40%)."
+    record(prompt.replace("1s", "0.08s"), "waypoints", duration=4)
+    assert not feedback.priorities()
+    record(prompt, "waypoints", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["viaFrames"] == [12, 30]
+    feedback.balanced_probe(8)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

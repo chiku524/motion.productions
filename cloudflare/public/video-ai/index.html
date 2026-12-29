@@ -210,7 +210,8 @@
         $("actions").textContent = (plan.actions || []).map(a =>
           [a.start.toFixed(2) + "–" + a.end.toFixed(2) + " s", actors.get(a.subject),
            a.verb, a.count ? "×" + a.count : "", a.direction, actors.get(a.object),
-           a.points?.map(point => "(" + point.map(n => Number((100*n).toFixed(2)) + "%").join(", ") + ")").join(" → ")
+           a.points?.map((point, i) => "(" + point.map(n => Number((100*n).toFixed(2)) + "%").join(", ") + ")" +
+             (a.pointSeconds ? " at " + a.pointSeconds[i].toFixed(2) + " s" : "")).join(" → ")
           ].filter(Boolean).join(" ")
         ).join(" · ");
         $("camera").textContent = "Camera · " + plan.camera.motion + " · " + plan.camera.steadiness;

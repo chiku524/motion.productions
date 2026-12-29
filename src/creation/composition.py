@@ -24,6 +24,7 @@ _PATH_START = re.compile(r"\b(?:moves?|slides?|travels?)\s+from\s*(?=\()", re.I)
 _PERCENT = r"(\d{1,3}(?:\.\d+)?)\s*%"
 _POINT = re.compile(rf"\(\s*{_PERCENT}\s*,\s*{_PERCENT}\s*\)")
 _LINK = re.compile(r"\s*,?\s*(via|to)\b\s*", re.I)
+_ARRIVAL = re.compile(r"\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b", re.I)
 
 
 def _waypoints(text):
@@ -31,7 +32,7 @@ def _waypoints(text):
     match = _PATH_START.search(text)
     if not match:
         return None
-    points = []
+    points, arrivals = [], {}
     pos, final = match.end(), False
     while len(points) < 12:
         point = _POINT.match(text, pos)
@@ -41,15 +42,35 @@ def _waypoints(text):
         if max(x, y) > 1:
             break
         points.append((x, y))
-        link = _LINK.match(text, point.end())
+        pos = point.end()
+        if re.match(r"\s+at\b", text[pos:], re.I):
+            arrival = _ARRIVAL.match(text, pos)
+            if not arrival or final or len(points) == 1:
+                raise ValueError("Only intermediate via points can specify an arrival time in seconds.")
+            arrivals[len(points)-1] = float(arrival[1])
+            pos = arrival.end()
+        link = _LINK.match(text, pos)
         if final:
             if not link:
-                return points
+                return points, arrivals
             break
         if not link:
             break
         pos, final = link.end(), link[1].lower() == "to"
     raise ValueError("Use 2–12 points from (x%, y%) via optional points to (x%, y%), each within 0–100%.")
+
+
+def _path_times(count, arrivals, start, end):
+    """Use absolute clip times and divide each unanchored interval evenly."""
+    times = [start]
+    for index, arrival in [*arrivals.items(), (count - 1, end)]:
+        previous = times[-1]
+        if not previous < arrival <= end:
+            raise ValueError("Waypoint times must increase inside the action interval.")
+        legs = index - len(times) + 1
+        times.extend(previous + (arrival - previous) * i / legs for i in range(1, legs))
+        times.append(arrival)
+    return times
 
 
 @dataclass
@@ -210,7 +231,8 @@ def compose(plan, motion_prompt=None):
                 break
         if _PATH_START.search(clause):
             try:
-                actor.x, actor.y = _waypoints(clause)[0]
+                points, _ = _waypoints(clause)
+                actor.x, actor.y = points[0]
             except ValueError as exc:
                 plan.warnings.append(str(exc))
                 return False
@@ -246,19 +268,23 @@ def compose(plan, motion_prompt=None):
             layer = layers[actor.key]
             action = {"subject": actor.key, "start": start, "end": end}
             try:
-                path = _waypoints(words)
+                route = _waypoints(words)
+                if route:
+                    path, arrivals = route
+                    times = _path_times(len(path), arrivals, start, end)
             except ValueError as exc:
                 plan.warnings.append(str(exc))
                 return False
-            if path:
+            if route:
                 if start and math.dist((actor.x, actor.y), path[0]) > 1e-6:
                     plan.warnings.append("A later path must start at the actor's previous endpoint.")
                     return False
-                for i, (x, y) in enumerate(path):
-                    t = end if i == len(path)-1 else start + (end-start) * i / (len(path)-1)
+                for t, (x, y) in zip(times, path):
                     _put(layer, t, x, y)
                 actor.x, actor.y = path[-1]
                 action.update(verb="path", points=path)
+                if arrivals:
+                    action["pointSeconds"] = times
             elif pair and other[2] is not actor:
                 partner = other[2]
                 dest = layers[partner.key]

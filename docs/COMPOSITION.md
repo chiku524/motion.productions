@@ -31,7 +31,11 @@ This supports one change between continuous sounds. Longer sequences, explicit c
 
 Try “A red ball moves from (20%, 70%) via (50%, 20%) to (80%, 70%). Fixed camera.” Each pair gives the subject center as a percentage of frame width from the left and height from the top. Use 2–12 points between 0% and 100%, including the start and end. Allow space around each center to keep the entire subject visible.
 
-The planner divides the action duration evenly among straight segments. Repeat `via` for additional turns or repeat a point to hold the position for one segment. The studio and procedural renderer share the same positions. Video AI shows the percentages in the action preview.
+The planner divides the action duration evenly among straight segments by default. Add `at 0.5 seconds` or `at 0.5s` after a `via` point for an exact arrival. Times are measured from the beginning of the clip, including for an action that starts later. They must increase and fall strictly inside that action. The action boundaries determine the start and end times. Untimed points divide the interval between their nearest timed neighbors evenly.
+
+> A blue ball moves from (20%, 70%) via (45%, 25%) at 0.5s via (45%, 25%) at 1.5s to (80%, 70%). Fixed camera.
+
+In a two-second clip the ball holds its position for the middle second. The studio and procedural renderer share the same positions. For timed paths the action preview includes `pointSeconds` alongside `points`, and Video AI displays the calculated times next to the percentages. The segments are straight and velocities can change abruptly at each turn.
 
 “A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).” The cube waits at its first coordinate. A later path for an actor that has already moved must begin at its previous endpoint.
 

@@ -227,8 +227,9 @@ def _requirements(prompt, bindings):
     # Reconstruct requested screen positions directly from the unplanned brief.
     coord = r"\d{1,3}(?:\.\d+)?\s*%"
     point = rf"\(\s*{coord}\s*,\s*{coord}\s*\)"
+    via = rf"\s*,?\s*via\s*{point}(?:\s+at\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b)?"
     route = re.search(rf"\b(?:moves?|slides?|travels?)\s+from\s*{point}"
-                      rf"(?:\s*,?\s*via\s*{point}){{0,10}}\s*,?\s*to\s*{point}", text)
+                      rf"(?:{via}){{0,10}}\s*,?\s*to\s*{point}(?!\s+at\b)", text)
     if route:
         text = text[:route.start()] + " " + text[route.end():]
         values = [float(n) / 100 for n in re.findall(r"(\d+(?:\.\d+)?)\s*%", route[0])]
@@ -236,6 +237,9 @@ def _requirements(prompt, bindings):
             unsupported.append("path_sequence")
         else:
             wants["path"] = list(zip(values[::2], values[1::2]))
+            arrivals = [float(m[1]) if m[1] else None for m in re.finditer(via, route[0])]
+            if any(t is not None for t in arrivals):
+                wants["arrivals"] = arrivals
     direction = take(r"(?:(?:moves?|slides?|rolls?) )?(?:from )?(?:left to right|right to left)|"
                      r"(?:moves?|slides?|rolls?) (?:to (?:the )?)?(?:right|left)|"
                      r"to (?:the )?(?:right|left)|rightward|leftward")
@@ -707,6 +711,16 @@ def _acoustics(samples, fps, frames, bins, check):
           "all five bins in > 50% of frames in each roughly one-second window")
 
 
+def _requested_times(wants, duration):
+    """Reconstruct clip-relative timing using only percentages and times from the brief."""
+    count = len(wants["path"])
+    anchors = [(i, t) for i, t in enumerate(wants.get("arrivals", []), 1) if t is not None]
+    indices, times = zip((0, 0.), *anchors, (count-1, duration))
+    if not np.all(np.diff(times) > 0):
+        return None
+    return np.interp(np.arange(count), indices, times)
+
+
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
     """Return JSON-safe evidence. A partial or unreadable clip can never earn an overall pass."""
     checks = {}
@@ -774,10 +788,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             hits = _contacts(centers)
         if "path" in wants:
             points = np.array(wants["path"])
-            if not visible or duration <= 0 or frames < 3 * (len(points) - 1):
+            times = _requested_times(wants, duration)
+            if not visible or times is None or np.min(np.diff(times)) * fps < 3 - 1e-6:
                 check("waypoints", None)
             else:
-                times = np.linspace(0., duration, len(points))
                 samples = np.arange(frames) / fps
                 expected = np.column_stack([np.interp(samples, times, axis) for axis in points.T])
                 errors = np.linalg.norm(np.asarray(centers) - expected, axis=1)

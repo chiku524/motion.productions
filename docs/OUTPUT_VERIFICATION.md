@@ -83,7 +83,11 @@ In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both
 
 ## Percentage paths
 
-For one colored ball or box, read the percentages directly from the original prompt. Compare the measured center in every decoded frame against equal-duration linear segments between the requested waypoints. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. Fewer than three frames per segment and sequences of multiple paths are outside this check.
+For one colored ball or box, read the percentages and optional arrival times directly from the original prompt. Interpolate untimed arrivals between the surrounding times, including the start and end of the clip. Compare the measured center in every decoded frame against that piecewise linear route. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. Fewer than three frames in any segment, invalid timing and sequences of multiple paths are outside this check. Small timing changes can be indistinguishable within the position tolerance.
+
+In a two-second 720p studio clip a Bright Ember cube reached the first turn at 0.5 seconds and the second at 1.25 seconds. Maximum position error was 0.0031. Rescoring the same file without the first timestamp increased error to 0.1231. Moving that timestamp to 1.2 seconds increased it to 0.4969. Both counterexamples failed.
+
+A procedural Deep Ocean Blue ball held its position from 0.5 to 1.5 seconds. Correcting the lighting normals for the projected sphere improved visibility from 21 to 48 of 48 frames at 512×288. Maximum position error was 0.0067. The verifier rejected a brief that ended the hold half a second early.
 
 The box check requires a compact silhouette with colored corners and coverage beyond the inscribed ellipse. It treats a cube, square, box or block as a projected box. A highly rotated or partly hidden object can fail, and the check cannot certify physical depth. A 720p Bright Ember cube followed the same four-point route as the ball example below. All 48 frames passed with maximum error 0.0028. Rescoring the cube as a ball yielded zero matching frames.
 

@@ -524,6 +524,17 @@ def _blend_shaded_layer(
         key, fill, _, ambient = lighting_model
         diffuse = np.clip(.55 * ambient + .65 * key + .3 * fill, .55, 1.25)
         lit = np.asarray(color_rgb, dtype=np.float32) * float(diffuse)
+    elif mat == "sphere":
+        # Use the same projected axes as the silhouette. A flat radial
+        # approximation leaves a dark band through the center of the ball.
+        key, fill, rim, ambient = lighting_model
+        nx = (xx - cx) / radius
+        ny = (yy - cy) / (radius * mask.shape[1] / mask.shape[0])
+        nz = np.sqrt(np.maximum(0., 1 - nx*nx - ny*ny))
+        primary = np.maximum(0., -.48*nx - .6*ny + .64*nz)
+        secondary = np.maximum(0., .8*nx + .35*ny + .48*nz)
+        diffuse = ambient + .72*key*primary + .5*fill*secondary + .5*rim*(1 - nz)**2
+        lit = np.asarray(color_rgb, dtype=np.float32) * diffuse[..., None]
     else:
         lit = apply_spatial_layer_lighting(color_rgb, a, xx, yy, cx, cy, radius, lighting_model)
     tex_amp = 0.22
@@ -549,13 +560,16 @@ def _blend_shaded_layer(
         lit = np.clip(lit, 0, 255)
     # Key-light specular lobe (glossy materials catch more)
     key, _f, _r, _amb = lighting_model
-    r = max(1e-6, float(radius))
-    nx = (xx - cx) / r
-    ny = (yy - cy) / r
-    kx, ky = -0.55, -0.72
-    ndot = np.clip(-(nx * kx + ny * ky), 0.0, 1.0)
+    if mat == "sphere":
+        ndot = np.clip(-.265*nx - .331*ny + .906*nz, 0., 1.)
+    else:
+        r = max(1e-6, float(radius))
+        nx = (xx - cx) / r
+        ny = (yy - cy) / r
+        kx, ky = -0.55, -0.72
+        ndot = np.clip(-(nx * kx + ny * ky), 0.0, 1.0)
     spec_pow = {
-        "cloud": 26.0, "fish": 22.0, "character": 16.0,
+        "cloud": 26.0, "fish": 22.0, "character": 16.0, "sphere": 36.0,
         "building": 11.0, "wave": 20.0, "tree": 5.0, "forest": 5.0,
     }.get(mat, 9.0)
     spec_amp = {
@@ -1031,7 +1045,8 @@ def _render_layers_rgba(
             mask = _soft_ellipse(xx_l, yy_l, cx, cy, rr, rr * aspect, soft=edge)
             out_rgb, out_a = _blend_shaded_layer(
                 out_rgb, out_a, mask, (cr, cg, cb), xx_l, yy_l, cx, cy, rr,
-                lighting_model, texture_mod, opacity, material=kind,
+                lighting_model, texture_mod, opacity,
+                material="sphere" if kind == "circle" and layer.get("width_radius") else kind,
             )
 
     return np.clip(out_rgb, 0, 255), np.clip(out_a, 0, 1)

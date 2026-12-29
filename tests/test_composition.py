@@ -261,6 +261,59 @@ def test_single_cube_geometry_matches_group(config):
     assert layer["kind"] == "rect" and layer["width_radius"] > 0
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,shape", [("procedural", "ball"), ("photoreal", "box")])
+def test_waypoint_time_must_match_decoded_motion(config, tmp_path, engine, shape):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = (f"A red {shape} slides from (20%, 70%) via (40%, 25%) at 0.5 seconds "
+              "via (60%, 75%) to (80%, 30%). Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.preview()["actions"][0]["pointSeconds"] == [0, .5, 1.25, 2]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "route.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for timing in ["", " at 1.2 seconds"]:
+        wrong = prompt.replace(" at 0.5 seconds", timing)
+        assert verify_output(path, wrong, 2)["checks"]["waypoints"]["status"] == "fail"
+    for timing in ["0", "0.05", "2", "3"]:
+        short = prompt.replace("0.5 seconds", timing + "s")
+        assert verify_output(path, short, 2)["checks"]["waypoints"]["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("timing", ["0s", "2 seconds", "3s", "-1s", "soon", "1s via (30%, 20%) at 0.5s"])
+def test_invalid_arrivals_never_default_to_equal_travel(config, timing):
+    prompt = f"A blue cube moves from (15%, 50%) via (50%, 20%) at {timing} to (80%, 60%)."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert not plan.preview()["actions"]
+    assert any("time" in warning for warning in plan.warnings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_dark_registry_ball_remains_visible_during_timed_hold(config, tmp_path):
+    config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    config["output"].update(width=512, height=288)
+    prompt = ("A Deep Ocean Blue ball moves from (20%, 70%) via (45%, 25%) at 0.5s "
+              "via (45%, 25%) at 1.5s to (80%, 70%). Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "hold.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    early = verify_output(path, prompt.replace("1.5s", "1s"), 2, bindings=plan.bindings)
+    assert early["checks"]["waypoints"]["status"] == "fail"
+
+
+def test_delayed_path_uses_absolute_times_and_explicit_hold(config):
+    prompt = ("A red ball moves left, then at 1 second a blue cube slides from (20%, 70%) "
+              "via (50%, 30%) at 1.5s via (50%, 30%) at 2.5s to (80%, 70%).")
+    plan = compile_scene_plan(prompt, 3, config=config, seed=42)
+    assert plan.preview()["actions"][1]["pointSeconds"] == [1, 1.5, 2.5, 3]
+    layer = plan.spec.scene_layers[1]
+    assert sample_layer_at(layer, .5)["x"] == .2
+    assert sample_layer_at(layer, 2)["y"] == .3
+    bad = compile_scene_plan(prompt.replace("1.5s", "0.5s"), 3, config=config)
+    assert not bad.preview()["actions"]
+
+
 def test_delayed_path_holds_at_declared_first_point(config):
     prompt = ("A red ball moves from (20%, 70%) to (80%, 70%), then at 1.5 seconds "
               "a blue cube slides from (75.5%, 20%) via (40%, 40%) to (20%, 20%).")

@@ -39,6 +39,8 @@ For direct horizontal travel, the balanced probe preserves the requested color, 
 
 When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
+For timed paths, the worker scales the reconstructed arrival times to the nearest frame of its two-second, 48-frame probe. It skips routes that leave fewer than three frames for any segment. A four-second test route with turns at 1 and 2.5 seconds produced probe arrivals at frames 12 and 30 and passed decoded verification.
+
 ## Two-subject probes
 
 The balanced worker shares its existing slot between weather, bounce tests and four kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
