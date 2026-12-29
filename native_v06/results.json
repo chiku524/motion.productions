@@ -1,0 +1,436 @@
+{
+  "blind-512x288": {
+    "v05": {
+      "visible": 1231,
+      "hits": 1071,
+      "hidden": 2,
+      "false": 1,
+      "cut_targets": 40,
+      "cut_hits": 34,
+      "both": 16,
+      "gaps": 2,
+      "returns": 1,
+      "missed": 5,
+      "clips": 20,
+      "iou": 0.7921
+    },
+    "v06": {
+      "visible": 1231,
+      "hits": 1162,
+      "hidden": 2,
+      "false": 0,
+      "cut_targets": 40,
+      "cut_hits": 39,
+      "both": 19,
+      "gaps": 2,
+      "returns": 2,
+      "missed": 23,
+      "clips": 20,
+      "iou": 0.8352
+    }
+  },
+  "challenge-256x256": {
+    "v05": {
+      "visible": 1238,
+      "hits": 1082,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 23,
+      "both": 15,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 5,
+      "clips": 20,
+      "iou": 0.7815
+    },
+    "v06": {
+      "visible": 1238,
+      "hits": 1120,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 28,
+      "both": 18,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 14,
+      "clips": 20,
+      "iou": 0.8046
+    }
+  },
+  "challenge-512x288": {
+    "v05": {
+      "visible": 1238,
+      "hits": 1078,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 24,
+      "both": 17,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 3,
+      "clips": 20,
+      "iou": 0.785
+    },
+    "v06": {
+      "visible": 1238,
+      "hits": 1157,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 28,
+      "both": 19,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 20,
+      "clips": 20,
+      "iou": 0.8243
+    }
+  },
+  "challenge-832x480": {
+    "v05": {
+      "visible": 1238,
+      "hits": 1074,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 24,
+      "both": 16,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 2,
+      "clips": 20,
+      "iou": 0.7731
+    },
+    "v06": {
+      "visible": 1238,
+      "hits": 1114,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 30,
+      "cut_hits": 28,
+      "both": 18,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 13,
+      "clips": 20,
+      "iou": 0.7958
+    }
+  },
+  "reverse-512x288": {
+    "v05": {
+      "visible": 610,
+      "hits": 483,
+      "hidden": 10,
+      "false": 9,
+      "cut_targets": 20,
+      "cut_hits": 16,
+      "both": 7,
+      "gaps": 10,
+      "returns": 9,
+      "missed": 1,
+      "clips": 10,
+      "iou": 0.7247
+    },
+    "v06": {
+      "visible": 610,
+      "hits": 590,
+      "hidden": 10,
+      "false": 4,
+      "cut_targets": 20,
+      "cut_hits": 20,
+      "both": 10,
+      "gaps": 10,
+      "returns": 9,
+      "missed": 4,
+      "clips": 10,
+      "iou": 0.8555
+    }
+  },
+  "previous": {
+    "v05": {
+      "visible": 5555,
+      "hits": 4788,
+      "hidden": 12,
+      "false": 10,
+      "cut_targets": 150,
+      "cut_hits": 121,
+      "both": 71,
+      "gaps": 12,
+      "returns": 10,
+      "missed": 16,
+      "clips": 90,
+      "iou": 0.7765
+    },
+    "v06": {
+      "visible": 5555,
+      "hits": 5143,
+      "hidden": 12,
+      "false": 4,
+      "cut_targets": 150,
+      "cut_hits": 143,
+      "both": 84,
+      "gaps": 12,
+      "returns": 11,
+      "missed": 74,
+      "clips": 90,
+      "iou": 0.8194
+    }
+  },
+  "previous_twins": {
+    "v05": {
+      "visible": 1112,
+      "hits": 551,
+      "hidden": 3,
+      "false": 3,
+      "cut_targets": 30,
+      "cut_hits": 7,
+      "both": 3,
+      "gaps": 3,
+      "returns": 1,
+      "missed": 3,
+      "clips": 18,
+      "iou": 0.4829
+    },
+    "v06": {
+      "visible": 1112,
+      "hits": 833,
+      "hidden": 3,
+      "false": 1,
+      "cut_targets": 30,
+      "cut_hits": 23,
+      "both": 12,
+      "gaps": 3,
+      "returns": 2,
+      "missed": 27,
+      "clips": 18,
+      "iou": 0.6594
+    }
+  },
+  "held-256x256": {
+    "v05": {
+      "visible": 956,
+      "hits": 672,
+      "hidden": 25,
+      "false": 12,
+      "cut_targets": 32,
+      "cut_hits": 23,
+      "both": 8,
+      "gaps": 4,
+      "returns": 2,
+      "missed": 1,
+      "clips": 16,
+      "iou": 0.6442
+    },
+    "v06": {
+      "visible": 956,
+      "hits": 843,
+      "hidden": 25,
+      "false": 7,
+      "cut_targets": 32,
+      "cut_hits": 26,
+      "both": 15,
+      "gaps": 4,
+      "returns": 3,
+      "missed": 21,
+      "clips": 16,
+      "iou": 0.791
+    }
+  },
+  "held-512x288": {
+    "v05": {
+      "visible": 956,
+      "hits": 667,
+      "hidden": 25,
+      "false": 12,
+      "cut_targets": 32,
+      "cut_hits": 24,
+      "both": 10,
+      "gaps": 4,
+      "returns": 2,
+      "missed": 2,
+      "clips": 16,
+      "iou": 0.6462
+    },
+    "v06": {
+      "visible": 956,
+      "hits": 829,
+      "hidden": 25,
+      "false": 5,
+      "cut_targets": 32,
+      "cut_hits": 25,
+      "both": 15,
+      "gaps": 4,
+      "returns": 4,
+      "missed": 35,
+      "clips": 16,
+      "iou": 0.7729
+    }
+  },
+  "held-832x480": {
+    "v05": {
+      "visible": 959,
+      "hits": 671,
+      "hidden": 25,
+      "false": 12,
+      "cut_targets": 32,
+      "cut_hits": 24,
+      "both": 9,
+      "gaps": 4,
+      "returns": 2,
+      "missed": 1,
+      "clips": 16,
+      "iou": 0.6506
+    },
+    "v06": {
+      "visible": 959,
+      "hits": 801,
+      "hidden": 25,
+      "false": 6,
+      "cut_targets": 32,
+      "cut_hits": 23,
+      "both": 13,
+      "gaps": 4,
+      "returns": 3,
+      "missed": 28,
+      "clips": 16,
+      "iou": 0.7523
+    }
+  },
+  "held": {
+    "v05": {
+      "visible": 2871,
+      "hits": 2010,
+      "hidden": 75,
+      "false": 36,
+      "cut_targets": 96,
+      "cut_hits": 71,
+      "both": 27,
+      "gaps": 12,
+      "returns": 6,
+      "missed": 4,
+      "clips": 48,
+      "iou": 0.647
+    },
+    "v06": {
+      "visible": 2871,
+      "hits": 2473,
+      "hidden": 75,
+      "false": 18,
+      "cut_targets": 96,
+      "cut_hits": 74,
+      "both": 43,
+      "gaps": 12,
+      "returns": 10,
+      "missed": 84,
+      "clips": 48,
+      "iou": 0.7721
+    }
+  },
+  "held_twins": {
+    "v05": {
+      "visible": 1434,
+      "hits": 642,
+      "hidden": 36,
+      "false": 36,
+      "cut_targets": 48,
+      "cut_hits": 26,
+      "both": 3,
+      "gaps": 6,
+      "returns": 0,
+      "missed": 0,
+      "clips": 24,
+      "iou": 0.4367
+    },
+    "v06": {
+      "visible": 1434,
+      "hits": 1101,
+      "hidden": 36,
+      "false": 18,
+      "cut_targets": 48,
+      "cut_hits": 28,
+      "both": 19,
+      "gaps": 6,
+      "returns": 4,
+      "missed": 76,
+      "clips": 24,
+      "iou": 0.6907
+    }
+  },
+  "control": {
+    "v05": {
+      "visible": 992,
+      "hits": 862,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 0,
+      "cut_hits": 0,
+      "both": 14,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 0,
+      "clips": 16,
+      "iou": 0.7901
+    },
+    "v06": {
+      "visible": 992,
+      "hits": 915,
+      "hidden": 0,
+      "false": 0,
+      "cut_targets": 0,
+      "cut_hits": 0,
+      "both": 14,
+      "gaps": 0,
+      "returns": 0,
+      "missed": 10,
+      "clips": 16,
+      "iou": 0.8371
+    }
+  },
+  "ablation": {
+    "v05": {
+      "visible": 2871,
+      "hits": 2010,
+      "hidden": 75,
+      "false": 36,
+      "cut_targets": 96,
+      "cut_hits": 71,
+      "both": 27,
+      "gaps": 12,
+      "returns": 6,
+      "missed": 4,
+      "clips": 48,
+      "iou": 0.647
+    },
+    "v06": {
+      "visible": 2871,
+      "hits": 2473,
+      "hidden": 75,
+      "false": 18,
+      "cut_targets": 96,
+      "cut_hits": 74,
+      "both": 43,
+      "gaps": 12,
+      "returns": 10,
+      "missed": 84,
+      "clips": 48,
+      "iou": 0.7721
+    },
+    "unfiltered": {
+      "visible": 2871,
+      "hits": 2473,
+      "hidden": 75,
+      "false": 18,
+      "cut_targets": 96,
+      "cut_hits": 74,
+      "both": 43,
+      "gaps": 12,
+      "returns": 10,
+      "missed": 66,
+      "clips": 48,
+      "iou": 0.7725
+    }
+  }
+}
