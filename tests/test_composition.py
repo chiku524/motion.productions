@@ -73,6 +73,27 @@ def test_collision_transfers_motion_with_decoded_impact(config, tmp_path):
     assert inverse["checks"]["motion_transfer"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("link", ["then", "then at 0.6 seconds", "while"])
+def test_verify_two_motion_windows_from_media(config, tmp_path, link):
+    gen = ProceduralVideoGenerator(config=config)
+    prompt = f"A red ball moves right, {link} a blue ball moves left."
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "tracks.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report["checks"]
+    if link == "while":
+        indistinct = verify_output(path, prompt.replace("red", "navy"), 2)
+        assert indistinct["checks"]["indistinct_subjects"]["status"] == "unsupported"
+        assert indistinct["status"] == "unsupported"
+    wrong = verify_output(path, prompt.replace("right", "left"), 2)
+    assert wrong["checks"]["direction_1"]["status"] == "fail"
+    for alternative in ("while", "then", "then at 0.6 seconds"):
+        if link != alternative:
+            result = verify_output(path, prompt.replace(link, alternative), 2)
+            assert result["checks"]["motion_timing"]["status"] == "fail"
+
+
 def test_named_subjects_bounce_independently(config):
     config["registry_mappings"] = [{"domain": "color", "key": "sea", "name": "Ocean Crest",
                                     "r": 10, "g": 130, "b": 180}]

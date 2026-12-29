@@ -38,6 +38,15 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
+## Two-subject timing
+
+For two separately colored balls with explicit horizontal travel, the verifier locates each subject in every frame using its primitive hue. It requires at least 10% of the frame width in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. Occlusions and larger groups need additional tracking.
+
+* For “then”, measure departure and arrival from the first and last positions using a 1% width threshold. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
+* For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% of the frame width.
+
+In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
+
 ## Acoustic regression example
 
 The Glass Chime fixture binds the alias to `s2.08-4-0-1-0`. A continuous carrier put the dominant frequency in the desired band but crossed zero too often. The synth now tests short tonal bursts over a quiet fundamental when ordinary candidates miss a tonal cell with a low crossing rate. The verifier and its thresholds stay independent of that search.

@@ -21,6 +21,14 @@ COLORS = dict(COLOR_ORIGIN_PRIMITIVES)
 COUNTS = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
 
 
+def _distinct_hues(colors):
+    """The two hue masks must not overlap even if luminance differs."""
+    if any(np.ptp(c) < 32 for c in colors):
+        return False
+    a, b = [(np.asarray(c) - min(c)) / np.ptp(c) for c in colors]
+    return np.max(np.abs(a - b)) > 2 * .31
+
+
 def _requirements(prompt, bindings):
     """Extract explicit requirements independently. Only registry values come from the plan."""
     text = prompt.lower()
@@ -49,11 +57,27 @@ def _requirements(prompt, bindings):
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
     palette = "|".join(COLORS)
+    actor = (rf"({palette})\s+(?:ball|sphere|circle)\s+(?:moves?|slides?|rolls?)\s+"
+             r"(?:to (?:the )?)?(left|right)")
+    tracks = take(rf"{actor}\s*,?\s+(?:(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
+                  rf"|(while|as))\s+(?:(?:a|the) )?{actor}")
+    if tracks:
+        colors = [COLORS[tracks[1]], COLORS[tracks[5]]]
+        if not _distinct_hues(colors):
+            unsupported.append("indistinct_subjects")
+        else:
+            wants["tracks"] = colors
+            wants["directions"] = [tracks[2], tracks[6]]
+            wants["parallel"] = bool(tracks[4])
+            wants["boundary"] = float(tracks[3]) if tracks[3] else None
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
-    if collision:
+    if collision and tracks:
+        unsupported.append("multiple_interactions")
+        wants.pop("tracks", None)
+    elif collision:
         wants["collision"] = [COLORS[collision[1]], COLORS[collision[2]]]
-        if collision[1] == collision[2] or any(np.ptp(c) < 32 for c in wants["collision"]):
+        if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
     direction = take(r"(?:from )?(?:left to right|right to left)|to (?:the )?(?:right|left)|rightward|leftward")
@@ -167,7 +191,7 @@ def _video(path, wants):
     track = wants.get("ball") and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
-    for color in wants.get("collision", []):
+    for color in wants.get("collision", wants.get("tracks", [])):
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
@@ -209,6 +233,42 @@ def _video(path, wants):
     if not frames:
         raise ValueError("no frames")
     return frames, fps, centers, coverage, change, drift, track, step, paired
+
+
+def _tracks(paired, frames, fps, duration, wants, check):
+    """Measure two independent travel windows in prompt order from decoded centers."""
+    check("two_subjects", len(paired) == frames, len(paired), frames)
+    if len(paired) != frames:
+        return
+    windows, advances = [], []
+    for index, direction in enumerate(wants["directions"]):
+        x = np.array([pair[index][0] for pair, _ in paired])
+        dx = x[-1] - x[0]
+        progress = (x - x[0]) * (1 if direction == "right" else -1)
+        # Permit subpixel fluctuations but reject sustained movement backwards.
+        furthest = np.maximum.accumulate(progress)
+        advances.append(np.diff(furthest))
+        reverse = np.max(furthest - progress)
+        check(f"direction_{index+1}", progress[-1] >= .1 and reverse <= .025,
+              round(float(dx), 3), direction)
+        start = np.flatnonzero(abs(x - x[0]) > .01)
+        end = np.flatnonzero(abs(x - x[-1]) > .01)
+        if start.size and end.size:
+            windows.append((int(start[0]), int(end[-1]) + 1))
+    boundary = wants["boundary"] if wants["boundary"] is not None else duration / 2
+    if frames < 6 or (not wants["parallel"] and min(boundary, duration - boundary) * fps < 3):
+        check("motion_timing", None)
+        return
+    if wants["parallel"]:
+        # Both must actually travel in a common interval, not just span it.
+        joint = np.minimum(*advances).sum()
+        check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8% width")
+    else:
+        tolerance = max(1.5, .025 * frames)
+        matched = (len(windows) == 2 and windows[0][0] < windows[0][1] <= windows[1][0] < windows[1][1]
+                   and all(abs(t - boundary * fps) <= tolerance for t in (windows[0][1], windows[1][0])))
+        check("motion_timing", matched, windows, {"handoffFrame": round(boundary * fps, 2),
+                                                "toleranceFrames": tolerance})
 
 
 def _collision(paired, frames, check):
@@ -300,6 +360,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
+    if wants.get("tracks"):
+        _tracks(paired, frames, fps, duration, wants, check)
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits
