@@ -184,3 +184,34 @@ def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     peak = np.argmax(np.abs(np.fft.rfft(pcm))) * 44100 / len(pcm)
     assert 800 <= peak < 1600
     assert generator.last_verification["checks"]["sound_cell"]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_named_sound_must_survive_each_second(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [dict(ROWS["sound"], domain="sound")]
+    prompt = "A solid red frame. Sound named Glass Chime."
+    generator = ProceduralVideoGenerator(config=config)
+    shot = generator.prepare(prompt, 3, seed=42)
+    path = generate_full_video(prompt, 3, generator=generator, config=config, output_path=tmp_path / "full.mp4")
+    report = generator.last_verification
+    assert report["fps"] == fps
+    assert report["status"] == "pass", report
+    assert report["checks"]["sound_window"]["observed"]["frames"] == fps
+    muted = tmp_path / "dropout.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy",
+                    "-af", "volume=0:enable='between(t,1,2)'", "-c:a", "aac", "-b:a", "192k", str(muted)],
+                   check=True)
+    result = verify_output(muted, prompt, 3, bindings=shot.bindings)
+    checks = result["checks"]
+    assert checks["sound_cell"]["status"] == "pass", result
+    assert checks["sound_window"]["status"] == "fail"
+    assert checks["sound_window"]["observed"]["startFrame"] == fps
+    assert result["status"] == "fail"

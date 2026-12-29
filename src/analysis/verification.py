@@ -591,8 +591,16 @@ def _acoustics(samples, fps, frames, bins, check):
     for i, field in enumerate(SOUND_V2_FIELDS):
         fraction = float(matches[:, i].mean())
         check("sound_" + field, fraction > .5, round(fraction, 3), {"bin": target[i], "fraction": "> 0.5"})
-    fraction = float(matches.all(axis=1).mean())
+    joint = matches.all(axis=1)
+    fraction = float(joint.mean())
     check("sound_cell", fraction > .5, round(fraction, 3), "all five bins in > 50% of frames")
+    # Keep the whole-clip score for comparison, but expose local dropouts.
+    windows = np.array_split(joint, max(1, round(frames / fps)))
+    worst = min(range(len(windows)), key=lambda i: windows[i].mean())
+    window = windows[worst]
+    check("sound_window", bool(window.mean() > .5),
+          {"startFrame": sum(map(len, windows[:worst])), "matches": int(window.sum()), "frames": len(window)},
+          "all five bins in > 50% of frames in each roughly one-second window")
 
 
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):

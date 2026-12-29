@@ -36,7 +36,7 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require horizontal displacement of at least 10% of frame width. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
 * For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
-* For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
+* For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Require all five to match together on more than half the frames both overall and in each roughly one-second window. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
 ## Weather settings
 
@@ -94,6 +94,12 @@ For a pass behind or in front, require both shapes at the endpoints, the moving 
 When a ball passes in front of a box, the corners can stay visible throughout. Use 80% of the ball’s average endpoint area as the required loss, clamped to 40–62% of the box’s endpoint area. In a 720p studio clip with a Bright Ember ball passing in front of a Deep Ocean Blue cube, the cube lost 56% of its area at frame 25 of 48. The ball retained at least 98.4%. Regression tests rescore mixed pairs with either shape changed or depth reversed across both renderers.
 
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
+
+## Named sound continuity
+
+The verifier splits decoded audio at rounded sample offsets for each video frame. The existing `sound_cell` score covers the entire clip. The additional `sound_window` check divides the sequence into equal groups, using the nearest whole number of seconds and at least one group. It reports the weakest group's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and a constant frame rate. Short dropouts and losses split across two groups can still pass.
+
+The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
 ## Acoustic regression example
 

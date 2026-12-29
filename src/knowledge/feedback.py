@@ -99,7 +99,7 @@ def _targets(prompt, plan, report):
     wants, _ = _requirements(prompt, plan.bindings)
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
-    if "sound_cell" in failed:
+    if failed & {"sound_cell", "sound_window"}:
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     weather = wants.get("weather")

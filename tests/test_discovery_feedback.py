@@ -123,13 +123,14 @@ def test_color_retry_uses_existing_slot_and_measures_pixels(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
-def test_unverified_sound_retry_and_failed_target_precedence(monkeypatch):
+@pytest.mark.parametrize("reason", ["sound_cell", "sound_window"])
+def test_unverified_sound_retry_and_failed_target_precedence(monkeypatch, reason):
     weak = [{"ordinal": 3, "evidence_tier": "observed", "count": 1},
             {"ordinal": 1, "evidence_tier": "verified", "count": 2}]
     monkeypatch.setattr(sound_v2, "_load", lambda config: {"entries": weak})
     assert feedback.sound_targets([7, 8, 9], 3) == ([3, 7, 8], None)
     key = keyspace.sound_v2_ordinal_to_key(2015)
-    record("Sound named tin bell.", "sound_cell", [
+    record("Sound named tin bell.", reason, [
         {"domain": "sound", "text": "tin bell", "recipe": keyspace.sound_v2_cell_summary(key)}])
     cells, token = feedback.sound_targets([7, 8, 9], 3)
     assert cells == [2015, 7, 8]

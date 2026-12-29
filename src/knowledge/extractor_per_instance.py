@@ -123,14 +123,14 @@ def _extract_audio_segments(
     if audio.frame_count() == 0:
         return []
     out: list[dict[str, Any]] = []
-    frame_dur_ms = 1000.0 / fps
+    # Millisecond slicing can shift an attack by dozens of samples.
     for i in range(num_frames):
-        start_ms = int(i * frame_dur_ms)
-        end_ms = int((i + 1) * frame_dur_ms)
-        if start_ms >= len(audio):
+        start = round(i * audio.frame_rate / fps)
+        end = round((i + 1) * audio.frame_rate / fps)
+        if start >= audio.frame_count():
             out.append({})
             continue
-        segment = audio[start_ms:min(end_ms, len(audio))]
+        segment = audio.get_sample_slice(start, end)
         samples = np.array(segment.get_array_of_samples())
         if len(samples) == 0:
             out.append({"amplitude": 0.0, "weight": 0.0, "tone": "silent", "timbre": "silent"})
@@ -187,7 +187,7 @@ def read_audio_segments_only(
     or num_frames must be provided.
     """
     if duration_seconds is not None:
-        num_frames = int(duration_seconds * fps)
+        num_frames = round(duration_seconds * fps)
     if num_frames is None or num_frames <= 0:
         return []
     return _extract_audio_segments(audio_path, fps, num_frames)

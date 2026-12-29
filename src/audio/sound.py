@@ -5,11 +5,13 @@ Requires: pydub, ffmpeg and ffprobe on PATH.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import random
 import shutil
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -124,17 +126,26 @@ def mix_audio_to_video(
         os.close(fd)
         output_path = Path(tmp_out)
 
+    fps = 24.0
     try:
         out = subprocess.run(
             [
-                "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                "-of", "default=noprint_wrappers=1:nokey=1", str(video_path),
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "format=duration:stream=avg_frame_rate", "-of", "json", str(video_path),
             ],
             capture_output=True,
             text=True,
             check=True,
         )
-        duration = float(out.stdout.strip() or 5.0)
+        info = json.loads(out.stdout)
+        duration = float(info.get("format", {}).get("duration", 5.0))
+        if info.get("streams"):
+            try:
+                rate = float(Fraction(info["streams"][0].get("avg_frame_rate", "0/0")))
+                if 0 < rate <= 120:
+                    fps = rate
+            except (ValueError, ZeroDivisionError):
+                logger.debug("No usable average frame rate for %s", video_path)
     except FileNotFoundError as e:
         raise RuntimeError(
             "ffprobe not found. Audio requires ffmpeg. Install: winget install FFmpeg / brew install ffmpeg / apt install ffmpeg"
@@ -160,6 +171,7 @@ def mix_audio_to_video(
             music_sections=music_sections,
             script_beats=script_beats,
             seed=seed,
+            fps=fps,
         )
 
     # Cut accents + event SFX
@@ -223,6 +235,7 @@ def _build_audio_bed(
     music_sections: list[str] | None = None,
     script_beats: list[dict] | None = None,
     seed: int | None = None,
+    fps: float = 24.0,
 ):
     """Select music arrangement vs ambient vs sfx-only bed."""
     from pydub import AudioSegment
@@ -239,6 +252,7 @@ def _build_audio_bed(
             duration_ms=duration_ms,
             pairing_kind=sound_pairing,
             seed=seed,
+            fps=fps,
         )
 
     use_music = presence in ("music", "full") or genre not in ("none", "", "ambient")
@@ -281,7 +295,7 @@ def _build_audio_bed(
         return base.overlay(sparse + (-4))
 
     if pure_sounds and len(pure_sounds) > 0:
-        return generate_audio_from_pure_sounds(pure_sounds, duration_ms=duration_ms)
+        return generate_audio_from_pure_sounds(pure_sounds, duration_ms=duration_ms, fps=fps)
 
     return _generate_procedural_audio(duration_ms, mood=mood, tempo=tempo, presence=presence)
 
@@ -573,6 +587,7 @@ def generate_audio_from_pure_sounds(
     duration_ms: int,
     *,
     sample_rate: int = 44100,
+    fps: float = 24.0,
     pairing_kind: str = "frame",
     seed: int | None = None,
 ):
@@ -595,7 +610,7 @@ def generate_audio_from_pure_sounds(
     if len(entries) == 1 and entries[0].get("space") == "sound.L1":
         from .v2_synth import synth_v2_cells
         return synth_v2_cells([entries[0]["ordinal"]], duration_ms, seed=seed or 0,
-                              sample_rate=sample_rate)[0]
+                              sample_rate=sample_rate, fps=fps)[0]
     if not entries:
         return AudioSegment.silent(duration=duration_ms, frame_rate=sample_rate)
 

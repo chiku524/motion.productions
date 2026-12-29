@@ -5,7 +5,7 @@ The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer l
 | Worker | Use of feedback | Independent outcome |
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
-| Sound | One slot per v2 survey can target a failed sound cell. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
+| Sound | One slot per v2 survey can target a failed sound cell or a missed one-second window. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
 | Balanced | At most once every eight loop iterations run one two-second 256×144 motion, weather or audio probe. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
 | Interpret | Prioritize pending or backfill prompts matching a local fingerprint. Substitute one controlled setting or theme test into an existing generated language batch. | Retire processed priorities and check the resulting instruction against the selected primitive. |
 
@@ -22,6 +22,10 @@ Rain and snow are named setting primitives in both the narrative and linguistic 
 When a decoded delivery misses requested rain or snow, the interpret worker tests whether a synthetic phrase resolves to that setting. The balanced worker separately renders and verifies falling streaks or flakes across the clip. A failed colored-ball check in weather can also trigger a contextual test using the same RGB value and weather. The contextual test must pass both motion and subject visibility. The explorer's exact-color test remains separate.
 
 An offline check scored a rain clip against the snow alias Winter Veil. The lowest one-second window scored zero. Both local probes passed and both follow-ups stayed pending until a matching snow clip scored 100%. That one delivery closed both follow-ups. The private alias was absent from the synthetic prompts.
+
+## Sound survey timing
+
+The synthesizer and discovery extractor use rounded sample boundaries per frame. At 44.1 kHz and 24 fps the frame lengths vary between 1,837 and 1,838 samples. The survey distributes leftover frames among targets in order. In a one-second WAV with five targets and seed 42 the targets received 5, 5, 5, 5 and 4 frames. All 24 contained signal and 22 matched their intended cells. A decoded survey hit still needs a later production delivery to evaluate continuity after mixing and AAC encoding.
 
 ## Percentage path probes
 

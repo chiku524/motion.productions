@@ -102,12 +102,12 @@ def _candidates(ordinal: int) -> list[dict[str, Any]]:
 
 def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0) -> dict[str, Any]:
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
-    n = max(256, int(sr / fps))
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
     for i, cand in enumerate(_candidates(ordinal)):
         hits = 0
         for trial in range(_TRIALS):
+            n = max(256, round((trial + 1) * sr / fps) - round(trial * sr / fps))
             rng = _rng(seed, ordinal, i, trial)
             x = render_frame(rng, n, sr, amplitude=c["amplitude"], attack_ratio=c["attack_ratio"], **cand)
             hits += int(_hit(x, sr, ordinal))
@@ -138,23 +138,27 @@ def synth_v2_cells(
     """
     from pydub import AudioSegment
 
-    n = max(256, int(sample_rate / fps))
+    want = round(sample_rate * duration_ms / 1000)
     total = max(1, int(round(duration_ms / 1000.0 * fps)))
     cells = list(dict.fromkeys(int(o) for o in ordinals))[: max(1, total // 2)]
     plans = [plan_cell(o, sr=sample_rate, fps=fps, seed=seed) for o in cells]
-    per = max(2, total // max(1, len(plans)))
+    per, extra = divmod(total, max(1, len(plans)))
     chunks: list[np.ndarray] = []
+    start = 0
     for pi, p in enumerate(plans):
-        for fi in range(per):
+        for fi in range(per + int(pi < extra)):
+            frame = len(chunks) + 1
+            end = want if frame == total else round(frame * sample_rate / fps)
+            n = end - start
+            start = end
+            if n <= 0:
+                continue
             rng = _rng(seed, "frame", p["ordinal"], pi, fi)
             chunks.append(render_frame(
                 rng, n, sample_rate, freq=p["freq"], noise_ratio=p["noise_ratio"], colour=p["colour"],
                 amplitude=p["amplitude"], attack_ratio=p["attack_ratio"],
             ))
-    pcm = np.concatenate(chunks) if chunks else np.zeros(n)
-    want = int(sample_rate * duration_ms / 1000.0)
-    if pcm.size < want:
-        pcm = np.concatenate([pcm, np.zeros(want - pcm.size)])
-    pcm = np.clip(np.round(pcm[:want]), -32768, 32767).astype("<i2")
+    pcm = np.concatenate(chunks) if chunks else np.zeros(want)
+    pcm = np.clip(np.round(pcm), -32768, 32767).astype("<i2")
     seg = AudioSegment(data=pcm.tobytes(), sample_width=2, frame_rate=sample_rate, channels=1)
     return seg, plans

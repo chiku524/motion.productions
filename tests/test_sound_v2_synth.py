@@ -69,20 +69,52 @@ def test_synth_clips_are_one_second_non_clipping_and_cover_all_amp_bins():
 
 
 def test_closed_loop_frames_measure_into_their_target_cells():
-    sr, n = 44100, int(44100 / 24)
+    sr = 44100
     seg, plans = synth_v2_cells(REACHABLE[:6], 2000, seed=2)
     pcm = _pcm(seg).astype(np.float64)
-    per = len(pcm) // n // len(plans)
+    per = 48 // len(plans)
     hits = total = 0
     for pi, p in enumerate(plans):
         for fi in range(per):
-            i = (pi * per + fi) * n
-            m = measure_audio_frame(pcm[i : i + n], sr)
+            i = pi * per + fi
+            m = measure_audio_frame(pcm[round(i * sr / 24):round((i + 1) * sr / 24)], sr)
             key = K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             hits += int(K.sound_v2_key_to_ordinal(key) == p["ordinal"])
             total += 1
     assert total >= 12
     assert hits / total >= 0.5  # honest closed loop: most frames land in the target cell
+
+
+def test_survey_distributes_remainder_and_extracts_exact_frames(tmp_path):
+    from src.knowledge.extractor_per_instance import _extract_audio_segments
+
+    audio, plans = synth_v2_cells(REACHABLE[:5], 1000, seed=42)
+    pcm = _pcm(audio)
+    assert len(pcm) == 44100
+    wav = tmp_path / "survey.wav"
+    audio.export(wav, format="wav").close()
+    extracted = _extract_audio_segments(wav, 24, 24)
+    assert len(extracted) == 24
+    # Five targets receive 5, 5, 5, 5 and 4 frames, including the last four.
+    for i, entry in enumerate(extracted):
+        frame = pcm[round(i * 44100 / 24):round((i + 1) * 44100 / 24)]
+        assert np.any(frame)
+        measured = measure_audio_frame(frame, 44100)
+        assert entry["amplitude"] == measured["amplitude"]
+        assert abs(entry["amplitude"] - plans[i // 5]["amplitude"]) < .001
+
+
+def test_fractional_frame_rate_keeps_last_survey_frame(tmp_path):
+    from src.knowledge.extractor_per_instance import read_audio_segments_only
+
+    fps = 30000 / 1001
+    audio, _ = synth_v2_cells(REACHABLE[:4], 1000, fps=fps)
+    wav = tmp_path / "fractional.wav"
+    audio.export(wav, format="wav").close()
+    entries = read_audio_segments_only(wav, fps=fps, duration_seconds=1)
+    assert len(entries) == 30
+    tail = _pcm(audio)[round(29 * 44100 / fps):]
+    assert entries[-1]["amplitude"] == measure_audio_frame(tail, 44100)["amplitude"] > 0
 
 
 def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
