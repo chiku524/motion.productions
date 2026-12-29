@@ -1,5 +1,6 @@
 """Analytic studio tests check physical controls and the actual encoded file."""
 import shutil
+import subprocess
 
 import imageio.v2 as io
 import numpy as np
@@ -151,8 +152,16 @@ def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path, shape)
     frozen = tmp_path / "frozen.mp4"
     for frame in frames[1:]:
         frame[172:260, 340:428] = frames[0][172:260, 340:428]
-    io.mimwrite(frozen, frames, fps=12, codec="libx264")
+    # A second lossy encode can change the outer silhouette. Preserve the
+    # decoded pixels exactly and remux the original AAC for this control.
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "768x432", "-framerate", "12", "-i", "-", "-i", str(path),
+                    "-map", "0:v", "-map", "1:a", "-c:v", "libx264rgb", "-crf", "0",
+                    "-c:a", "copy", str(frozen)], input=np.asarray(frames).tobytes(), check=True)
+    assert np.array_equal(io.mimread(frozen, format="ffmpeg"), frames)
     checks = verify_output(frozen, prompt, 2)["checks"]
+    assert checks["two_subjects"]["status"] == "pass", checks
+    assert checks["audio_duration"]["status"] == "pass", checks
     assert checks["orbit_turns"]["status"] == "pass", checks
     assert checks["moving_reflection"]["status"] == "fail"
 
