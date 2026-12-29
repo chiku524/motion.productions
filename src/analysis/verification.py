@@ -13,6 +13,7 @@ import numpy as np
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_FIELDS, sound_v2_bins
+from .reflection import aligned_reflection, neutral_disk
 
 VERSION = "motion.verification.v1"
 MAX_SECONDS = 60
@@ -94,12 +95,13 @@ def _requirements(prompt, bindings):
                     rf"(?:(?:a|the) )?({palette}) (?:ball|sphere|circle)")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     orbit = take(rf"({palette}) (?:ball|sphere|circle) orbits (?:({rotation_word}) )?(?:around )?(?:(?:a|the) )?"
-                 rf"({palette}) (?:ball|sphere|circle)")
+                 rf"(mirror )?({palette}) (?:ball|sphere|circle)")
     if sum(bool(m) for m in (collision, tracks, crossing, orbit)) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
     elif orbit:
-        colors = [COLORS[orbit[1]], COLORS[orbit[3]]]
+        colors = [COLORS[orbit[1]], COLORS[orbit[4]]]
+        mirror = orbit[3] and orbit[4] == "white" and np.ptp(colors[0]) >= 32
         count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
         token = count[0].split()[0] if count else "once"
         turns = {**COUNTS, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}.get(token)
@@ -107,8 +109,10 @@ def _requirements(prompt, bindings):
         rotation = orbit[2] or (suffix[0] if suffix else None)
         if not turns or (orbit[2] and suffix):
             unsupported.append("orbit_instruction")
-        elif _distinct_hues(colors):
-            wants["orbit"] = colors
+        elif mirror or (not orbit[3] and _distinct_hues(colors)):
+            wants["orbit"] = colors[:1] if mirror else colors
+            if mirror:
+                wants["mirror"] = True
             wants["turns"] = turns
             wants["rotation"] = "counterclockwise" if rotation and rotation != "clockwise" else rotation
         else:
@@ -163,7 +167,7 @@ def _requirements(prompt, bindings):
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
     if "named_subjects" in unsupported:
-        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera", "orbit"):
+        for key in ("ball", "rgb", "tracks", "crossing", "collision", "camera", "orbit", "mirror"):
             wants.pop(key, None)
     return wants, unsupported
 
@@ -249,6 +253,7 @@ def _video(path, wants):
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
     previous = None
+    last_disk = None
     try:
         meta = next(reader)
         fps = meta["fps"]
@@ -259,7 +264,8 @@ def _video(path, wants):
         for raw in reader:
             if frames >= (MAX_SECONDS + 1) * fps:
                 raise ValueError("video too long")
-            frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)[::step, ::step].astype(np.int16)
+            native = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+            frame = native[::step, ::step].astype(np.int16)
             if wants.get("solid") and "rgb" in wants:
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
             point = _ball(frame, _hue_pixels(frame, hue)) if track else None
@@ -268,11 +274,21 @@ def _video(path, wants):
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
                 pair = [_ball(frame, p) for p in pixels]
+                if wants.get("mirror"):
+                    # Keep tracking after a missed sample so counts reflect
+                    # actual detections. Limit full-frame searches on blanks.
+                    search = last_disk is not None or frames % 12 == 0
+                    disk = neutral_disk(frame, pair[0], last_disk) if pair[0] and search else None
+                    if disk is not None:
+                        last_disk = disk
+                    pair.append(disk)
                 pair_boxes = [p[2] for p in pair if p]
                 if wants.get("crossing"):
                     paired.append((pair, [len(x) for x, _ in pixels]))
                 elif all(pair):
-                    paired.append((pair, frame.shape[1]))
+                    evidence = (aligned_reflection(native, step, pair[0], disk, hues[0])
+                                if wants.get("mirror") else frame.shape[1])
+                    paired.append((pair, evidence))
             if point:
                 centers.append(point[:2])
             if previous is None:
@@ -366,6 +382,9 @@ def _tracks(paired, frames, fps, duration, wants, check):
 def _orbit(paired, frames, wants, check):
     """Measure winding about a stationary disk, including reversals and radial drift."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
+    if wants.get("mirror"):
+        matches = sum(int(hit) for _, hit in paired)
+        check("moving_reflection", matches >= .8 * frames, matches, "aligned hue in at least 80% of frames")
     if len(paired) != frames:
         return
     turns = wants["turns"]

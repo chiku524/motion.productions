@@ -53,6 +53,12 @@ Track both distinct ball hues in every decoded frame. Measure the angle of the m
 
 In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
 
+## Mirror orbits
+
+For “A red ball orbits a mirror white ball once clockwise”, the verifier estimates the outer ball's size from its decoded silhouette. It searches for a second, similarly sized disk using contrast across 32 points around the rim and checks that the interior is bright and neutral. It then measures the reflected hue at native resolution inside that disk. The color patch must point toward the moving subject within about 26 degrees, with its centroid between 42% and 94% of the disk radius. At least 80% of all frames must match. The orbit checks still apply.
+
+The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320×192. The regression tests reject a matte surface and a frozen reflection even when the outer ball completes its turn. This check assumes a visible saturated subject and an isolated stationary white mirror sphere of comparable size. Small disks, heavy compression and colored lighting can cause missed detections. It cannot certify a material's physical properties. Desktop procedural probes skip this studio-specific case.
+
 ## Depth order during a pass
 
 For “a red ball passes behind a blue ball” and “in front of”, track the two hues separately. Require both disks at the endpoints, the moving disk on opposite sides of the target, and a close approach on each side. At the deepest overlap the front disk must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must drop below 38% with partial cover on both sides of the minimum. A cut that removes the rear ball abruptly fails this test.

@@ -20,7 +20,7 @@ Use `mirror white ball` for a neutral reflective surface. Other registry colors 
 
 This is one specular bounce with approximate diffuse lighting on the reflected object. Relative depth comes from the scene layers. Boxes, shadows in reflections and recursive reflections are outside this model.
 
-In the two-second mirror example at 720p, the decoded central sphere contained a red reflection in all 48 frames. The measured reflection moved right, down, left and up at successive quarter turns. Its centroid covered 0.989 clockwise turns. This measurement uses a known crop in a controlled test. The general verifier still marks this prompt unsupported because it cannot identify a neutral mirror or assess the material independently.
+In the two-second mirror example at 720p, the decoded central sphere contained a red reflection in all 48 frames. The measured reflection moved right, down, left and up at successive quarter turns. Its centroid covered 0.989 clockwise turns in a controlled crop. The [independent reflection check](OUTPUT_VERIFICATION.md#mirror-orbits) also located the neutral disk and detected the aligned reflection in all 48 frames without a supplied crop.
 
 Unsupported scenery and geometry use the existing enhanced renderer with an explicit warning. Generated geometry, materials and identity are limited. A passing collision report verifies two colored shapes, the transfer of motion and requested timing. It cannot certify photographic realism.
 

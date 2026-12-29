@@ -5,6 +5,7 @@ import imageio.v2 as io
 import numpy as np
 import pytest
 
+from src.analysis.verification import verify_output
 from src.creation.plan import compile_scene_plan
 from src.photoreal import get_render_backend
 from src.pipeline import generate_full_video
@@ -93,6 +94,7 @@ def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path):
     plan = generator.prepare(prompt, 2, seed=42)
     assert plan.preview()["studio"]["reflectors"] == ["actor1"]
     path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "mirror.mp4")
+    assert generator.last_verification["status"] == "pass", generator.last_verification["checks"]
     frames = io.mimread(path, format="ffmpeg")
     assert len(frames) == 24
     for i, (dx, dy) in zip((0, 6, 12, 18), [(1, 0), (0, 1), (-1, 0), (0, -1)]):
@@ -102,6 +104,25 @@ def test_reflected_subject_follows_orbit_after_encoding(config, tmp_path):
         mask = (xx**2 + yy**2 < 42**2) & (center[..., 0] - center[..., 1] > 40)
         assert mask.sum() > 10
         assert (xx[mask] * dx + yy[mask] * dy).mean() > 23
+
+    # Preserve the true orbit and reflective surface but freeze the reflected image.
+    frozen = tmp_path / "frozen.mp4"
+    for frame in frames[1:]:
+        frame[172:260, 340:428] = frames[0][172:260, 340:428]
+    io.mimwrite(frozen, frames, fps=12, codec="libx264")
+    checks = verify_output(frozen, prompt, 2)["checks"]
+    assert checks["orbit_turns"]["status"] == "pass", checks
+    assert checks["moving_reflection"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+def test_matte_disk_fails_mirror_requirement(config, tmp_path):
+    prompt = "A red ball orbits a matte white ball clockwise."
+    generator = ProceduralVideoGenerator(config=config)
+    generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "matte.mp4")
+    checks = verify_output(path, prompt.replace("matte", "mirror"), 2)["checks"]
+    assert checks["moving_reflection"]["status"] == "fail"
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs muxer")

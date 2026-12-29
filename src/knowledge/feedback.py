@@ -62,7 +62,7 @@ def _group_target(wants, failed, duration):
     from ..analysis.verification import COLORS
 
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
-    if not kind or not failed & _GROUP_CHECKS[kind]:
+    if not kind or wants.get("mirror") or not failed & _GROUP_CHECKS[kind]:
         return None
     names = {rgb: name for name, rgb in COLORS.items()}
     fields = {"group": kind, "colors": [names[c] for c in wants[kind]]}
