@@ -92,7 +92,16 @@ def _group_target(wants, failed, duration):
     fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
     if any(wants.get("pair_boxes", ())):
         fields["boxes"] = wants["pair_boxes"]
-    if kind in ("tracks", "paths"):
+    if kind == "tracks" and "beats" in wants:
+        from ..analysis.verification import _beat_times
+
+        if duration <= 0:
+            return None
+        times = _beat_times(wants, duration)
+        if any((b-a)*48/duration < 3 for a, b in zip(times, times[1:])):
+            return None
+        fields.update(beats=wants["beats"], cuts=[round(t*48/duration) for t in times[1:-1]])
+    elif kind in ("tracks", "paths"):
         fields["parallel"] = wants["parallel"]
         if kind == "paths":
             from ..analysis.verification import _path_intervals
@@ -366,6 +375,15 @@ def _probe_prompt(fields):
     left, right = ("box" if box else "ball" for box in fields.get("boxes", (False, False)))
     if kind == "orbit":
         return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
+    if kind == "tracks" and "beats" in fields:
+        intro = f'A {first} {left} named "Pip" and a {second} {right} named "Dot". '
+        names = ("Pip", "Dot")
+        actions = []
+        for i, (actor, direction) in enumerate(fields["beats"]):
+            if i:
+                actions.append(f", then at {fields['cuts'][i-1]/24:.8f} seconds ")
+            actions.append(f'"{names[actor]}" moves {direction}')
+        return intro + "".join(actions) + "."
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])

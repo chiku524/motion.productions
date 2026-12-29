@@ -219,6 +219,9 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
     ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),
     ("A red ball moves left, then at 1.5 seconds a blue ball moves right.", "motion_timing", "tracks"),
+    ('A red cube named "Private" and a blue ball named "Guest". '
+     '"Guest" moves right, then at 1s "Private" moves left, then "Guest" moves left.',
+     "motion_timing", "tracks"),
 ])
 def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch, prompt, reason, kind):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")

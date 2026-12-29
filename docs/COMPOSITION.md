@@ -9,7 +9,7 @@ Give each copy a unique name in double quotes after `named` or `called`. Declare
 * `A red ball named "Pip" and a red ball called "Dot". "Pip" moves right, then "Dot" moves left, then "Pip" moves left.` The two red balls have separate motion tracks. The preview shows their names alongside the layer IDs.
 * `A red ball named "Pip" and a blue ball named "Dot". "Dot" hits "Pip" with an impact sound.` The second subject initiates the collision. A two-second studio test tracked both subjects for all 48 frames. It detected contact at frame 23 and the sound within 0.44 frames.
 
-The independent verifier resolves an introduction of two balls or boxes with distinct [registry or primitive hues](OUTPUT_VERIFICATION.md#registry-colors-in-two-subject-checks) followed by one reference to each name. Same-hue identity and longer chains remain unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
+The independent verifier resolves an introduction of two balls or boxes with distinct [registry or primitive hues](OUTPUT_VERIFICATION.md#registry-colors-in-two-subject-checks) followed by one reference to each name. It also checks [three to six horizontal moves](OUTPUT_VERIFICATION.md#returning-subjects) with repeated names. Same-hue identity remains unsupported by the general verifier. A separate regression test measures the upper and lower lanes of the three-beat example from the decoded file.
 
 ## Single-subject travel
 

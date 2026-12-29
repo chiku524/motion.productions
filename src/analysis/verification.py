@@ -80,7 +80,7 @@ def _pair_boxes(match):
     return [match[key] in ("box", "cube", "square", "block") for key in ("shape1", "shape2")]
 
 
-def _resolve_pair(text, palette):
+def _resolve_pair(text, palette, terms, wants, unsupported):
     """Resolve two named subjects directly from the brief, without planner identities."""
     actor = (rf'(?:a |the )?((?:{palette}) (?:{_SHAPE})) '
              r'(?:named|called) ["“]([a-z][a-z0-9_-]{0,31})["”]')
@@ -90,6 +90,24 @@ def _resolve_pair(text, palette):
     names = {intro[2]: intro[1], intro[4]: intro[3]}
     actions = text[intro.end():]
     refs = re.findall(r'["“]([\w-]+)["”]', actions)
+    if 3 <= len(refs) <= 6 and set(refs) == set(names):
+        beat = (r'["“]([\w-]+)["”]\s+(?:moves?|slides?|rolls?)\s+'
+                r'(?:to (?:the )?)?(left|right)\b')
+        moves = list(re.finditer(beat, actions))
+        links = [re.fullmatch(r"\s*,?\s+(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?\s+",
+                              actions[a.end():b.start()]) for a, b in zip(moves, moves[1:])]
+        if len(moves) != len(refs) or moves[0].start() or not all(links):
+            return text
+        subjects = [name.split() for name in names.values()]
+        colors = [terms[hue] for hue, _ in subjects]
+        if not _distinct_hues(colors):
+            unsupported.append("indistinct_subjects")
+        else:
+            wants.update(tracks=colors, pair_boxes=[shape in ("box", "cube", "square", "block")
+                                                   for _, shape in subjects],
+                         beats=[(int(m[1] == intro[4]), m[2]) for m in moves],
+                         handoffs=[float(m[1]) if m[1] else None for m in links])
+        return actions[moves[-1].end():]
     if len(refs) != 2 or set(refs) != set(names):
         return text
     return re.sub(r'["“]([\w-]+)["”]', lambda m: names[m[1]], actions)
@@ -146,7 +164,7 @@ def _requirements(prompt, bindings):
         # Never treat the only remaining recognizable color as the missing actor.
         return wants, unsupported + issues
     palette = "|".join(terms)
-    text = _resolve_pair(text, palette)
+    text = _resolve_pair(text, palette, terms, wants, unsupported)
     if re.search(r'\b(?:ball|circle|sphere|box|cube|square|block)\s+(?:named|called)\s+["“]', text):
         unsupported.append("named_subjects")
         text = re.sub(r'["“][\w-]+["”]', " ", text)
@@ -229,7 +247,7 @@ def _requirements(prompt, bindings):
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
-    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit)) > 1:
+    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit, wants.get("beats"))) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
         wants.pop("paths", None)
@@ -602,11 +620,42 @@ def _crossing(paired, front, check, boxes):
           f"rear loss above {required:.1%}, foreground above 65% at the crossing")
 
 
+def _beat_times(wants, duration):
+    count = len(wants["beats"])
+    return [0., *(duration*i/count if t is None else t for i, t in enumerate(wants["handoffs"], 1)), duration]
+
+
+def _sequence_tracks(paired, fps, duration, wants, check):
+    """Fit independent travel distances to the requested windows, keeping the idle actor fixed."""
+    times = np.asarray(_beat_times(wants, duration)) * fps
+    if np.min(np.diff(times)) < 3 - 1e-6 or abs(len(paired) - duration*fps) > .5:
+        check("motion_timing", None)
+        return
+    frames = np.arange(len(paired))
+    ramps = [np.clip((frames-a)/(b-a), 0., 1.) for a, b in zip(times, times[1:])]
+    errors = []
+    for actor in range(2):
+        xy = np.asarray([pair[actor][:2] for pair, _ in paired])
+        active = [i for i, (who, _) in enumerate(wants["beats"]) if who == actor]
+        # Each column rises only during its own beat. A constant offset lets
+        # the file choose the starting position independently of the planner.
+        design = np.column_stack([np.ones(len(frames)), *(ramps[i] for i in active)])
+        fit = np.linalg.lstsq(design, xy[:, 0], rcond=None)[0]
+        directions = [wants["beats"][i][1] for i in active]
+        ok = all(dx * (1 if d == "right" else -1) >= .1 for dx, d in zip(fit[1:], directions))
+        check(f"direction_{actor+1}", ok, fit[1:].round(4).tolist(), directions)
+        errors.append(max(np.max(np.abs(design @ fit - xy[:, 0])), np.ptp(xy[:, 1])))
+    check("motion_timing", max(errors) <= .035, [round(float(e), 4) for e in errors],
+          {"handoffFrames": times[1:-1].round(3).tolist(), "maxError": .035})
+
+
 def _tracks(paired, frames, fps, duration, wants, check):
     """Measure two independent travel windows in prompt order from decoded centers."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
     if len(paired) != frames:
         return
+    if "beats" in wants:
+        return _sequence_tracks(paired, fps, duration, wants, check)
     windows, advances = [], []
     for index, direction in enumerate(wants["directions"]):
         x = np.array([pair[index][0] for pair, _ in paired])

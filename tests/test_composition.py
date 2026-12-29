@@ -135,6 +135,28 @@ def test_verify_two_motion_windows_from_media(config, tmp_path, link):
             assert result["checks"]["motion_timing"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_verify_returning_named_actors(config, tmp_path, engine):
+    config["render"]["engine"] = engine
+    prompt = ('A red cube named "Pip" and a blue ball called "Dot". '
+              '"Dot" moves left, then at 0.45s "Pip" moves right, then "dot" slides right, '
+              'then at 1.6s "Pip" moves left. Fixed camera.')
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "beats.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["motion_timing"]["expected"]["handoffFrames"] == [10.8, 24., 38.4]
+    for old, new, key in [('slides right', 'slides left', 'direction_2'),
+                          ('0.45s', '0.7s', 'motion_timing'),
+                          ('"dot" slides', '"Pip" slides', 'motion_timing')]:
+        assert verify_output(path, prompt.replace(old, new), 2)["checks"][key]["status"] == "fail"
+    for other in [prompt.replace("blue", "red"), prompt.replace("0.45s", "0.05s"),
+                  prompt.replace('"dot"', '"unknown"')]:
+        assert verify_output(path, other, 2)["status"] != "pass"
+
+
 def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):
     prompt = ('A red ball named "Pip" and a red ball called "Dot". '
               '"Pip" moves right, then "Dot" moves left, then "pip" moves left.')

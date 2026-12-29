@@ -81,6 +81,16 @@ For two separately colored balls or boxes with explicit horizontal travel, the v
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
 
+## Returning subjects
+
+> A red cube named "Pip" and a blue ball named "Dot". "Dot" moves left, then at 0.45s "Pip" moves right, then "Dot" slides right, then at 1.6s "Pip" moves left.
+
+Use two distinct hues and three to six sequential horizontal moves. Introduce both subjects first and quote the moving subject on each beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+
+The verifier fits the starting position and signed travel distance for each move from decoded centers. Each actor moves linearly during its own beats and holds during the other actor's beats. Direction checks follow declaration order and require at least 10% of the width per move in the requested direction. Maximum horizontal fit error and total vertical drift must each stay within 3.5% of the corresponding dimension. Smaller timing differences can pass. This check cannot establish identity through occlusion or verify variable speed.
+
+A two-second 720p studio test tracked a Bright Ember cube and Deep Ocean Blue ball through all 48 frames and six moves. The largest normalized errors were 0.0014 and 0.0012. Moving the fourth requested cut from 1.4 to 1.22 seconds raised them to 0.2162 and 0.2063 on the same file. Reversing only the ball's middle instruction failed its direction check.
+
 ## Percentage paths
 
 For each colored ball or box, read the percentages and optional arrival times directly from the original prompt. Interpolate untimed arrivals between the surrounding times, including the start and end of the action. Compare the measured center in every decoded frame against the requested route. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. The verifier needs three frames per straight segment or six per curved segment. Invalid timing and multiple routes for the same actor are outside this check. Small timing changes can be indistinguishable within the position tolerance.
