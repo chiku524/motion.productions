@@ -66,6 +66,14 @@ When the subject and scenery have similar chroma, the verifier can also use brig
 
 Independent 256×144 H.264 fixtures kept the blue channel 100 levels above red and green across a gentle gradient. A ball 55 levels brighter and a cube 50 levels darker were each detected in all 48 frames. Removing the ball for one frame yielded 47 detections and a failed continuity check. Offsets of zero and ten yielded zero detections. Tests also reject swapped geometry, reversed travel, a stripe and a hollow ring. Strong gradients, similar brightness, nearby objects and partial occlusion remain limitations.
 
+## Scattered texture matching the subject
+
+If the silhouette and contrast checks find no subject and matching pixels occupy less than 20% of the frame, the verifier groups pixels connected horizontally or vertically. It tries the largest region only if that region contains at least 20% of all matching pixels and has at least four times the area of the runner-up. The original silhouette checks still apply. To bound work per frame, this step skips masks with more than 2,048 horizontal runs.
+
+In independent 256×144 H.264 clips with scattered blue squares matching the subject, detection rose from zero to 48 of 48 frames for both a blue ball and a blue box. The measured rightward displacements were 55.0% and 54.7% of frame width. Hiding the ball for one frame reduced detections to 47. Adding a second similar-sized blue ball to that textured scene yielded zero detections. Swapping shape or direction also failed verification.
+
+This fallback assumes the subject is visually dominant and disconnected from the texture. It cannot recover identity through occlusion. Connected clutter can distort the outline, and a prominent background object can resemble the requested subject.
+
 ## Registry colors in two-subject checks
 
 Timing, collision, depth order and orbital checks accept registry color names in addition to primitive colors. Pass the original plan to the verification CLI for named colors. The verifier uses the bound RGB values to identify the expected hues and reads actor roles from the prompt. It ignores the planned positions and action order. Literal primitive names, six-digit hex values and `RGB 14 70 121` use their own values even if a binding disagrees. Conflicting values for a named color and out-of-range RGB channels are unsupported.

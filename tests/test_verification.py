@@ -34,13 +34,22 @@ def test_weakest_window_matches_direct_scan():
 
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
-           contrast=None, box=False, partner=False):
+           contrast=None, box=False, partner=False, texture=False):
     frames = []
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
         frame = np.repeat(background[..., None], 3, axis=2)
-        if contrast is not None:
+        if texture:
+            # Independent patches of the subject's exact hue on a textured field.
+            frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
+            dx, dy = x - (48 + 3*i), y - 72
+            mask = np.maximum(abs(dx), abs(dy)) < 15 if box else dx**2 + dy**2 < 15**2
+            if not (missing and i == 20):
+                frame[mask] = (12, 12, 225)
+            if partner:
+                frame[(x - 128)**2 + (y - 24)**2 < 15**2] = (12, 12, 225)
+        elif contrast is not None:
             # The intensity gradient and subject share the same RGB channel spread.
             level = 60 + x // 16 + y // 24
             frame = (level[..., None] + [0, 0, 100]).astype(np.uint8)
@@ -275,6 +284,40 @@ def test_matching_background_in_two_tracks(tmp_path):
     assert report["status"] == "pass", report
     assert report["checks"]["two_subjects"]["observed"] == 48
     assert verify_output(path, prompt.replace("cube", "ball"), 2)["status"] == "fail"
+
+
+def test_component_merges_split_runs_and_bounds_fragmentation():
+    from src.analysis.verification import _dominant_component
+
+    mask = np.zeros((32, 32), dtype=bool)
+    mask[1:9, 2:5] = mask[1:9, 10:14] = True
+    mask[8, 2:14] = True
+    expected = np.nonzero(mask)
+    mask[20:22, 5:8] = True
+    x, y = _dominant_component(*np.nonzero(mask)[::-1])
+    np.testing.assert_array_equal((y, x), expected)
+    noise = np.indices((100, 100)).sum(axis=0) % 2
+    assert _dominant_component(*np.nonzero(noise)[::-1]) is None
+
+
+@pytest.mark.parametrize("box", [False, True])
+def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box):
+    path = encode(tmp_path / "texture.mp4", texture=True, box=box)
+    shape, wrong = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A Harbor Blue {shape} moves right. Fixed camera."
+    bindings = [{"domain": "color", "name": "Harbor Blue", "rgb": [12, 12, 225]}]
+    result = verify_output(path, prompt, 2, bindings=bindings)
+    assert result["status"] == "pass", result
+    for bad in (prompt.replace(shape, wrong), prompt.replace("right", "left")):
+        assert verify_output(path, bad, 2, bindings=bindings)["status"] == "fail"
+
+
+@pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
+def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible):
+    path = encode(tmp_path / "control.mp4", texture=True, **options)
+    checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
+    assert checks["ball_hue_shape"]["status"] == "fail"
+    assert checks["ball_hue_shape"]["observed"] == visible
 
 
 def test_same_chroma_rejects_hollow_ring_and_stripe():

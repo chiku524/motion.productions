@@ -458,14 +458,58 @@ def _brightness_subject(frame, x, y, strength, box):
     return candidate
 
 
+def _dominant_component(x, y):
+    """Separate a subject from disconnected flecks in a row-ordered hue mask."""
+    # Join horizontal runs that overlap in adjacent rows. Bound the work on
+    # heavily fragmented masks independently of native render resolution.
+    starts = np.r_[0, 1 + np.flatnonzero((np.diff(x) != 1) | (np.diff(y) != 0))]
+    if len(starts) > 2048:
+        return None
+    ends = np.r_[starts[1:], len(x)]
+    left, right, rows = x[starts].tolist(), x[ends-1].tolist(), y[starts].tolist()
+    parent = list(range(len(starts)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    prev = 0
+    for i, row in enumerate(rows):
+        while rows[prev] < row-1 or (rows[prev] == row-1 and right[prev] < left[i]):
+            prev += 1
+        j = prev
+        while rows[j] == row-1 and left[j] <= right[i]:
+            parent[root(i)] = root(j)
+            j += 1
+    labels = np.asarray([root(i) for i in range(len(starts))])
+    sizes = np.bincount(labels, weights=ends-starts)
+    largest = int(sizes.argmax())
+    area = sizes[largest]
+    if area == len(x):
+        return None
+    sizes[largest] = 0
+    if area < max(.2 * len(x), 4 * sizes.max()):
+        return None
+    keep = np.repeat(labels == largest, ends-starts)
+    return x[keep], y[keep]
+
+
 def _subject_patch(frame, pixels, *, box=False):
-    point = _patch(frame, pixels, box=box)
     x, y = pixels
-    if point or x.size < frame.shape[0] * frame.shape[1] * .06:
+    point = _patch(frame, pixels, box=box)
+    if point or x.size < 16:
         return point
-    strength = np.ptp(frame[y, x], axis=1)
-    return (_strong_subject(frame, x, y, strength, box)
-            or _brightness_subject(frame, x, y, strength, box))
+    coverage = x.size / (frame.shape[0] * frame.shape[1])
+    if coverage >= .06:
+        strength = np.ptp(frame[y, x], axis=1)
+        point = (_strong_subject(frame, x, y, strength, box)
+                 or _brightness_subject(frame, x, y, strength, box))
+        if point or coverage >= .2:
+            return point
+    component = _dominant_component(x, y)
+    return _patch(frame, component, box=box) if component is not None else None
 
 
 def _single_subject(frame, hue, *, box=False):
