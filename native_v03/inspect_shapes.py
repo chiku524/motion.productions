@@ -16,18 +16,48 @@ PALETTE = np.array(
 )
 
 
-def inspect(weights, clip, out, device, temporal=False, cut=(), multiscale=False):
+def inspect(
+    weights,
+    clip,
+    out,
+    device,
+    temporal=False,
+    cut=(),
+    multiscale=False,
+    return_weights=None,
+    stationary=False,
+):
     if cut and not temporal:
         raise ValueError("Use --cut with --temporal")
     if multiscale and not temporal:
         raise ValueError("Use --multiscale with --temporal")
+    if stationary and (not temporal or multiscale or return_weights is not None):
+        raise ValueError("Use --stationary with ordinary --temporal only")
+    model = None
+    if return_weights is not None:
+        from return_net import load_return
+
+        if not temporal or multiscale:
+            raise ValueError("Use --return-weights with ordinary --temporal only")
+        model = load_return(return_weights, device)
     net = load_shapes(weights, device)
     out.mkdir(parents=True)
     batches = []
     pending = []
 
     def emit(writer):
-        batch = classify(net, np.stack(pending), temporal=temporal, cuts=cut, multiscale=multiscale)
+        batch = classify(
+            net,
+            np.stack(pending),
+            temporal=temporal,
+            cuts=cut,
+            multiscale=multiscale,
+            return_model=model,
+        )
+        if stationary:
+            from stationary import stationary_memory
+
+            batch = stationary_memory(batch, cut)
         batches.append(batch)
         for frame, labels in zip(pending, batch, strict=True):
             writer.append_data(np.hstack([frame, PALETTE[labels]]))
@@ -63,6 +93,10 @@ def inspect(weights, clip, out, device, temporal=False, cut=(), multiscale=False
         **(dict(temporal=True, cuts=sorted(set(cut))) if temporal else {}),
         pixels=[np.bincount(f.ravel(), minlength=len(CLASSES)).tolist() for f in labels],
     )
+    if stationary:
+        report["stationary"] = True
+    if model is not None:
+        report["return_weights"] = return_weights.name
     if multiscale:
         report["multiscale"] = True
     (out / "shapes.json").write_text(json.dumps(report, indent=2))
@@ -87,6 +121,12 @@ if __name__ == "__main__":
         action="append",
         default=[],
         help="One-based frame starting a new view, repeat for each cut",
+    )
+    p.add_argument("--return-weights", type=Path, help="Optional temporal shape checkpoint")
+    p.add_argument(
+        "--stationary",
+        action="store_true",
+        help="Fixed camera and one mover behind an opaque obstacle",
     )
     torch.set_num_threads(4)
     inspect(**vars(p.parse_args()))

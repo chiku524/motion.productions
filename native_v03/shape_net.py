@@ -302,11 +302,15 @@ def load_shapes(path, device, *, second_classifier=None):
 
 
 @torch.inference_mode()
-def classify(net, video, *, temporal=False, cuts=(), multiscale=False, extended=False):
+def classify(
+    net, video, *, temporal=False, cuts=(), multiscale=False, extended=False, return_model=None
+):
     """Estimate semantic labels from a short batch of decoded RGB frames."""
     if video.ndim != 4 or video.shape[-1] != 3 or video.dtype != np.uint8 or not len(video):
         raise ValueError("Expected nonempty 8-bit RGB frames")
     _, h, w, _ = video.shape
+    if return_model is not None and (not temporal or extended or multiscale):
+        raise ValueError("Return model requires ordinary temporal voting")
     if not temporal and cuts:
         raise ValueError("Cuts apply to temporal analysis only")
     if multiscale and not temporal:
@@ -342,6 +346,15 @@ def classify(net, video, *, temporal=False, cuts=(), multiscale=False, extended=
             )
 
         votes = evidence(x, scores)
+        if return_model is not None:
+            from return_net import refine
+
+            votes = torch.cat(
+                [
+                    refine(return_model, x[a:b], scores[a:b], votes[a:b])
+                    for a, b in zip(boundaries, boundaries[1:])
+                ]
+            )
         if multiscale:
             # Only vote on class. Preserve the 96-row foreground decision below.
             votes = F.interpolate(votes, size=dims(112), mode="bilinear")

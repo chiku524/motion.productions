@@ -66,6 +66,16 @@ This measures agreement with a larger render of the same synthetic scene.
   focus and changing illumination can cause image features to move
   differently. Do not use RGB agreement alone to accept a shot.
 
+## Follow-up tests
+
+For a fixed camera and one moving subject behind an opaque obstacle,
+`--temporal --stationary` improved three-frame recognition from 10/18 to
+14/18 in six new scenes at three sizes. Use ordinary temporal votes for
+mixed scenes, including glass. See [return tests](RETURNS.md) for the
+neural trials, limitations and reproduction commands. The [private footage
+pilot](FOOTAGE.md) describes how to record and review a real-world set.
+No real footage was used to train these models.
+
 ## Next decision
 
 Keep the native branch separate. Before starting real-footage training,
