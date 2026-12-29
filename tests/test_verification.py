@@ -107,12 +107,14 @@ def test_solid_and_silent_with_unsupported_camera(tmp_path):
 
 def test_unreadable_and_unsupported_clips_stay_in_denominator(delivery):
     suite = [{"video": delivery.name, "prompt": BRIEF, "duration": 2},
+             {"video": delivery.name, "prompt": "A taxi in the forest.", "duration": 2},
              {"video": delivery.name, "prompt": "A taxi in the rain.", "duration": 2},
              {"video": delivery.name, "prompt": BRIEF, "duration": 1},
              {"video": "missing.mp4", "prompt": BRIEF, "duration": 2}]
     report = evaluate(suite, delivery.parent)
-    assert report["counts"] == {"pass": 1, "unsupported": 1, "fail": 2}
-    assert report["passRate"] == .25
+    assert report["counts"] == {"pass": 1, "unsupported": 1, "fail": 3}
+    assert report["reports"][2]["checks"]["falling_rain"]["status"] == "fail"
+    assert report["passRate"] == .2
     assert verify_output(delivery, BRIEF, 61)["status"] == "unsupported"
 
 
@@ -155,6 +157,37 @@ def test_renderer_returns_measured_report_for_same_plan(tmp_path, monkeypatch):
         finally:
             http.shutdown()
             thread.join()
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("domain,label,weather,other", [
+    ("interpretation", "Winter Veil", "snow", "rain"),
+    ("semantic", "Cloud Burst", "rain", "snow"),
+])
+def test_setting_alias_requires_decoded_falling_motion(tmp_path, domain, label, weather, other):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24},
+           "registry_mappings": [dict(domain=domain, target="setting", key=label.lower(),
+                                      name=label, value=weather)]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = label + "."
+    plan = gen.prepare(prompt, 1, seed=42)
+    assert plan.spec.setting == weather
+    path = generate_full_video(prompt, 1, generator=gen, config=cfg, output_path=tmp_path / "weather.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    key = "falling_" + weather
+    assert gen.last_verification["checks"][key]["status"] == "pass"
+    assert verify_output(path, other, 1)["checks"]["falling_" + other]["status"] == "fail"
+    assert verify_output(path, "Rain and snow.", 1)["status"] == "unsupported"
+    partial = tmp_path / "partial.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-vf",
+                    "tpad=stop_mode=clone:stop=24", "-c:a", "copy", str(partial)], check=True)
+    assert verify_output(partial, weather, 2)["checks"][key]["observed"] == 0
+    for effect in ["reverse", "loop=loop=23:size=1:start=0"]:
+        modified = tmp_path / (effect[:4] + ".mp4")
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-vf",
+                        effect, "-frames:v", "24", "-c:a", "copy", str(modified)], check=True)
+        assert verify_output(modified, weather, 1)["checks"][key]["status"] == "fail"
 
 
 def test_discovery_does_not_verify_or_promote(tmp_path, monkeypatch):

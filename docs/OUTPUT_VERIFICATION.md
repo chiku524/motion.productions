@@ -38,6 +38,14 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Report individual match fractions and require a joint match on more than half the frames. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
+## Weather settings
+
+The verifier recognizes rain and snow directly or through a semantic or interpretation binding with target `setting`. It measures visible motion in the delivered frames. The binding supplies only the requested setting. Sound effects and unrelated narrative intent remain outside this test.
+
+The detector samples a central crop up to 480×320 at native resolution. It finds narrow rain streaks or compact snowflakes using local contrast. It compares downward motion at plausible speeds against upward and stationary matches. At least 60% of adjacent frame pairs in **each** roughly one-second window must show falling particles. The observed score is the lowest window fraction. The check requires at least six frames, a height of 120–1,080 pixels and 12–60 fps.
+
+Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation. A separate test with a red ball in each setting detected the weather but failed to isolate the ball from similarly colored scenery. This remains a subject-tracking limitation.
+
 ## Registry colors in two-subject checks
 
 Timing, collision, depth order and orbital checks accept registry color names in addition to primitive colors. Pass the original plan to the verification CLI for named colors. The verifier uses the bound RGB values to identify the expected hues and reads actor roles from the prompt. It ignores the planned positions and action order. Literal primitive names, six-digit hex values and `RGB 14 70 121` use their own values even if a binding disagrees. Conflicting values for a named color and out-of-range RGB channels are unsupported.

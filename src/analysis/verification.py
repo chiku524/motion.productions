@@ -14,6 +14,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_FIELDS, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk
+from .weather import falling, particles
 
 VERSION = "motion.verification.v1"
 MAX_SECONDS = 60
@@ -122,6 +123,20 @@ def _requirements(prompt, bindings):
         wants["camera"] = True
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
+    weather = {"rain": "rain", "snow": "snow"}
+    for binding in bindings:
+        if binding.get("domain") in ("semantic", "interpretation") and binding.get("target") == "setting":
+            label = binding.get("text", "").lower()
+            if label and binding.get("value") in ("rain", "snow"):
+                weather.setdefault(label, binding["value"])
+    choices = "|".join(map(re.escape, sorted(weather, key=len, reverse=True)))
+    if not re.search(r"\b(?:no|without|avoid|sound|audio|sounds|music)\b", text):
+        setting = take(rf"(?:in (?:the )?)?({choices})(?: setting)?")
+        if setting:
+            if re.search(rf"\b(?:{choices})\b", text):
+                unsupported.append("multiple_weather_settings")
+            else:
+                wants["weather"] = weather[setting[1]]
     actor = (rf"({palette})\s+(?:ball|sphere|circle)\s+(?:moves?|slides?|rolls?)\s+"
              r"(?:to (?:the )?)?(left|right)")
     tracks = take(rf"{actor}\s*,?\s+(?:(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
@@ -291,6 +306,7 @@ def _video(path, wants):
     change, coverage, frames = 0., 1., 0
     previous = None
     last_disk = None
+    previous_marks, falling_pairs = None, []
     try:
         meta = next(reader)
         fps = meta["fps"]
@@ -302,6 +318,11 @@ def _video(path, wants):
             if frames >= (MAX_SECONDS + 1) * fps:
                 raise ValueError("video too long")
             native = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+            if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
+                marks = particles(native, wants["weather"])
+                if previous_marks is not None:
+                    falling_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
+                previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
             if wants.get("solid") and "rgb" in wants:
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
@@ -341,7 +362,7 @@ def _video(path, wants):
         reader.close()
     if not frames:
         raise ValueError("no frames")
-    return frames, fps, centers, coverage, change, drift, track, step, paired
+    return frames, fps, centers, coverage, change, drift, track, step, paired, falling_pairs
 
 
 def _crossing(paired, front, check):
@@ -522,12 +543,21 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     for reason in unsupported:
         check(reason, None)
     try:
-        frames, fps, centers, coverage, change, drift, track, step, paired = _video(path, wants)
+        frames, fps, centers, coverage, change, drift, track, step, paired, falling_pairs = _video(path, wants)
     except (ValueError, RuntimeError, OSError, StopIteration):
         check("video_decode", False)
         return finish()
     report.update(frames=frames, fps=fps, pixelStride=step)
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
+    if wants.get("weather"):
+        # A brief burst cannot stand in for weather throughout a long shot.
+        windows = max(1, round(frames / fps))
+        if len(falling_pairs) >= 5:
+            lowest = min(float(window.mean()) for window in np.array_split(falling_pairs, windows))
+            check("falling_" + wants["weather"], lowest >= .6, round(lowest, 3),
+                  "falling particles in >= 60% of adjacent pairs in each roughly one-second window")
+        else:
+            check("falling_" + wants["weather"], None)
     if wants.get("solid"):
         check("solid_rgb", coverage >= .99 if "rgb" in wants else None,
               round(coverage, 4) if "rgb" in wants else None, wants.get("rgb"))
