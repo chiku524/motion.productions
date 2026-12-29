@@ -15,6 +15,10 @@ The independent verifier resolves an introduction of two balls or boxes with dis
 
 For four or more subjects in a widescreen frame, vertical moves generally leave more space between lanes. The planner does not prevent overlaps.
 
+Use “while” or “as” for actors that move together. Use “then” to start another beat. In this example all three move together for 0.8 seconds. The cube then waits while the two balls reverse.
+
+> A red ball named "Pip", a green cube named "Dot" and a blue ball named "Kit". "Kit" moves right while "Pip" moves left as "Dot" slides right, then at 0.8s "Pip" moves right while "Kit" slides left. Fixed camera.
+
 ## Single-subject travel
 
 Try “A blue ball moves right” or “A red cube slides up.” A colored primitive with an explicit move, slide or roll follows a linear track through the center with a fixed camera. Vertical travel runs between 20% and 80% of frame height. Horizontal travel runs between 15% and 85% of frame width. The verifier measures displacement. A roll directive does not yet guarantee visible surface rotation.

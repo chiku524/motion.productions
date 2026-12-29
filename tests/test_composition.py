@@ -214,8 +214,33 @@ def test_six_sequential_vertical_lanes(config, tmp_path):
     assert report["status"] == "pass", report
     assert report["checks"]["group_visibility"]["observed"] == 48
     assert report["checks"]["motion_timing"]["expected"]["handoffFrames"] == [8, 16, 24, 32, 40]
+    concurrent = verify_output(path, prompt.replace(", then ", " while "), 2)
+    assert concurrent["checks"]["concurrent_travel"]["status"] == "fail"
     wrong = verify_output(path, prompt.replace('"Six" moves up', '"Six" moves down'), 2)
     assert wrong["checks"]["direction_6"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_concurrent_groups_with_timed_reversal(config, tmp_path, engine):
+    config["render"]["engine"] = engine
+    prompt = ('A red ball named "Pip", a green cube named "Dot" and a blue ball named "Kit". '
+              '"Kit" moves right while "Pip" moves left as "Dot" slides right, '
+              'then at 0.8s "Pip" moves right while "Kit" slides left. Fixed camera.')
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "shared.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    checks = report["checks"]
+    assert checks["group_visibility"]["observed"] == 48
+    assert checks["motion_timing"]["expected"]["handoffFrames"] == [19.2]
+    assert min(checks["concurrent_travel"]["observed"]) > .5
+    for old, new, key in [("0.8s", "1.4s", "motion_timing"), (" as ", ", then ", "motion_timing"),
+                          ("slides left", "slides right", "concurrent_travel")]:
+        assert verify_output(path, prompt.replace(old, new), 2)["checks"][key]["status"] == "fail"
+    invalid = prompt.replace('while "Kit" slides left', 'while "Pip" slides left')
+    assert verify_output(path, invalid, 2)["status"] != "pass"
 
 
 def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):

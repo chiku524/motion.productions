@@ -85,9 +85,13 @@ In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both
 
 > A red cube named "Pip" and a blue ball named "Dot". "Dot" moves left, then at 0.45s "Pip" moves right, then "Dot" slides right, then at 1.6s "Pip" moves left.
 
-Use two to six distinct hues and three to six sequential moves left, right, up or down. Introduce all subjects first and quote the moving subject on each beat. Every name must have an action. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+Use two to six distinct hues and three to six moves left, right, up or down. Introduce all subjects first and quote the moving subject for each action. Every name must have an action. “While” and “as” join moves in the same beat. Each subject may move only once per beat. Only “then” starts a new beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
 
-For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Concurrent moves and interactions in groups larger than two remain outside this check.
+For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Interactions such as collisions in groups larger than two remain outside this check.
+
+For every beat with simultaneous moves, `concurrent_travel` measures new forward progress along each requested axis. Sum the smallest advance across participants for each frame interval entirely within that beat. Each shared beat must reach 8% of the relevant frame dimension. This can undercount very slow or subpixel motion.
+
+In a 720p studio render, three subjects traveled together until 0.8 seconds, then two reversed while the third held still. The two shared advances were 68.58% and 65.22%. Rescoring the same clip with the reversal at 1.4 seconds failed timing with maximum error 0.2724. Six balls moving vertically together in a procedural render reached 56.12% shared advance. A sequential version scored zero against the simultaneous request.
 
 A 720p studio render of a Bright Ember ball, green cube and Deep Ocean Blue ball passed all 48 frames with maximum fit error 0.0012. Moving the first requested cut from 0.4 to 0.7 seconds raised the error to 0.2368. Asking for a blue cube instead reduced group visibility to zero. A 512×288 procedural render tracked six balls moving vertically in reverse declaration order for eight frames each. All six remained visible for 48 frames with maximum error 0.0033.
 

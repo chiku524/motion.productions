@@ -387,6 +387,24 @@ def test_multi_actor_probe_requires_every_direction(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_concurrent_group_probe_preserves_participants(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ('A red ball named "Private", a green cube named "Second" and a blue ball named "Third". '
+              '"Third" moves right while "Private" moves left, then at 1s "Second" slides right '
+              'while "Private" moves right.')
+    record(prompt, "concurrent_travel", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["windows"] == [0, 0, 1, 1] and fields["cuts"] == [12]
+    assert "private" not in row["target"].lower()
+    keys = ["group_visibility", "motion_timing", "direction_1", "direction_2", "direction_3"]
+    partial = {"status": "pass", "checks": {key: {"status": "pass"} for key in keys}}
+    assert not feedback._probe_hit(fields, partial)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

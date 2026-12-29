@@ -58,10 +58,12 @@ _GROUP_CHECKS = {
 }
 
 
-def _group_checks(kind, count):
+def _group_checks(kind, count, windows=()):
     if kind == "tracks" and count > 2:
-        return {"group_visibility", "motion_timing"} | {f"direction_{i+1}" for i in range(count)}
-    return _GROUP_CHECKS[kind]
+        required = {"group_visibility", "motion_timing"} | {f"direction_{i+1}" for i in range(count)}
+    else:
+        required = _GROUP_CHECKS[kind]
+    return required | {"concurrent_travel"} if len(set(windows)) < len(windows) else required
 
 
 def _probe_color(rgb):
@@ -93,7 +95,9 @@ def _probe_route(route, duration, start, end):
 def _group_target(wants, failed, duration):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
-    if not kind or wants.get("mirror") or not failed & _group_checks(kind, len(wants[kind])):
+    if not kind or wants.get("mirror"):
+        return None
+    if not failed & _group_checks(kind, len(wants[kind]), wants.get("windows", ())):
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
     if any(wants.get("pair_boxes", ())):
@@ -107,6 +111,8 @@ def _group_target(wants, failed, duration):
         if any((b-a)*48/duration < 3 for a, b in zip(times, times[1:])):
             return None
         fields.update(beats=wants["beats"], cuts=[round(t*48/duration) for t in times[1:-1]])
+        if len(times)-1 < len(wants["beats"]):
+            fields["windows"] = wants["windows"]
     elif kind in ("tracks", "paths"):
         fields["parallel"] = wants["parallel"]
         if kind == "paths":
@@ -384,9 +390,12 @@ def _probe_prompt(fields):
         actors = [f'{color} {shape} named "{name}"' for color, shape, name in zip(colors, shapes, names)]
         intro = "A " + ", a ".join(actors[:-1]) + " and a " + actors[-1] + ". "
         actions = []
+        windows = fields.get("windows", range(len(fields["beats"])))
         for i, (actor, direction) in enumerate(fields["beats"]):
-            if i:
-                actions.append(f", then at {fields['cuts'][i-1]/24:.8f} seconds ")
+            if i and windows[i] == windows[i-1]:
+                actions.append(" while ")
+            elif i:
+                actions.append(f", then at {fields['cuts'][windows[i]-1]/24:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
     first, second = colors
@@ -429,7 +438,7 @@ def _probe_hit(fields, result):
     kind = fields.get("group")
     if kind is None:
         return True
-    required = _group_checks(kind, len(fields["colors"]))
+    required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()))
     if kind == "collision" and not fields["impact"]:
         required = required - {"audible_impacts", "impact_sync"}
     return all(checks.get(name, {}).get("status") == "pass" for name in required)

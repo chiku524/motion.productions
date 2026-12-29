@@ -100,9 +100,17 @@ def _resolve_subjects(text, palette, terms, wants, unsupported):
         beat = (r'["“]([\w-]+)["”]\s+(?:moves?|slides?|rolls?)\s+'
                 r'(?:to (?:the )?)?(left|right|up|down)\b')
         moves = list(re.finditer(beat, actions))
-        links = [re.fullmatch(r"\s*,?\s+(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?\s+",
+        links = [re.fullmatch(r"\s*,?\s+(?:(?:and )?then(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?))?|(while|as))\s+",
                               actions[a.end():b.start()]) for a, b in zip(moves, moves[1:])]
         if len(moves) != len(refs) or moves[0].start() or not all(links):
+            return text
+        handoffs, windows = [], [0]
+        for link in links:
+            if not link[2]:
+                handoffs.append(float(link[1]) if link[1] else None)
+            windows.append(len(handoffs))
+        if len(set(zip(windows, refs))) != len(refs):
+            # Two simultaneous instructions for one actor have no single direction.
             return text
         subjects = [name.split() for name in names.values()]
         colors = [terms[hue] for hue, _ in subjects]
@@ -112,7 +120,7 @@ def _resolve_subjects(text, palette, terms, wants, unsupported):
             wants.update(tracks=colors, pair_boxes=[shape in ("box", "cube", "square", "block")
                                                    for _, shape in subjects],
                          beats=[(indices[m[1]], m[2]) for m in moves],
-                         handoffs=[float(m[1]) if m[1] else None for m in links])
+                         handoffs=handoffs, windows=windows)
         return actions[moves[-1].end():]
     if len(refs) != 2 or set(refs) != set(names):
         return text
@@ -627,7 +635,7 @@ def _crossing(paired, front, check, boxes):
 
 
 def _beat_times(wants, duration):
-    count = len(wants["beats"])
+    count = len(wants["handoffs"]) + 1
     return [0., *(duration*i/count if t is None else t for i, t in enumerate(wants["handoffs"], 1)), duration]
 
 
@@ -638,7 +646,24 @@ def _sequence_tracks(paired, fps, duration, wants, check):
         check("motion_timing", None)
         return
     frames = np.arange(len(paired))
-    ramps = [np.clip((frames-a)/(b-a), 0., 1.) for a, b in zip(times, times[1:])]
+    ramps, shared = [], []
+    for window, (a, b) in enumerate(zip(times, times[1:])):
+        ramps.append(np.clip((frames-a)/(b-a), 0., 1.))
+        moves = [beat for beat, w in zip(wants["beats"], wants["windows"]) if w == window]
+        if len(moves) < 2:
+            continue
+        # Count only new forward progress shared by every participant.
+        # Exclude frame intervals straddling a cut or belonging to another beat.
+        samples = paired[int(np.ceil(a-1e-6)):int(np.floor(b+1e-6))+1]
+        advances = []
+        for who, direction in moves:
+            axis, sign = _TRAVEL[direction]
+            positions = [pair[who][axis]*sign for pair, _ in samples]
+            advances.append(np.diff(np.maximum.accumulate(positions)))
+        shared.append(float(np.minimum.reduce(advances).sum()))
+    if shared:
+        check("concurrent_travel", min(shared) >= .08, [round(v, 4) for v in shared],
+              ">= 8% shared advance in each concurrent window")
     errors = []
     for actor in range(len(wants["tracks"])):
         xy = np.asarray([pair[actor][:2] for pair, _ in paired])
@@ -651,7 +676,7 @@ def _sequence_tracks(paired, fps, duration, wants, check):
             if not steps:
                 residuals.append(np.ptp(xy[:, axis]))
                 continue
-            design = np.column_stack([np.ones(len(frames)), *(ramps[i] for i in steps)])
+            design = np.column_stack([np.ones(len(frames)), *(ramps[wants["windows"][i]] for i in steps)])
             fit = np.linalg.lstsq(design, xy[:, axis], rcond=None)[0]
             distances.update(zip(steps, fit[1:]))
             residuals.append(np.max(np.abs(design @ fit - xy[:, axis])))
