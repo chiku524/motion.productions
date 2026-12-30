@@ -1294,15 +1294,24 @@ def _mono_layers(path, samples, fps, frames, cells, check):
         check("sound_mix", None, fps, "at least six frequency bins per tone interval within two frames")
         return
     matches = np.zeros((len(cells), frames), dtype=bool)
+    coverage = np.zeros(frames)
     for i in range(frames):
         chunk = samples[round(i*RATE/fps):round((i+1)*RATE/fps)]
         if not chunk.size:
             continue
         spectrum = np.fft.rfft(chunk)
         frequencies = np.fft.rfftfreq(chunk.size, 1/RATE)
+        power = np.abs(spectrum)**2
+        # Parseval's identity. Requested intervals are disjoint and exclude
+        # DC and Nyquist, so each selected bin also has a negative mirror.
+        total = chunk.size * np.dot(chunk, chunk)
+        if not total:
+            continue
         context = None
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
+            band_power = power[selected]
+            coverage[i] += 2 * band_power.sum() / total
             if high - low < 6 * fps:
                 # Check concentration on two adjacent frames at higher
                 # frequency resolution. Keep isolation and every acoustic
@@ -1317,22 +1326,29 @@ def _mono_layers(path, samples, fps, frames, cells, check):
                     continue
             elif selected.sum() < 6:
                 continue
-            isolated = np.where(selected, spectrum, 0)
-            power = np.abs(isolated)**2
             # A bandpass alone would artificially suppress flatness.
-            if not _tonal(power):
+            if not _tonal(band_power):
                 continue
+            isolated = np.where(selected, spectrum, 0)
             recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
             m = measure_audio_frame(recovered, RATE)
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
+    explained = coverage >= .9
+    start, hits, size = _weakest_window(explained, fps, frames)
+    check("sound_band_coverage", hits >= .8 * size,
+          {"startFrame": start, "matches": hits, "frames": size,
+           "medianFraction": round(float(np.median(coverage[start:start+size])), 4)},
+          "requested intervals carry >= 90% of energy in >= 80% of each window")
     keys = [f"sound_layer_{i+1}" for i in range(len(cells))]
     spans = [2 if high - low < 6 * fps else 1 for low, high in intervals]
-    for key, mask, span in zip([*keys, "sound_mix"], (*matches, matches.all(axis=0)), [*spans, max(spans)]):
+    joint = matches.all(axis=0) & explained
+    for key, mask, span in zip([*keys, "sound_mix"], (*matches, joint), [*spans, max(spans)]):
         start, hits, size = _weakest_window(mask, fps, frames)
         check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size,
                                      "tonalityFrames": span},
-              "tonal band matches in > 50% of every window")
+              ("all tones and >= 90% energy coverage" if key == "sound_mix" else "tonal band matches")
+              + " in > 50% of every window")
 
 
 def _acoustics(samples, fps, frames, bins, check):

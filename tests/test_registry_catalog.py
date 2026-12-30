@@ -357,6 +357,43 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_o
             assert checks[f"sound_layer_{j}"]["status"] == ("fail" if i == j else "pass"), checks
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_mono_mix_rejects_unrequested_energy_between_windows(config, tmp_path):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=320, height=192, fps=24)
+    config["render"] = {"engine": "procedural", "upgrade_resolution": False}
+    config["registry_mappings"] = NEAR_TONES
+    prompt = TRIO + " A red ball moves right."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "clean.mp4")
+    clean = gen.last_verification["checks"]["sound_band_coverage"]["observed"]
+    assert clean["matches"] == 24 and clean["medianFraction"] > .99
+
+    tone = "0.025*sin(2*PI*3600*t)"
+    for name, extra, coverage, mix in [
+        ("tone", tone, "fail", "fail"),
+        ("noise", "0.065*(random(0)-0.5)", "fail", "fail"),
+        # Each fixed second has only four contaminated frames. A sliding
+        # window sees all eight, leaving a majority but less than 80%.
+        ("burst", tone + "*between(t,0.83,1.17)", "fail", "pass"),
+        ("brief", tone + "*between(t,0.95,1.075)", "pass", "pass"),
+    ]:
+        changed = tmp_path / f"{name}.mp4"
+        effect = f"aeval=exprs='val(0)+{extra}',aformat=channel_layouts=mono"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        report = verify_output(changed, prompt, 2, bindings=shot.bindings)
+        checks = report["checks"]
+        assert all(checks[f"sound_layer_{i}"]["status"] == "pass" for i in (1, 2, 3)), checks
+        assert checks["sound_mix"]["status"] == mix, checks
+        assert checks["sound_band_coverage"]["status"] == report["status"] == coverage, checks
+
+
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
     from copy import deepcopy
     from src.analysis.verification import _requirements, _tone_intervals

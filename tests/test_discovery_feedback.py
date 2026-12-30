@@ -211,6 +211,8 @@ def test_mono_layer_failure_selects_only_its_cell():
     prompt = "Mono mix: sound named Reed, plus sound named Bell."
     record(prompt, "sound_mix", bindings, duration=2)
     assert not feedback.priorities()
+    record(prompt, "sound_band_coverage", bindings, duration=2)
+    assert not feedback.priorities()
     record(prompt, "sound_layer_2", bindings, duration=2)
     row, = feedback.priorities()
     assert (row["role"], row["target"]) == ("sound", str(bindings[1]["recipe"]["ordinal"]))

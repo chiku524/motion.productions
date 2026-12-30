@@ -63,7 +63,7 @@ This example adds Copper Pipe (`s2.08-4-0-1-1`) and Silver Whistle (`s2.07-6-0-1
 
 Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Each combination of band and zero-crossing rate bin must be unique. Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
 
-The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. Use 24 or 30 fps for [decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification). This syntax does not support timed changes or broadband sounds.
+The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. [Decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification) checks each layer, their simultaneous presence and energy outside the requested intervals. For narrow intervals, check the [frame-rate limits](OUTPUT_VERIFICATION.md#narrow-intervals-at-higher-frame-rates). This syntax does not support timed changes or broadband sounds.
 
 ## Paired travel with a moving camera
 

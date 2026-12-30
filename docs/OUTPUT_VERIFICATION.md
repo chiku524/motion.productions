@@ -289,6 +289,26 @@ The example tones matched together in all 48 frames of a 720p studio render at 2
 
 The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
 
+### Unrequested energy in mono mixes
+
+Checking only the requested tones missed a continuous extra 3600 Hz tone, a shorter burst and broadband noise. The new `sound_band_coverage` check compares energy inside the requested intervals with the total decoded energy before filtering. Silent frames count as zero coverage. At least 90% of the energy must lie inside those intervals in at least 80% of frames in every window. The report shows the weakest window and its median energy fraction.
+
+The `sound_mix` score counts frames where the requested layers match together and reach 90% coverage. Each layer retains its own score. An isolated coverage failure does not identify a faulty registry cell, so it cannot prioritize a cell for discovery.
+
+In a two-second 320×192 AAC test at 24 fps, all three requested layers still matched in every frame after each edit. The edits added energy without attenuating the original audio.
+
+| Audio | Coverage in weakest window | Joint matches | Result |
+| --- | --- | --- | --- |
+| Original shared-octave trio | 24/24 | 24/24 | Pass |
+| Continuous 3600 Hz tone | 0/24 | 0/24 | Fail |
+| Broadband noise | 0/24 | 0/24 | Fail |
+| 3600 Hz from 0.83 to 1.17 seconds | 16/24 | 16/24 | Fail |
+| 3600 Hz from 0.95 to 1.075 seconds | 21/24 | 21/24 | Pass |
+
+The longer burst left 20/24 good frames in each fixed second. A sliding window caught all eight affected frames together. Rescoring seven earlier local mixes yielded six passes, including a 60 fps trio. One older 30 fps duet failed both individual layers and had a median coverage of 58.98%.
+
+This check tolerates brief interference and small amounts of extra energy. It cannot distinguish unwanted sounds inside a requested interval. Broad attacks or strong harmonics can also move energy outside the intervals.
+
 ### Shared octaves
 
 For two tones in one octave, the verifier converts each registry crossing-rate boundary to Hz using two zero crossings per cycle. At 44.1 kHz the 0.06 boundary splits band 4 at 1323 Hz. The lower interval spans 800–1323 Hz and the upper spans 1323–1600 Hz, with the boundary assigned to the upper interval. The verifier uses the prompt order and ignores synthesis frequencies and binding gain.
