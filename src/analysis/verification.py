@@ -1271,6 +1271,11 @@ def _tone_intervals(cells):
         yield low, high
 
 
+def _tonal(power):
+    """Require most energy in at most two peaks, allowing for gated tones."""
+    return power.size >= 2 and power.any() and np.partition(power, -2)[-2:].sum() >= .6 * power.sum()
+
+
 def _mono_layers(path, samples, fps, frames, cells, check):
     """Check distinct tonal intervals in the actual mono delivery."""
     try:
@@ -1285,8 +1290,8 @@ def _mono_layers(path, samples, fps, frames, cells, check):
     if channels != 1:
         return
     intervals = list(_tone_intervals(cells))
-    if any(high - low < 6 * fps for low, high in intervals):
-        check("sound_mix", None, fps, "at least six frequency bins per tone interval")
+    if any((high - low) * min(2, frames) < 6 * fps for low, high in intervals):
+        check("sound_mix", None, fps, "at least six frequency bins per tone interval within two frames")
         return
     matches = np.zeros((len(cells), frames), dtype=bool)
     for i in range(frames):
@@ -1295,22 +1300,38 @@ def _mono_layers(path, samples, fps, frames, cells, check):
             continue
         spectrum = np.fft.rfft(chunk)
         frequencies = np.fft.rfftfreq(chunk.size, 1/RATE)
+        context = None
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
+            if high - low < 6 * fps:
+                # Check concentration on two adjacent frames at higher
+                # frequency resolution. Keep isolation and every acoustic
+                # measurement local so adjacent audio cannot fill a gap.
+                if context is None:
+                    start = min(i, frames-2)
+                    pair = samples[round(start*RATE/fps):round((start+2)*RATE/fps)]
+                    context = np.fft.rfftfreq(pair.size, 1/RATE), np.abs(np.fft.rfft(pair))**2
+                hz, energy = context
+                band = energy[(hz >= low) & (hz < high)]
+                if band.size < 6 or not _tonal(band):
+                    continue
+            elif selected.sum() < 6:
+                continue
             isolated = np.where(selected, spectrum, 0)
             power = np.abs(isolated)**2
-            # Gated tones can split their energy across two spectral peaks.
             # A bandpass alone would artificially suppress flatness.
-            if selected.sum() < 6 or not power.any() or np.partition(power, -2)[-2:].sum() < .6 * power.sum():
+            if not _tonal(power):
                 continue
             recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
             m = measure_audio_frame(recovered, RATE)
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
     keys = [f"sound_layer_{i+1}" for i in range(len(cells))]
-    for key, mask in zip([*keys, "sound_mix"], (*matches, matches.all(axis=0))):
+    spans = [2 if high - low < 6 * fps else 1 for low, high in intervals]
+    for key, mask, span in zip([*keys, "sound_mix"], (*matches, matches.all(axis=0)), [*spans, max(spans)]):
         start, hits, size = _weakest_window(mask, fps, frames)
-        check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size},
+        check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size,
+                                     "tonalityFrames": span},
               "tonal band matches in > 50% of every window")
 
 

@@ -283,7 +283,7 @@ The mixer reads the encoded video's average frame rate for named sound synthesis
 
 ## Mono tone verification
 
-For a [two- or three-tone mono mix](COMPOSITION.md#two-or-three-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires at least six frequency bins per interval and 60% of interval energy in the two strongest bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
+For a [two- or three-tone mono mix](COMPOSITION.md#two-or-three-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires 60% of interval energy in the two strongest frequency bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
 
 The example tones matched together in all 48 frames of a 720p studio render at 24 fps and all 60 frames of a procedural render at 30 fps. Applying a 1 kHz high-pass filter to the studio clip reduced the lower tone to 0 of 24 matches in the weakest window while the higher tone retained 24. An 800 Hz low-pass filter reversed those scores. Both edits failed the joint check.
 
@@ -293,7 +293,13 @@ The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle t
 
 For two tones in one octave, the verifier converts each registry crossing-rate boundary to Hz using two zero crossings per cycle. At 44.1 kHz the 0.06 boundary splits band 4 at 1323 Hz. The lower interval spans 800–1323 Hz and the upper spans 1323–1600 Hz, with the boundary assigned to the upper interval. The verifier uses the prompt order and ignores synthesis frequencies and binding gain.
 
-A 24 fps AAC test mixed both intervals with the adjacent 400–800 Hz band. All three matched in all 48 frames. Separate 180 Hz wide notch filters centered at 1060, 624 and 1464 Hz each reduced the targeted score and joint score to 0/24 while the other two retained 24/24. At 60 fps the 277 Hz upper interval fell below six frequency bins per frame and the verifier reported unsupported.
+A 24 fps AAC test mixed both intervals with the adjacent 400–800 Hz band. All three matched in all 48 frames. Separate 180 Hz wide notch filters centered at 1060, 624 and 1464 Hz each reduced the targeted score and joint score to 0/24 while the other two retained 24/24.
+
+#### Narrow intervals at higher frame rates
+
+At 60 fps the 277 Hz upper interval spans fewer than six frequency bins in one frame. The verifier now checks energy concentration again over the current and next frame, using the preceding frame at the end. It requires at least six bins across that pair. Isolation and all five acoustic measurements still use only the current frame. The report's `tonalityFrames` gives the span for each layer and the longest span for the mix. If two frames cannot provide the required resolution, verification remains unsupported. A change between adjacent frames can reduce concentration and cost a match.
+
+Two-second 320×192 H.264/AAC renders of Copper Pipe, Low Reed and Silver Whistle matched jointly in all 96, 100 and 120 frames at 48, 50 and 60 fps respectively. At 60 fps only Silver Whistle needed the second frame. Repeating the three notch edits individually reduced the targeted layer and mix to 0/60 each time while the untouched layers retained 60/60. Silencing alternating frames in decoded audio left exactly 30/60 for every layer and failed the strict majority check. A single 60 fps frame and a 120 fps analysis of the same narrow interval remained unsupported.
 
 Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. Two layers with identical octave and crossing-rate bins remain indistinguishable. The test cannot recover arbitrary mixed sources or establish perceived timbre.
 

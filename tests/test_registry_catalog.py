@@ -303,7 +303,7 @@ NEAR_TONES = [TRIO_TONES[0], dict(TONES[0], key="s2.06-3-0-1-1"),
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
-@pytest.mark.parametrize("fps", [24, 30])
+@pytest.mark.parametrize("fps", [24, 30, 60])
 @pytest.mark.parametrize("shared_octave", [False, True])
 def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_octave):
     from src.analysis.verification import verify_output
@@ -324,6 +324,26 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_o
     assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
     bindings = [dict(b, gain=0) for b in reversed(shot.bindings)]
     assert verify_output(path, prompt, 2, bindings=bindings)["status"] == "pass"
+    if shared_octave and fps == 60:
+        from src.analysis.verification import RATE, _audio, _mono_layers, _requirements
+
+        checks = gen.last_verification["checks"]
+        assert [checks[f"sound_layer_{i}"]["observed"]["tonalityFrames"] for i in (1, 2, 3)] == [1, 1, 2]
+        cells = _requirements(prompt, bindings)[0]["mono_mix"]
+        audio = _audio(path)[0][:2*RATE].copy()
+        # Silence every second frame. A two-frame bandpass could leak
+        # the surviving tone into its silent neighbor.
+        audio.reshape(120, -1)[1::2] = 0
+        results = {}
+
+        def record(key, status, observed, expected):
+            results[key] = status, observed
+
+        _mono_layers(path, audio, fps, 120, cells, record)
+        assert not results["sound_mix"][0] and results["sound_layer_3"][1]["matches"] <= 30
+        for rate, count in [(60, 1), (120, 240)]:
+            _mono_layers(path, audio, rate, count, cells, record)
+            assert results["sound_mix"][0] is None
     effects = ["bandreject=f=1060:width_type=h:w=500", "highpass=f=600", "lowpass=f=2100"]
     if shared_octave:
         effects = [f"bandreject=f={freq}:width_type=h:w=180" for freq in (1060, 624, 1464)]
