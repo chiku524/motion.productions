@@ -1158,26 +1158,43 @@ def _collision(paired, frames, check):
     return [i]
 
 
-def _audio(path, *, stereo=False):
+def _audio_channels(path):
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                            "stream=channels", "-of", "csv=p=0", str(path)],
+                           capture_output=True, timeout=10, check=True)
+    return int(probe.stdout.strip())
+
+
+def _audio(path, *, channels=1):
     # Preserve any initial audio offset. Never infer silence from a missing stream.
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
                "-i", str(path), "-map", "0:a:0", "-t", str(MAX_SECONDS + 1),
-               "-af", f"aresample={RATE}:first_pts=0", "-ac", "2" if stereo else "1", "-f", "s16le", "-"]
+               "-af", f"aresample={RATE}:first_pts=0"]
+    if channels == 1:
+        command.extend(["-ac", "1"])
+    command.extend(["-f", "s16le", "-"])
     decoded = subprocess.run(command, capture_output=True, timeout=30, check=True)
-    samples = np.frombuffer(decoded.stdout, dtype="<i2").astype(float)
-    if stereo:
-        samples = samples.reshape(-1, 2)
+    samples = np.frombuffer(decoded.stdout, dtype="<i2")
+    if channels > 1:
+        samples = samples.reshape(-1, channels)
+    else:
+        samples = samples.astype(float)
     if len(samples) < RATE // 100:
         raise ValueError("no audio samples")
     block = RATE // 100
-    blocks = samples[:len(samples) // block * block].reshape(-1, block * (2 if stereo else 1))
-    power = (blocks ** 2).mean(axis=1)
+    blocks = samples[:len(samples) // block * block].reshape(-1, block * channels)
+    # Average energy after squaring each channel, so opposite polarities
+    # cannot cancel. Widen before squaring and bound temporary memory.
+    power = np.concatenate([np.square(blocks[i:i+100], dtype=float).mean(axis=1)
+                            for i in range(0, len(blocks), 100)])
     active = np.flatnonzero(power > max(100**2, power.max() * .01))
     events = np.split(active, np.flatnonzero(np.diff(active) > 5) + 1) if active.size else []
     return samples, [float(e[0]) / 100 for e in events], [float(power[e].sum()) for e in events]
 
 
 def _measured_bins(samples, fps, frames):
+    if samples.ndim == 2:
+        samples = samples.mean(axis=1)
     measured = []
     for i in range(frames):
         x = samples[round(i * RATE / fps):round((i + 1) * RATE / fps)]
@@ -1313,10 +1330,7 @@ def _tonal(power):
 def _mono_layers(path, samples, fps, frames, cells, check):
     """Check distinct tonal intervals in the actual mono delivery."""
     try:
-        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                                "stream=channels", "-of", "csv=p=0", str(path)],
-                               capture_output=True, timeout=10, check=True)
-        channels = int(probe.stdout.strip())
+        channels = _audio_channels(path)
     except (ValueError, OSError, subprocess.SubprocessError):
         check("mono_channels", None)
         return
@@ -1602,21 +1616,36 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                   len(hits) if visible else None, count or "at least one")
             report["contactFrames"] = hits[:12]
     try:
-        samples, onsets, energies = _audio(path, stereo="stereo" in wants)
+        channels = 1
+        if any(wants.get(k) for k in ("silence", "impacts", "quieter", "stereo")):
+            try:
+                channels = _audio_channels(path)
+            except FileNotFoundError:
+                check("audio_channels", None, None, "ffprobe to inspect delivered channels")
+                return finish()
+            if not 1 <= channels <= 8:
+                check("audio_channels", None, channels, "one to eight channels")
+                return finish()
+            report["audioChannels"] = channels
+        samples, onsets, energies = _audio(path, channels=channels)
     except (ValueError, OSError, subprocess.SubprocessError):
         check("audio_decode", False)
         return finish()
     check("audio_duration", abs(len(samples) / RATE - duration) <= max(.05, 1 / fps),
           round(len(samples) / RATE, 3), duration)
-    peak = float(np.abs(samples).max())
     if wants.get("silence"):
-        check("silence", peak <= 1, int(peak), "peak <= 1")
+        peak = max(abs(int(samples.min())), abs(int(samples.max())))
+        check("silence", peak <= 1, peak, "peak <= 1 in every channel")
     if "acoustics" in wants:
         _acoustics(samples, fps, frames, wants["acoustics"], check)
     if "sound_cells" in wants:
         _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
     if "stereo" in wants:
-        _stereo_cells(samples, fps, frames, wants, check)
+        check("stereo_channels", channels == 2, channels, 2)
+        if channels == 2:
+            _stereo_cells(samples, fps, frames, wants, check)
+        else:
+            check("sound_overlap", False, channels, "two delivered channels")
     if "mono_mix" in wants:
         _mono_layers(path, samples, fps, frames, wants["mono_mix"], check)
     if wants.get("impacts") or wants.get("quieter"):

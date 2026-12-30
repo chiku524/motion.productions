@@ -114,6 +114,47 @@ def test_measurements_come_from_media_and_prompt_not_planned_events(delivery):
     assert json.loads(header_value(report)) == report
 
 
+@pytest.mark.parametrize("pan,channels,silent", [
+    ("stereo|c0=0*c0|c1=0*c0", 2, True),
+    ("stereo|c0=c0|c1=-1*c0", 2, False),
+    ("stereo|c0=0*c0|c1=c0", 2, False),
+    ("5.1|LFE=c0", 6, False),
+])
+def test_silence_checks_every_channel(tmp_path, pan, channels, silent):
+    path = tmp_path / "audio.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                    "color=red:size=256x144:rate=24", "-f", "lavfi", "-i", "sine=frequency=120:sample_rate=44100",
+                    "-t", "1", "-af", "pan=" + pan, "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(path)], check=True)
+    report = verify_output(path, "A solid red frame. Silent.", 1)
+    assert report["audioChannels"] == channels
+    assert report["checks"]["audio_duration"]["status"] == "pass"
+    assert report["checks"]["silence"]["status"] == report["status"] == ("pass" if silent else "fail")
+    assert (report["checks"]["silence"]["observed"] <= 1) == silent
+
+
+def test_opposite_polarity_impacts_still_have_energy(delivery, tmp_path):
+    path = tmp_path / "impacts.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(delivery), "-c:v", "copy",
+                    "-af", "pan=stereo|c0=c0|c1=-1*c0", "-c:a", "alac", str(path)], check=True)
+    report = verify_output(path, BRIEF, 2)
+    assert report["status"] == "pass", report
+    assert report["onsetSeconds"] == pytest.approx([.5, 1.5], abs=.01)
+    assert verify_output(path, "A red ball. No audio.", 2)["checks"]["silence"]["status"] == "fail"
+
+
+def test_unknown_channel_count_cannot_certify_silence(delivery, monkeypatch):
+    from src.analysis import verification
+
+    def unavailable(path):
+        raise FileNotFoundError("ffprobe")
+
+    for probe in (unavailable, lambda path: 9):
+        monkeypatch.setattr(verification, "_audio_channels", probe)
+        report = verify_output(delivery, "A red ball. Silent.", 2)
+        assert report["status"] == report["checks"]["audio_channels"]["status"] == "unsupported"
+
+
 @pytest.mark.parametrize("prompt,key", [
     (BRIEF.replace("red", "blue"), "ball_hue_shape"),
     (BRIEF.replace("right", "left"), "direction"),

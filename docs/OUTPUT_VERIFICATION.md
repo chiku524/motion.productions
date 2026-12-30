@@ -35,7 +35,7 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Use a tracking grid with a maximum side of 320 samples and record its stride. Check [solid color and stillness](#solid-color-and-stillness) at full resolution.
 * Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require displacement of at least 10% of frame width for left or right and 10% of frame height for up or down. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
 * For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
-* Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
+* Decode PCM at 44.1 kHz. [Silence and impacts](#silence-and-impacts-across-channels) use every channel of the first audio stream. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Require all five to match together on more than half the frames both overall and in each roughly one-second window. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
 ## Solid color and stillness
@@ -291,6 +291,21 @@ The verifier splits decoded audio at rounded sample offsets for each video frame
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
+## Silence and impacts across channels
+
+Opposite signals in two speakers can cancel when mixed to mono. A surround mix can also lose its low-frequency effects channel during conversion. For silence, impacts and explicit stereo requests, the verifier reads the channel count with ffprobe and preserves those channels when decoding the first audio stream. The report records `audioChannels`. A missing ffprobe or more than eight channels leaves these checks unsupported. Missing audio fails decoding. Alternate audio streams remain outside this check.
+
+Silence requires a peak of at most one signed 16-bit unit across all channels. A one-second H.264 test used a 120 Hz tone. The earlier mono check incorrectly accepted both the opposite-polarity stereo and surround examples below.
+
+| AAC delivery | Previous mono peak | Peak across channels | Silence |
+| --- | --- | --- | --- |
+| Silent stereo | 0 | 0 | Pass |
+| Opposite polarity in left and right | 1 | 4,316 | Fail |
+| Left only | 2,180 | 4,359 | Fail |
+| Only the low-frequency effects channel of 5.1 | 0 | 4,147 | Fail |
+
+For impacts, each 10 ms block uses the mean of squared samples across channels. Opposite-polarity stereo versions of the bouncing-ball fixture encoded with AAC and ALAC both retained onsets at 0.50 and 1.50 seconds. The second impact had 17.3% of the first impact's energy. Both clips passed synchronization and decreasing energy and failed a separate silence request. Averaging across channels can still hide a quiet impact in one channel.
+
 ## Mono tone verification
 
 For a [two- or three-tone mono mix](COMPOSITION.md#two-or-three-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires 60% of interval energy in the two strongest frequency bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
@@ -334,6 +349,8 @@ Two-second 320×192 H.264/AAC renders of Copper Pipe, Low Reed and Silver Whistl
 Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. Two layers with identical octave and crossing-rate bins remain indistinguishable. The test cannot recover arbitrary mixed sources or establish perceived timbre.
 
 ## Stereo sound verification
+
+The `stereo_channels` check requires two delivered channels. A mono or surround stream fails before the verifier scores any left and right registry cells.
 
 The verifier reads [channel assignments](COMPOSITION.md#simultaneous-stereo-sounds) from the original prompt. Registry bindings supply only the five acoustic bins. Decoding at 44.1 kHz preserves the left and right samples. The `sound_left` and `sound_right` checks each require a majority of matching frames in every window. The `sound_overlap` check requires both channels to match in the **same frames** for a majority of each window. Two distinct cells are required, so duplicating one mono signal cannot pass.
 

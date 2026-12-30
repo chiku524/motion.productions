@@ -252,6 +252,7 @@ def test_stereo_registry_layers_are_simultaneous(config, tmp_path, fps):
                         "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
         checks = verify_output(changed, STEREO, 1, bindings=sounds)["checks"]
         assert checks["sound_overlap"]["status"] == "fail", checks
+        assert checks["stereo_channels"]["status"] == ("fail" if name == "mono" else "pass")
         if name == "offset":
             assert checks["sound_left"]["status"] == checks["sound_right"]["status"] == "pass", checks
 
