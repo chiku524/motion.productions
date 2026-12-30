@@ -1,5 +1,79 @@
-"""Find a neutral reflective disk independently of scene layers and planned positions."""
+"""Locate neutral mirror surfaces independently of scene layers and planned positions."""
 import numpy as np
+
+
+def neutral_face(frame, subject):
+    """Find a neutral planar face between two upright edges on the ball's path."""
+    if not subject:
+        return None
+    sx, sy, (_, _, bw, bh) = subject
+    h, w = frame.shape[:2]
+    r = round((bw+bh)/4)
+    y = round(sy*h)
+    if r < 7 or y < r or y+r >= h:
+        return None
+    gray = frame.mean(axis=2)
+    band = gray[y-r//2:y+r//2]
+    edges = np.count_nonzero(abs(np.diff(band, axis=1)) >= 9, axis=0)
+    columns = np.flatnonzero(edges >= .6*r) + 1
+    columns = columns[abs(columns - sx*w) > 1.5*r]
+    if len(columns) > 32:
+        return None
+    candidates = []
+    for left in columns:
+        for right in columns:
+            if not 1.6*r <= right-left <= 2.4*r:
+                continue
+            face = frame[y-r//3:y+r//3, left+1:right-1]
+            if np.median(np.ptp(face, axis=2)) > 24 or face.mean(axis=2).std() > 10:
+                continue
+            # A second, brighter plane must meet the front at a roof edge.
+            top = gray[y-r:y, left+1:right-1].max(axis=0)
+            if np.median(top) < face.mean()+18:
+                continue
+            candidates.append((edges[left-1]+edges[right-1], int(left), int(right), y, r))
+    return max(candidates)[1:] if candidates else None
+
+
+def face_sample(pixels, face):
+    """Separate the passing disk from color visible on the upper mirror face."""
+    if face is None:
+        return None, None
+    left, right, y0, r = face
+    x, y = pixels
+    # The lower arc stays clear of the reflected image on the tilted plane.
+    lower = x[(y >= y0+.35*r) & (y < y0+.8*r)]
+    if len(lower) < .35*r*r:
+        return None, None
+    cx = float(np.median(lower))
+    distance = np.hypot(x-cx, y-y0)
+    if np.count_nonzero(distance <= r) < .72*np.pi*r*r:
+        return None, None
+    reflected = (distance > 1.15*r) & (x >= left) & (x < right) & (y >= y0-r) & (y < y0+.35*r)
+    center = float(x[reflected].mean()) if reflected.sum() >= .06*r*r else None
+    return cx, center
+
+
+def check_face_pass(samples, face, end_face, check):
+    if len(samples) < 20:
+        check("mirror_face", None)
+        return
+    stable = face and end_face and np.max(np.abs(np.subtract(face, end_face))) <= .3*face[3]
+    check("mirror_face", bool(stable))
+    if not stable:
+        return
+    left, right, _, r = face
+    centers = [x for x, _ in samples if x is not None]
+    full = len(centers) == len(samples)
+    crossing = (full and centers[0] < left-r and centers[-1] > right+r
+                and np.min(np.diff(centers)) >= -.15*r and np.max(np.diff(centers)) < r
+                and min(abs(x-(left+right)/2) for x in centers) < .5*r)
+    check("foreground_pass", crossing, len(centers), "continuous left-to-right disk across the mirror")
+    reflected = [u for x, u in samples if u is not None and .45*r < x-u < 3*r]
+    advance = (reflected[-1]-reflected[0])/r if reflected else 0.
+    check("moving_reflection", len(reflected) >= max(3, .08*len(samples)) and advance > .55,
+          {"frames": len(reflected), "travelRadii": round(advance, 3)},
+          "trailing color moves > 0.55 radii across the mirror in >= 8% of frames")
 
 
 def neutral_disk(frame, subject, last, *, box=False):

@@ -76,10 +76,9 @@ def prepare(plan):
             }
     if len(layers) > 1 and recipe["surfaces"]:
         recipe.update(material="ceramic", metalness=.02, roughness=float(override[1]) if override else .29)
-    spheres = [layer["id"] for layer in layers if layer["kind"] == "circle"]
     recipe["reflectors"] = [
-        uid for uid in spheres if len(layers) > 1
-        and recipe["surfaces"].get(uid, recipe)["roughness"] < .28
+        layer["id"] for layer in layers if len(layers) > 1
+        and recipe["surfaces"].get(layer["id"], recipe)["roughness"] < .28
     ]
     for key, match in (("roughness", override), ("material", material), ("keySide", light)):
         if match and (key != "material" or not recipe["surfaces"]):
@@ -135,7 +134,7 @@ def _geometry(u, v, kind, radius):
         rr = u*u + v*v
         z = np.sqrt(np.maximum(0., 1 - rr))
         alpha = np.clip((1 - np.sqrt(rr)) * radius + .5, 0., 1.)
-        return u + np.zeros_like(z), v + np.zeros_like(z), z, alpha
+        return u + np.zeros_like(z), v + np.zeros_like(z), z, alpha, z
     near, far = [], []
     for ax, ay, az in _BOX_AXES:
         center = -(u * ax + v * ay) / az
@@ -147,7 +146,7 @@ def _geometry(u, v, kind, radius):
     weights = np.exp(-np.minimum((np.array(far) - depth) * 12, 60))
     weights /= np.maximum(1e-6, np.sqrt((weights**2).sum(0)))
     normals = np.einsum("ijk,il->jkl", weights, _BOX_AXES * np.sign(_BOX_AXES[:, 2:]))
-    return normals[..., 0], normals[..., 1], normals[..., 2], alpha
+    return normals[..., 0], normals[..., 1], normals[..., 2], alpha, depth
 
 
 def _box_hit(offset, ray, radius):
@@ -171,15 +170,14 @@ def _box_hit(offset, ray, radius):
     return near, far, face.astype(np.int8)
 
 
-def _reflected_objects(normals, ray, neighbors, light, key, rough, environment):
+def _reflected_objects(origin, ray, neighbors, light, key, rough, environment):
     """Trace one specular bounce in camera space, in units of the source radius."""
-    nx, ny, nz = normals
+    px, py, pz = np.broadcast_arrays(*origin)
     rx, ry, rz = ray
-    nearest = np.full_like(nz, np.inf)
+    nearest = np.full_like(pz, np.inf)
     radiance = np.repeat(environment[..., None], 3, axis=-1)
     for kind, x, y, z, radius, albedo, opacity in neighbors:
-        # The primary hit on the unit sphere is also its normal.
-        dx, dy, dz = x - nx, y - ny, z - nz
+        dx, dy, dz = x - px, y - py, z - pz
         if kind == "rect":
             distance, far, face = _box_hit((dx, dy, dz), ray, radius)
             valid = far > distance
@@ -188,7 +186,7 @@ def _reflected_objects(normals, ray, neighbors, light, key, rough, environment):
             discriminant = radius**2 - (dx*dx + dy*dy + dz*dz - along*along)
             distance = along - np.sqrt(np.maximum(0., discriminant))
             valid = discriminant > 0
-        hit = (nz > 0) & valid & (distance > 1e-4) & (distance < nearest)
+        hit = valid & (distance > 1e-4) & (distance < nearest)
         if not hit.any():
             continue
         t = distance[hit]
@@ -212,7 +210,7 @@ def _reflected_objects(normals, ray, neighbors, light, key, rough, environment):
     return radiance
 
 
-def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors=()):
+def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin):
     """GGX key light, broad sky and ground fill, and reflected area lights."""
     rough = max(.06, recipe["roughness"])
     metal = recipe["metalness"]
@@ -242,7 +240,7 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors=()):
     strip = np.exp(-((rx + side*.76)**2 / (.002 + blur**2) + (ry - .32)**2 * 3))
     env = (.045 + .31 * (ry+1) + (panel * 3.1 + strip * 1.85) * (1-rough)**2)
     fresnel = f0 + (1-f0) * (1 - nv[..., None])**5
-    incoming = (_reflected_objects((nx, ny, nz), (rx, ry, rz), neighbors, light, key, rough, env)
+    incoming = (_reflected_objects(origin, (rx, ry, rz), neighbors, light, key, rough, env)
                 if neighbors else env[..., None])
     result += incoming * fresnel * np.clip(2.1 * (ny + 1.03), .04, 1.)[..., None]
     # Surface texture rotates with the object rather than flickering with frame time.
@@ -277,21 +275,22 @@ def render_studio(spec, t, width, height, seed):
             continue
         u = (np.arange(left, right, dtype=np.float32)[None, :] - x) / radius
         v = (y - np.arange(top, bottom, dtype=np.float32)[:, None]) / radius
-        nx, ny, nz, alpha = _geometry(u, v, layer["kind"], radius)
+        nx, ny, nz, alpha, surface_z = _geometry(u, v, layer["kind"], radius)
         phase = (x - (layer["keyframes"][0]["x"] + shift) * width) / radius
         finish = {**recipe, **recipe["surfaces"].get(layer["id"], {})}
         neighbors = []
         if layer["id"] in recipe.get("reflectors", ()):
+            own_extent = radius * np.abs(_BOX_AXES[:, 2]).sum() if layer["kind"] == "rect" else radius
             for other, ox, oy, size, tint, visibility in objects:
                 if other is layer or visibility <= 0 or size <= 0:
                     continue
                 # The authored layer order gives relative depth. Separate adjacent
                 # planes by their combined depth, including the rotated box extent.
                 extent = size * np.abs(_BOX_AXES[:, 2]).sum() if other["kind"] == "rect" else size
-                depth = (other.get("z", 1) - layer.get("z", 1)) * (extent + radius)
+                depth = (other.get("z", 1) - layer.get("z", 1)) * (extent + own_extent)
                 neighbors.append((other["kind"], (ox-x)/radius, (y-oy)/radius, depth/radius,
                                   size/radius, tint, visibility))
-        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase, neighbors)
+        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase, neighbors, (u, v, surface_z))
         area = frame[top:bottom, left:right]
         area += (surface - area) * (opacity * alpha[..., None])
     # Compress highlights in linear light, followed by display gamma.

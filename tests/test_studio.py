@@ -118,6 +118,29 @@ def test_reflected_box_corner_extends_beyond_an_inscribed_sphere():
         assert (rgb[0, 0, 0] > .02) == (kind == "rect")
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+def test_box_mirror_has_independently_measured_moving_image(config, tmp_path):
+    config["output"].update(width=768, height=432, fps=12)
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = "A Bright Ember ball passes in front of a mirror white cube. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.preview()["studio"]["reflectors"] == ["actor1"]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "face.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report["checks"]
+    assert report["checks"]["moving_reflection"]["observed"]["frames"] >= 3
+    assert verify_output(path, prompt.replace("Bright Ember", "blue"), 2)["status"] == "fail"
+    # Keep the exact same mirror material, geometry, lighting and motion.
+    # Disable only secondary object rays and score the resulting encoded file.
+    plan = gen.prepare(prompt, 2, seed=42)
+    plan.spec.instance["studio"]["reflectors"] = []
+    generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "empty.mp4")
+    checks = gen.last_verification["checks"]
+    assert checks["foreground_pass"]["status"] == "pass", checks
+    assert checks["moving_reflection"]["status"] == "fail", checks
+
+
 def test_matte_and_numeric_surface_controls(config):
     for finish in ("matte", "mirror"):
         plan = compile_scene_plan(f"A red ball orbits a {finish} white ball.", 2, config=config, seed=42)

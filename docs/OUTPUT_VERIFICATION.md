@@ -165,6 +165,14 @@ When a ball passes in front of a box, the corners can stay visible throughout. U
 
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
 
+## Mirror box pass
+
+Try “A red ball passes in front of a mirror white cube. Fixed camera.” in the analytic studio. The verifier locates a neutral face between upright edges with a brighter plane above it. The face must remain in approximately the same position at both endpoints. It follows the saturated ball's lower arc during the crossing and looks for additional matching hue inside the face beyond the disk.
+
+The trailing patch must appear in at least three frames and 8% of the clip, and advance by more than 0.55 ball radii. In a two-second 720p delivery the Bright Ember ball was tracked in all 48 frames. Its reflection appeared in 11 frames and traveled 1.645 radii. A separate 768×432 regression removes just the reflected object rays. The decoded foreground pass still succeeds and the reflection check fails.
+
+This check assumes an isolated left-to-right pass, comparable object sizes, a stationary neutral mirror and the studio's usual face orientation. Allow at least 20 frames. It cannot distinguish every moving colored mark from a reflection or certify physically exact light transport.
+
 ## Continuity across window boundaries
 
 For named sounds, precipitation, skylines and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.

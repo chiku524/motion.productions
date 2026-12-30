@@ -14,7 +14,7 @@ import numpy as np
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, sound_v2_bins
-from .reflection import aligned_reflection, neutral_disk
+from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import lit_skyline
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
@@ -282,14 +282,20 @@ def _requirements(prompt, bindings):
                 wants["directions"] = [tracks["dir1"], tracks["dir2"]]
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
+    face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
-    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit, wants.get("beats"))) > 1:
+    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit, face_pass, wants.get("beats"))) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
         wants.pop("paths", None)
+    elif face_pass:
+        if np.ptp(terms[face_pass[1]]) >= 32:
+            wants["face_pass"] = [terms[face_pass[1]]]
+        else:
+            unsupported.append("indistinct_subjects")
     elif orbit:
         colors = [terms[orbit["hue1"]], terms[orbit["hue2"]]]
         boxes = _pair_boxes(orbit)
@@ -621,7 +627,8 @@ def _video(path, wants):
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
     hues = []
-    colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit") if k in wants), [])
+    colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
+    face = None
     for color in colors:
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
@@ -682,7 +689,16 @@ def _video(path, wants):
                         last_disk = disk
                     pair.append(disk)
                 pair_boxes = [p[2] for p in pair if p]
-                if wants.get("crossing"):
+                if wants.get("face_pass"):
+                    if not frames:
+                        face = neutral_face(frame, pair[0])
+                    sample = face_sample(pixels[0], face)
+                    paired.append((sample, face))
+                    if face and sample[0] is not None:
+                        left, right, y0, r = face
+                        pair_boxes = [(left-r, y0-2*r, right-left+r, 4*r),
+                                      (round(sample[0])-r, y0-r, 2*r, 2*r)]
+                elif wants.get("crossing"):
                     paired.append((pair, [len(x) for x, _ in pixels]))
                 elif wants.get("paths"):
                     # Preserve the other track if one subject is obscured.
@@ -706,6 +722,8 @@ def _video(path, wants):
         reader.close()
     if not frames:
         raise ValueError("no frames")
+    if wants.get("face_pass"):
+        paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs
 
 
@@ -1214,6 +1232,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []
+    if wants.get("face_pass"):
+        check_face_pass([sample for sample, _ in paired], paired[0][1], paired[-1][1], check)
     if wants.get("orbit"):
         _orbit(paired, frames, wants, check)
     if wants.get("crossing"):
