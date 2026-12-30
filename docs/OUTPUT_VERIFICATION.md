@@ -155,7 +155,9 @@ For “A red ball orbits a mirror white ball once clockwise”, the verifier est
 
 In a 720p test with a Bright Ember cube, the reflected hue aligned in all 48 frames. Excluding the reflection from the outer track reduced measured radius variation from 0.057 to 0.025 in normalized coordinates. The cube traveled 0.979 clockwise turns before the unsampled endpoint. Tests reject a frozen reflection, an incorrect outer shape and a matte sphere. The check measures hue and movement inside a spherical mirror. It cannot establish the detailed geometry of a reflected image.
 
-The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320×192. The regression tests reject a matte surface and a frozen reflection even when the outer ball completes its turn. This check assumes a visible saturated subject and an isolated stationary white mirror sphere of comparable size. Small disks, heavy compression and colored lighting can cause missed detections. It cannot certify a material's physical properties. Desktop procedural probes skip this studio-specific case.
+The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320×192. The regression tests reject a matte surface and a frozen reflection even when the outer ball completes its turn. This check assumes a visible saturated subject and an isolated stationary white mirror sphere of comparable size. Small disks, heavy compression and colored lighting can cause missed detections. It cannot certify a material's physical properties.
+
+At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
 ## Depth order during a pass
 

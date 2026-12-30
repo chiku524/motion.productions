@@ -53,7 +53,7 @@ For timed paths, the worker scales the reconstructed arrival times to the neares
 
 ## Group probes
 
-The balanced worker shares its existing slot between setting checks, single-subject tests and five kinds of failed group checks. When a pair includes a box, two flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
+The balanced worker shares its existing slot between setting checks, single-subject tests and failed group checks. When a pair includes a box, shape flags preserve the requested shapes in action order. Earlier queue entries still select two balls. Collision probes remain limited to balls.
 
 * For sequential or simultaneous motion, preserve the two primitive colors, travel directions and timing relationship. Scale explicit handoffs to the nearest frame of a 48-frame probe. Skip timings that leave either beat under three frames.
 * For three to six named moves, preserve the colors and shapes of up to six subjects in declaration order. Retain each move's actor index, direction and beat so concurrent actions stay together. Scale every cut to the nearest probe frame. Skip any sequence with less than three frames per beat. The probe substitutes local names for the original labels. A hit requires every direction report, timing, visibility and any requested concurrent travel to pass.
@@ -62,7 +62,13 @@ The balanced worker shares its existing slot between setting checks, single-subj
 * For collisions, check contact and motion transfer. When requested, verify that the audio impact aligns with the observed contact.
 * For orbits, recreate the requested turn count and direction around a stationary center. Check center drift, radius variation and angular travel on the decoded file.
 
-The worker builds a new procedural test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Camera placement, setting, material, unrelated text and engine-specific characteristics are outside its scope. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
+The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
+
+### Mirror probes
+
+For a failed orbit around a white mirror sphere or a ball crossing a white mirror box, the worker uses the analytic studio in the same two-second slot. It disables resolution upgrades and requires an active reflector in both the original and probe plans. Other groups use the procedural renderer.
+
+The decoded clip must show a fixed background and a moving reflection along with the orbit measurements or the box face and foreground pass. At 256×144 and 24 fps, the red ball and red cube orbits matched the reflection in 42 and 48 frames respectively out of 48. The box pass showed the reflection in 11 frames over 1.65 ball radii. These offline fixtures cover isolated subjects under studio lighting. Desktop delivery rates remain unmeasured.
 
 In an offline test a studio clip showing a red ball behind a blue ball failed a request for the opposite order. The small probe passed and the outcome stayed pending. A subsequent matching studio render showed full cover at frame 24, retained at least 98.9% of the foreground hue area and closed the case as a pass.
 

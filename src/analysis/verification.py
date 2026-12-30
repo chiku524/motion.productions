@@ -676,6 +676,12 @@ def _video(path, wants):
                     x, y = pixels[0]
                     outer = (x-left-size/2)**2 + (y-top-size/2)**2 > (size/2)**2
                     pixels[0] = x[outer], y[outer]
+                    # Compression can leave disconnected colored specks just
+                    # beyond the rim. Keep the outer silhouette intact.
+                    if outer.sum() >= 16:
+                        main = _dominant_component(*pixels[0])
+                        if main is not None and len(main[0]) >= .95 * outer.sum():
+                            pixels[0] = main
                 # Depth checks need unmodified area counts for partial silhouettes.
                 contrast = wants.get("tracks") or wants.get("paths") or (wants.get("orbit") and not wants.get("mirror"))
                 locate = _subject_patch if contrast else _patch

@@ -281,6 +281,49 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("prompt,kind", [
+    ("A Private Ember ball passes in front of a mirror white cube.", "face_pass"),
+    ("A red cube orbits a mirror white ball once counterclockwise.", "mirror_orbit"),
+    ("A red ball orbits a mirror white ball once clockwise.", "mirror_orbit"),
+])
+def test_mirror_probe_requires_decoded_motion(monkeypatch, prompt, kind):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+    plan = compile_scene_plan(prompt, 2, config=cfg, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"moving_reflection": {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == kind and "private" not in row["target"].lower()
+    if kind == "face_pass":
+        assert fields["colors"] == ["#f03012"]
+    elif "cube" in prompt:
+        assert fields["boxes"][0] and fields["rotation"] == "counterclockwise"
+    required = feedback._GROUP_CHECKS[kind] | {"fixed_background"}
+    for missing in ("moving_reflection", "fixed_background"):
+        checks = {k: {"status": "pass"} for k in required - {missing}}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+    feedback.capture(prompt, plan, {"status": "pass", "checks": {"moving_reflection": {"status": "pass"}}})
+    assert feedback.delivery_outcomes()[0]["passed"] == 1
+
+
+def test_mirror_probe_skips_fallback_and_rough_surface():
+    from src.creation.plan import compile_scene_plan
+
+    prompt = "A red ball orbits a mirror white ball."
+    record(prompt, "moving_reflection")
+    prompt += " Roughness 0.7."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}})
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"moving_reflection": {"status": "fail"}}})
+    assert feedback.priorities() == []
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A Private Ocean ball moves right while a red ball moves left.", "motion_timing", [

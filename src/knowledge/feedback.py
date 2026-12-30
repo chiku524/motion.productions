@@ -50,12 +50,15 @@ def _fingerprint(prompt):
 
 
 _GROUP_CHECKS = {
+    "face_pass": {"mirror_face", "foreground_pass", "moving_reflection"},
     "orbit": {"two_subjects", "orbit_center", "orbit_radius", "orbit_turns", "orbit_direction"},
     "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
     "paths": {"two_subjects", "waypoints_1", "waypoints_2"},
     "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
 }
+_GROUP_CHECKS["mirror_orbit"] = _GROUP_CHECKS["orbit"] | {"moving_reflection"}
+_STUDIO_PROBES = {"mirror_orbit", "face_pass"}
 
 
 def _group_checks(kind, count, windows=()):
@@ -95,11 +98,14 @@ def _probe_route(route, duration, start, end):
 def _group_target(wants, failed, duration):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
-    if not kind or wants.get("mirror"):
+    if not kind:
         return None
-    if not failed & _group_checks(kind, len(wants[kind]), wants.get("windows", ())):
+    colors = wants[kind]
+    if kind == "orbit" and wants.get("mirror"):
+        kind = "mirror_orbit"
+    if not failed & _group_checks(kind, len(colors), wants.get("windows", ())):
         return None
-    fields = {"group": kind, "colors": [_probe_color(c) for c in wants[kind]]}
+    fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
     if any(wants.get("pair_boxes", ())):
         fields["boxes"] = wants["pair_boxes"]
     if kind == "tracks" and "beats" in wants:
@@ -130,11 +136,11 @@ def _group_target(wants, failed, duration):
             if not 3 <= frame <= 45:
                 return None
             fields["frame"] = round(frame)
-    elif kind == "orbit":
+    elif kind in ("orbit", "mirror_orbit"):
         fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
     elif kind == "crossing":
         fields["front"] = wants["front"]
-    else:
+    elif kind == "collision":
         fields["impact"] = bool(wants.get("impacts") or wants.get("quieter"))
     return json.dumps(fields, sort_keys=True)
 
@@ -176,6 +182,10 @@ def _targets(prompt, plan, report):
             yield "semantic", json.dumps(["setting", weather])
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     group = _group_target(wants, failed, plan.duration)
+    if group and (wants.get("mirror") or wants.get("face_pass")):
+        studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
+        if not studio or not studio.get("reflectors"):
+            group = None
     if group:
         yield "balanced", group
     elif "waypoints" in failed and "path" in wants and "rgb" in wants:
@@ -397,6 +407,11 @@ def _probe_prompt(fields):
         return prompt
     colors = fields["colors"]
     shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
+    if kind == "face_pass":
+        return f"A {colors[0]} ball passes in front of a mirror white cube. Fixed camera."
+    if kind == "mirror_orbit":
+        return (f"A {colors[0]} {shapes[0]} orbits a mirror white ball "
+                f"{fields['turns']} times {fields['rotation']}. Fixed camera.")
     if kind == "tracks" and "beats" in fields:
         names = ("Pip", "Dot", "Kit", "Sam", "Max", "Zoe")
         actors = [f'{color} {shape} named "{name}"' for color, shape, name in zip(colors, shapes, names)]
@@ -452,6 +467,8 @@ def _probe_hit(fields, result):
     if kind is None:
         return True
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()))
+    if kind in _STUDIO_PROBES:
+        required = required | {"fixed_background"}
     if kind == "collision" and not fields["impact"]:
         required = required - {"audible_impacts", "impact_sync"}
     return all(checks.get(name, {}).get("status") == "pass" for name in required)
@@ -475,13 +492,19 @@ def balanced_probe(cycle):
             cfg = {"generation_mode": "production", "feedback_probe": True,
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
                    "render": {"engine": "procedural"}}
+            studio = fields.get("group") in _STUDIO_PROBES
+            if studio:
+                cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
             for color in fields.get("colors", []):
                 if color.startswith("#"):
                     r, g, b = bytes.fromhex(color[1:])
                     cfg.setdefault("registry_mappings", []).append(
                         dict(domain="color", key="probe-" + color[1:], r=r, g=g, b=b))
             generator = ProceduralVideoGenerator(config=cfg)
-            generator.prepare(prompt, 2, seed=cycle)
+            plan = generator.prepare(prompt, 2, seed=cycle)
+            if studio and not (plan.spec.instance.get("studio") or {}).get("reflectors"):
+                finish("balanced", target, False)
+                return
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
