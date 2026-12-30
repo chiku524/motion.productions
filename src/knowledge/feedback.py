@@ -181,9 +181,12 @@ def _targets(prompt, plan, report):
         if weather_miss:
             yield "semantic", json.dumps(["setting", weather])
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
+    studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
+    if studio and "light_side" in failed and "light_side" in wants and "rgb" in wants:
+        yield "balanced", json.dumps({"light_side": wants["light_side"],
+                                      "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
     group = _group_target(wants, failed, plan.duration)
     if group and (wants.get("mirror") or wants.get("face_pass")):
-        studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
         if not studio or not studio.get("reflectors"):
             group = None
     if group:
@@ -384,6 +387,8 @@ def _route_prompt(fields):
 
 
 def _probe_prompt(fields):
+    if "light_side" in fields:
+        return f"A {fields['colors'][0]} ball. Light from the {fields['light_side']}. Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
     if fields.get("skyline"):
@@ -451,6 +456,9 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "light_side" in fields:
+        return all(checks.get(k, {}).get("status") == "pass"
+                   for k in ("ball_hue_shape", "light_side", "fixed_background"))
     for setting in ("starfield", "skyline"):
         if fields.get(setting):
             return all(checks.get(k, {}).get("status") == "pass" for k in (setting, "fixed_background"))
@@ -492,8 +500,8 @@ def balanced_probe(cycle):
             cfg = {"generation_mode": "production", "feedback_probe": True,
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
                    "render": {"engine": "procedural"}}
-            studio = fields.get("group") in _STUDIO_PROBES
-            if studio:
+            mirror = fields.get("group") in _STUDIO_PROBES
+            if mirror or "light_side" in fields:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
             for color in fields.get("colors", []):
                 if color.startswith("#"):
@@ -502,7 +510,8 @@ def balanced_probe(cycle):
                         dict(domain="color", key="probe-" + color[1:], r=r, g=g, b=b))
             generator = ProceduralVideoGenerator(config=cfg)
             plan = generator.prepare(prompt, 2, seed=cycle)
-            if studio and not (plan.spec.instance.get("studio") or {}).get("reflectors"):
+            studio = plan.spec.instance.get("studio") or {}
+            if (mirror and not studio.get("reflectors")) or ("light_side" in fields and not studio):
                 finish("balanced", target, False)
                 return
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")

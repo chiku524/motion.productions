@@ -42,6 +42,41 @@ def test_lighting_moves_the_highlight_without_moving_the_subject(config):
     assert peaks[0] < 19 < peaks[1]
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+def test_decoded_light_direction_across_second_boundary(config, tmp_path):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = "A Bright Ember ball. Light from the right. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "key.mp4")
+    assert generator.last_verification["status"] == "pass"
+    assert generator.last_verification["checks"]["light_side"]["observed"]["medianRightMinusLeft"] >= 12
+    reversed_light = verify_output(path, prompt.replace("the right", "the left"), 2, bindings=plan.bindings)
+    assert reversed_light["checks"]["light_side"]["status"] == "fail"
+
+    # Four wrong frames in each second pass the aligned windows. The
+    # moving one-second check must catch all eight in the same window.
+    frames = np.asarray(io.mimread(path, format="ffmpeg"))
+    frames[20:28, 64:128, 128:192] = frames[20:28, 64:128, 128:192][:, :, ::-1].copy()
+    altered = tmp_path / "flipped.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "320x192", "-framerate", "24", "-i", "-", "-i", str(path),
+                    "-map", "0:v", "-map", "1:a", "-c:v", "libx264rgb", "-crf", "0",
+                    "-c:a", "copy", str(altered)], input=frames.tobytes(), check=True)
+    checks = verify_output(altered, prompt, 2, bindings=plan.bindings)["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {"light_side"}
+    assert checks["light_side"]["status"] == "fail"
+    assert checks["light_side"]["observed"]["matches"] == 16
+
+
+def test_flat_or_tiny_disk_has_no_light_evidence():
+    from src.analysis.verification import _light_contrast
+
+    uniform = np.full((24, 24, 3), (32, 120, 160), dtype=np.int16)
+    assert _light_contrast(uniform, (0, 0, 24, 24)) == 0
+    assert _light_contrast(uniform, (0, 0, 12, 12)) is None
+
+
 def test_named_colors_materials_and_motion(config):
     config["registry_mappings"] = [{"domain": "color", "key": "berry", "name": "Rose Mist",
                                     "r": 208, "g": 45, "b": 93}]

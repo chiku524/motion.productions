@@ -143,6 +143,16 @@ The box check requires a compact silhouette with colored corners and coverage be
 
 A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
 
+## Light direction on a sphere
+
+“A Bright Ember ball moves right. Light from the left. Fixed camera.”
+
+For a single saturated ball, `light_side` compares the brightest RGB channel at mirrored points inside the tracked silhouette. It uses the median difference to reduce the influence of highlights and excludes the rim. The requested side must be brighter by at least 12 on the 0–255 scale in at least 80% of frames in every [window](#continuity-across-window-boundaries). The report gives the weakest window and the clip median, with positive values for a brighter right side. Tracking gaps or a diameter below 16 sampled pixels leave the light check unsupported.
+
+In a two-second 1280×720 H.264 test, Bright Ember (240, 48, 18) moved right by 68.5% of frame width. The verifier tracked all 48 frames and measured a median difference of −33. The weakest window matched 24 of 24 frames. A separate regression reversed the sphere shading for frames 20–27 at 24 fps. Each aligned second still matched 20 frames, but the sliding window found only 16 of 24 and failed the clip.
+
+This measures visible shading. A painted gradient can mimic a light source. The check cannot establish light position in 3D, warmth, softness or material properties. Boxes and multiple subjects need separate surface measurements.
+
 ## Orbital motion
 
 Track both distinct hues and requested silhouettes in every decoded frame. Measure the angle of the moving subject around the stationary subject using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.

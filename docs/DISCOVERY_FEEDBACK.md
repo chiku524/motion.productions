@@ -64,6 +64,10 @@ The balanced worker shares its existing slot between setting checks, single-subj
 
 The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
+### Light direction probes
+
+A failed [light direction check](OUTPUT_VERIFICATION.md#light-direction-on-a-sphere) in the analytic studio puts the ball color and requested side into the existing balanced queue. The probe isolates lighting with a stationary ball and a fixed camera at 256×144. It requires the studio backend and passing shape, light direction and background checks. A local two-second test with Bright Ember measured −31 for left lighting and +34 for right lighting. Motion and material details remain outside this probe.
+
 ### Mirror probes
 
 For a failed orbit around a white mirror sphere or a ball crossing a white mirror box, the worker uses the analytic studio in the same two-second slot. It disables resolution upgrades and requires an active reflector in both the original and probe plans. Other groups use the procedural renderer.

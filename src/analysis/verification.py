@@ -355,6 +355,10 @@ def _requirements(prompt, bindings):
         wants["ball"] = True
     elif take(r"box|cube|square|block"):
         wants["box"] = True
+    if wants.get("ball"):
+        light = take(r"light(?:ing)? from (?:the )?(left|right)")
+        if light:
+            wants["light_side"] = light[1]
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
@@ -620,12 +624,25 @@ def _background(frame, first, boxes):
     return float(np.abs(frame - first)[keep].mean())
 
 
+def _light_contrast(frame, box):
+    """Median right-minus-left brightness at mirrored points inside the disk."""
+    left, top, width, height = box
+    if min(width, height) < 16:
+        return None
+    # Stay inside the silhouette. Use the brightest channel to retain
+    # shading on saturated blue and red surfaces. Ignore isolated glints.
+    crop = frame[top + height//5:top + 3*height//5, left:left + width].max(axis=2)
+    inner = slice(width//6, 2*width//5)
+    return float(np.median(np.subtract(crop[:, ::-1][:, inner], crop[:, inner], dtype=np.int16)))
+
+
 def _video(path, wants):
     reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
+    contrast_samples = []
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -665,6 +682,8 @@ def _video(path, wants):
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
+            if wants.get("light_side"):
+                contrast_samples.append(_light_contrast(frame, box) if box else None)
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
@@ -730,7 +749,7 @@ def _video(path, wants):
         raise ValueError("no frames")
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
-    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs
+    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, contrast_samples
 
 
 def _crossing(paired, front, check, boxes):
@@ -1199,7 +1218,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     for reason in unsupported:
         check(reason, None)
     try:
-        frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs = _video(path, wants)
+        (frames, fps, centers, coverage, change, drift, track, step, paired,
+         setting_pairs, contrast_samples) = _video(path, wants)
     except (ValueError, RuntimeError, OSError, StopIteration):
         check("video_decode", False)
         return finish()
@@ -1260,6 +1280,17 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+        if "light_side" in wants:
+            side = wants["light_side"]
+            sign = 1 if side == "right" else -1
+            if visible and None not in contrast_samples:
+                start, matches, size = _weakest_window([sign*c >= 12 for c in contrast_samples], fps, frames)
+                check("light_side", matches >= .8*size,
+                      {"startFrame": start, "matches": matches, "frames": size,
+                       "medianRightMinusLeft": float(np.median(contrast_samples))},
+                      f"{side} brighter by >= 12 in >= 80% of each window")
+            else:
+                check("light_side", None)
         if visible:
             hits = _contacts(centers)
         if "path" in wants:
