@@ -619,6 +619,28 @@ def test_connected_texture_requires_a_supported_center_and_unique_core():
             assert _thick_subject(frame, *np.nonzero(mask)[::-1], box) is None
 
 
+@pytest.mark.parametrize("box", [True, False])
+def test_saturation_fallback_requires_a_single_filled_silhouette(box):
+    from src.analysis.verification import _hue_pixels, _saturated_subject
+
+    y, x = np.indices((144, 256))
+    hue = np.array([0., .5, 1.])
+    distance = np.maximum(abs(x-128), abs(y-72)) if box else np.hypot(x-128, y-72)
+    shape = distance < 18
+    hollow = shape & (distance > 9)
+    pair = shape | np.roll(shape, 70, axis=1)
+    for pattern in (shape, hollow, pair, distance < 6):
+        frame = np.full((144, 256, 3), [105, 118, 131], dtype=np.int16)
+        frame[pattern] = (32, 50, 68)
+        pixels = _hue_pixels(frame, hue)
+        result = _saturated_subject(frame, pixels, box)
+        assert bool(result) == (pattern is shape)
+        assert _saturated_subject(frame, pixels, not box) is None
+    # An isolated patch of stronger color must not carry a faint silhouette.
+    frame[shape] = (108, 126, 144)
+    assert _saturated_subject(frame, _hue_pixels(frame, hue), box) is None
+
+
 def test_small_saturated_box_against_a_similarly_tinted_landscape():
     from src.analysis.verification import _single_subject
 

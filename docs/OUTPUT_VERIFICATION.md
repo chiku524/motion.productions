@@ -318,9 +318,15 @@ The `shadow_softness` check looks beside a single tracked ball or box, opposite 
 
 At least 80% of frames must match in each roughly one-second window. A moving Bright Ember cube under warm left lighting at 1280×720 and 24 fps measured 0.1542 for hard and 0.2529 for soft. Both weakest windows matched 24 of 24 frames. The separate light direction and cast checks passed in both clips.
 
-With Bright Ember and Deep Ocean Blue, two shapes, two sides and both shadow requests, all 32 two-second clips passed across 320×192 and 256×144. At 320×192, all 32 additional clips combining warm or cool lighting with hard or soft shadows also passed. All 64 swapped softness requests failed. At 256×144, 29 of the 32 combined clips passed. The tracker missed one to four frames on three moving Deep Ocean Blue subjects, leaving shadow width unsupported.
+With Bright Ember and Deep Ocean Blue, two shapes, two sides and both shadow requests, all 32 two-second clips passed across 320×192 and 256×144. At 320×192, all 32 additional clips combining warm or cool lighting with hard or soft shadows also passed. All 64 swapped softness requests failed. At 256×144 with seed 8, 29 of the 32 combined clips initially passed. The tracker missed one to four frames on three moving Deep Ocean Blue subjects, leaving shadow width unsupported.
 
 This measures the apparent width of a shadow on the studio floor. A dark stripe can imitate it. The thresholds do not establish physical emitter size or model arbitrary surface angles, multiple lights or airborne objects.
+
+### Dark subjects on tinted backgrounds
+
+A cool backdrop can share a blue subject's hue. If the usual single-subject tracker finds no shape, the verifier divides each hue-matched pixel's RGB spread by its brightest channel. A dark object can retain a strong color even when the absolute spread is small. At saturation cutoffs of 22% and 30%, both masks must show the requested shape with similar centers. The stronger mask must retain at least 70% of the area and fill most of the central rectangle. The outer mask must have median saturation of at least 45%, occupy at most 15% of the image and fit tightly inside a single outline at least 20 pixels across in each dimension.
+
+With the fallback, the three affected tracks reached 48 of 48 frames and all 32 combined clips passed at 256×144 with seed 8. All 32 swapped softness requests failed. Repeating the shape checks across that set and two more sets with seed 42 at 256×144 and 320×192 rejected all 96 swapped shapes. Of the 96 original requests, 95 passed. The 256×144 seed 42 blue cube under cool soft light from the right failed shadow width with 19 of 24 matches in the first second, one short of the minimum. The fallback cannot reliably separate similarly saturated overlapping subjects.
 
 ## Warm and cool studio lighting
 

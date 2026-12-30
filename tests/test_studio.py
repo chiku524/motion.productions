@@ -131,6 +131,25 @@ def test_shadow_softness_tracks_moving_subject(config, tmp_path, shape, modifier
     assert all(checks[k]["status"] == "pass" for k in ("light_cast", "light_side", "direction"))
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("shape,light", [("cube", "Warm hard light from the right"),
+                                          ("cube", "Hard cool light from the left"),
+                                          ("ball", "Hard cool light from the right")])
+def test_small_dark_subjects_under_combined_lighting(config, tmp_path, shape, light):
+    config["output"].update(width=256, height=144)
+    config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt = f"A Deep Ocean Blue {shape} moves right. {light}. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "small.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    key = "box_hue_shape" if shape == "cube" else "ball_hue_shape"
+    assert result["checks"][key]["observed"] == 48
+    wrong = prompt.replace(shape, "ball" if shape == "cube" else "cube")
+    assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
+
+
 def test_shadow_needs_an_isolated_dip_opposite_the_light():
     from src.analysis.verification import _shadow_width
 

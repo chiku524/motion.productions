@@ -926,8 +926,45 @@ def _subject_patch(frame, pixels, *, box=False):
     return _thick_subject(frame, x, y, box)
 
 
+def _saturated_subject(frame, pixels, box):
+    """Separate a dark subject from a lightly tinted field or compressed rim."""
+    x, y = pixels
+    if x.size < 100:
+        return None
+    rgb = frame[y, x]
+    # The hue mask already excludes neutral pixels. Normalize the channel
+    # spread by local brightness so dim surfaces can retain their color.
+    saturation = np.ptp(rgb, axis=1) / rgb.max(axis=1)
+    outer = saturation >= .22
+    if outer.all() or outer.sum() < 100 or outer.sum() > .15*frame.shape[0]*frame.shape[1]:
+        return None
+    if np.median(saturation[outer]) < .45:
+        return None
+    # Require a stable silhouette across two cutoffs. A few saturated
+    # highlights inside an unrelated object cannot stand in for it.
+    inner = saturation >= .30
+    if inner.sum() < .7*outer.sum():
+        return None
+    candidate = _patch(frame, (x[outer], y[outer]), box=box)
+    core = _patch(frame, (x[inner], y[inner]), box=box)
+    if not candidate or not core:
+        return None
+    left, top, width, height = candidate[2]
+    if min(width, height) < 20:
+        return None
+    cx, cy = left+(width-1)/2, top+(height-1)/2
+    if abs(core[0]*frame.shape[1]-cx) > .12*width or abs(core[1]*frame.shape[0]-cy) > .12*height:
+        return None
+    inside = (abs(x-cx) <= width/2) & (abs(y-cy) <= height/2)
+    center = (abs(x-cx) <= .25*width) & (abs(y-cy) <= .25*height)
+    if (inside & outer).sum() < .98*outer.sum() or (center & inner).sum() < .18*width*height:
+        return None
+    return candidate
+
+
 def _single_subject(frame, hue, *, box=False):
-    return _subject_patch(frame, _hue_pixels(frame, hue), box=box)
+    pixels = _hue_pixels(frame, hue)
+    return _subject_patch(frame, pixels, box=box) or _saturated_subject(frame, pixels, box)
 
 
 def _travel_limits(progress, intervals, evidence):
