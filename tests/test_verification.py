@@ -42,7 +42,10 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
         frame = np.repeat(background[..., None], 3, axis=2)
         if texture:
             # Independent patches of the subject's exact hue on a textured field.
-            frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
+            if texture == "bands":
+                frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            else:
+                frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
             mask = np.maximum(abs(dx), abs(dy)) < 15 if box else dx**2 + dy**2 < 15**2
             if not (missing and i == 20):
@@ -301,8 +304,9 @@ def test_component_merges_split_runs_and_bounds_fragmentation():
 
 
 @pytest.mark.parametrize("box", [False, True])
-def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box):
-    path = encode(tmp_path / "texture.mp4", texture=True, box=box)
+@pytest.mark.parametrize("texture", ["flecks", "bands"])
+def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
+    path = encode(tmp_path / "texture.mp4", texture=texture, box=box)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
     prompt = f"A Harbor Blue {shape} moves right. Fixed camera."
     bindings = [{"domain": "color", "name": "Harbor Blue", "rgb": [12, 12, 225]}]
@@ -313,11 +317,23 @@ def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box):
 
 
 @pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
-def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible):
-    path = encode(tmp_path / "control.mp4", texture=True, **options)
+@pytest.mark.parametrize("texture", ["flecks", "bands"])
+def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible, texture):
+    path = encode(tmp_path / "control.mp4", texture=texture, **options)
     checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
     assert checks["ball_hue_shape"]["status"] == "fail"
     assert checks["ball_hue_shape"]["observed"] == visible
+
+
+def test_intersecting_bands_alone_never_create_a_subject():
+    from src.analysis.verification import _single_subject
+
+    y, x = np.indices((144, 256))
+    for pattern in [(abs(y-72) <= 3) | (abs(x-128) <= 3), (x % 54 < 5) | (y % 48 < 4)]:
+        frame = np.zeros((144, 256, 3), dtype=np.int16)
+        frame[pattern] = (10, 10, 220)
+        for box in (False, True):
+            assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
 
 
 def test_same_chroma_rejects_hollow_ring_and_stripe():

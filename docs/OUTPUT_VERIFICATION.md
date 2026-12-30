@@ -68,11 +68,17 @@ Independent 256×144 H.264 fixtures kept the blue channel 100 levels above red a
 
 ## Scattered texture matching the subject
 
-If the silhouette and contrast checks find no subject and matching pixels occupy less than 20% of the frame, the verifier groups pixels connected horizontally or vertically. It tries the largest region only if that region contains at least 20% of all matching pixels and has at least four times the area of the runner-up. The original silhouette checks still apply. To bound work per frame, this step skips masks with more than 2,048 horizontal runs.
+When the silhouette check finds no subject and matching pixels occupy less than 20% of the frame, the verifier can remove narrow bands or group pixels connected horizontally or vertically. It tries the largest connected region only if that region contains at least 20% of all remaining matching pixels and has at least four times the area of the runner-up. The silhouette checks still apply. To bound work per frame, grouping skips masks with more than 2,048 horizontal runs.
 
 In independent 256×144 H.264 clips with scattered blue squares matching the subject, detection rose from zero to 48 of 48 frames for both a blue ball and a blue box. The measured rightward displacements were 55.0% and 54.7% of frame width. Hiding the ball for one frame reduced detections to 47. Adding a second similar-sized blue ball to that textured scene yielded zero detections. Swapping shape or direction also failed verification.
 
-This fallback assumes the subject is visually dominant and disconnected from the texture. It cannot recover identity through occlusion. Connected clutter can distort the outline, and a prominent background object can resemble the requested subject.
+## Narrow bands crossing a subject
+
+The verifier tests rows and columns where at least 85% of pixels match the requested hue. It skips band removal if a band is wider than 6% of the corresponding dimension or if bands together occupy more than 10% along either axis. Inside a band it retains only matching pixels supported on both sides. Intersections also need evidence outside both bands. A box must show diagonally opposed corners so a disk cut off on one side can still be recognized.
+
+In independent 256×144 H.264 clips, a blue ball and a blue box traveled across intersecting horizontal and vertical blue stripes four pixels wide. Both improved from zero to 48 of 48 detections. Measured travel was 54.9% and 54.7% of frame width respectively. Removing the subject for one frame failed continuity. The tests also rejected swapped shapes, a second similar ball and empty grids.
+
+This fallback cannot establish identity through occlusion. Diagonal bands and irregular connected clutter can distort the outline, and a prominent background object can resemble the requested subject.
 
 ## Registry colors in two-subject checks
 

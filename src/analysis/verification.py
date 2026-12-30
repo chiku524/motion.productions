@@ -370,7 +370,7 @@ def _hue_pixels(frame, hue):
     return x[support >= 5], y[support >= 5]
 
 
-def _patch(frame, pixels, *, box=False):
+def _patch(frame, pixels, *, box=False, filtered_bands=False):
     """Locate a compact colored silhouette and distinguish its projected shape."""
     x, y = pixels
     if x.size < 16:
@@ -389,9 +389,16 @@ def _patch(frame, pixels, *, box=False):
     # including when a rotated face or specular highlight reduces coverage.
     dx = np.abs((x - left + .5) / width - .5)
     dy = np.abs((y - top + .5) / height - .5)
-    corners = np.mean((dx > .36) & (dy > .36))
+    corner_pixels = (dx > .36) & (dy > .36)
+    corners = np.mean(corner_pixels)
     outside = np.mean(dx*dx + dy*dy > .25)
     angular = corners >= .02 and outside >= .085
+    if angular and filtered_bands:
+        # A band tangent to a disk can truncate one side. Require corners
+        # on opposite sides of both axes before calling the result a box.
+        quadrants = (x > left + width/2).astype(int) + 2 * (y > top + height/2)
+        occupied = set(quadrants[corner_pixels])
+        angular = {0, 3} <= occupied or {1, 2} <= occupied
     if box:
         if not (angular and fill >= .56 and .45 <= width / height <= 2.2):
             return None
@@ -496,20 +503,58 @@ def _dominant_component(x, y):
     return x[keep], y[keep]
 
 
+def _strip_texture(frame, x, y):
+    """Remove long narrow bands of matching hue while retaining supported intersections."""
+    h, w = frame.shape[:2]
+    rows = np.bincount(y, minlength=h) >= .85*w
+    cols = np.bincount(x, minlength=w) >= .85*h
+    if not (rows.any() or cols.any()) or rows.mean() > .1 or cols.mean() > .1:
+        return None
+    mask = np.zeros((h, w), dtype=bool)
+    mask[y, x] = True
+    runs = []
+    for bands, pixels in ((rows, mask), (cols, mask.T)):
+        boundaries = np.flatnonzero(np.diff(np.r_[False, bands, False])).reshape(-1, 2)
+        runs.append(boundaries)
+        for start, stop in boundaries:
+            if stop-start > .06 * len(bands):
+                return None
+            # A stripe by itself is no evidence of an object. Keep only
+            # observed pixels with matching neighbors on both sides.
+            if start == 0 or stop == len(bands):
+                pixels[start:stop] = False
+            else:
+                pixels[start:stop] &= pixels[start-1] & pixels[stop]
+    # Intersecting stripes support each other even without a subject.
+    # Retain intersections only with evidence outside both bands.
+    for top, bottom in runs[0]:
+        for left, right in runs[1]:
+            if top and left and bottom < h and right < w:
+                if not mask[np.ix_([top-1, bottom], [left-1, right])].any():
+                    mask[top:bottom, left:right] = False
+    return np.nonzero(mask)[::-1]
+
+
 def _subject_patch(frame, pixels, *, box=False):
     x, y = pixels
     point = _patch(frame, pixels, box=box)
     if point or x.size < 16:
         return point
     coverage = x.size / (frame.shape[0] * frame.shape[1])
-    if coverage >= .06:
+    filtered = _strip_texture(frame, x, y) if coverage < .2 else None
+    if filtered is not None:
+        x, y = filtered
+        point = _patch(frame, filtered, box=box, filtered_bands=True)
+        if point or len(x) < 16:
+            return point
+    elif coverage >= .06:
         strength = np.ptp(frame[y, x], axis=1)
         point = (_strong_subject(frame, x, y, strength, box)
                  or _brightness_subject(frame, x, y, strength, box))
         if point or coverage >= .2:
             return point
     component = _dominant_component(x, y)
-    return _patch(frame, component, box=box) if component is not None else None
+    return _patch(frame, component, box=box, filtered_bands=filtered is not None) if component is not None else None
 
 
 def _single_subject(frame, hue, *, box=False):
