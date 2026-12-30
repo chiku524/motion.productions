@@ -289,9 +289,6 @@ def _requirements(prompt, bindings):
                           for i in (1, 2)]
                 if all(routes):
                     wants.update(paths=colors, routes=routes)
-                    if "pan" in wants and any("direction" in r for r in routes):
-                        unsupported.append("camera_pan")
-                        del wants["pan"]
                 else:
                     unsupported.append("path_sequence")
             else:
@@ -497,11 +494,21 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
 
 
 def _strong_subject(frame, x, y, strength, box):
-    cutoff = .34 * np.percentile(strength, 99)
-    strong = strength >= cutoff
-    if strong.sum() >= x.size / 2:
-        return None
-    candidate = _patch(frame, (x[strong], y[strong]), box=box)
+    upper, peak = np.percentile(strength, [90, 99])
+    strong = strength >= .34 * peak
+    candidate = None
+    if strong.sum() < x.size / 2:
+        candidate = _patch(frame, (x[strong], y[strong]), box=box)
+    if not candidate and peak >= 1.4 * upper:
+        # A small saturated object can share its hue with much of the
+        # landscape. Separate the upper tail and require a filled center.
+        strong = strength >= upper + .25 * (peak-upper)
+        candidate = _patch(frame, (x[strong], y[strong]), box=box)
+        if candidate:
+            left, top, width, height = candidate[2]
+            core = (abs(x-left-(width-1)/2) <= .25*width) & (abs(y-top-(height-1)/2) <= .25*height)
+            if np.count_nonzero(core & strong) < .2*width*height:
+                return None
     if not candidate:
         return None
     # Require a distinct boundary against the surrounding matching pixels.
@@ -1544,7 +1551,7 @@ def _check_path(key, route, centers, frames, fps, start, end, check):
     return expected
 
 
-def _paired_paths(wants, paired, frames, fps, duration, check):
+def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()):
     """Check each path independently, including a direction-only partner."""
     routes = wants["routes"]
     positions = [[pair[i][:2] for pair, _ in paired if pair[i]] for i in range(2)]
@@ -1562,16 +1569,25 @@ def _paired_paths(wants, paired, frames, fps, duration, check):
         return
     direction = routes[mover]["direction"]
     key = f"direction_{mover+1}"
-    if len(positions[mover]) != frames or frames < 6:
+    if (len(positions[mover]) != frames or frames < 6
+            or (wants.get("pan") and (len(camera_offsets) != frames-1 or None in camera_offsets))):
         check(key, None)
         check("motion_timing", None)
         return
     axis, sign = _TRAVEL[direction]
-    xy = np.asarray(positions[mover])
+    xy = np.asarray(positions[mover], dtype=float)
+    screen = xy[-1, axis] - xy[0, axis]
+    if wants.get("pan"):
+        # Measure the direction-only actor in the scenery's coordinates,
+        # including horizontal drift during a vertical actor's waiting time.
+        xy[1:, 0] += camera_offsets
     delta = xy[:, axis] - xy[0, axis]
     progress = delta * sign
     furthest = np.maximum.accumulate(progress)
-    check(key, progress[-1] >= .1 and np.max(furthest-progress) <= .025, round(float(delta[-1]), 3), direction)
+    observed = round(float(delta[-1]), 3)
+    if wants.get("pan"):
+        observed = {"screen": round(float(screen), 3), "relativeToScene": observed}
+    check(key, progress[-1] >= .1 and np.max(furthest-progress) <= .025, observed, direction)
     if expected is None:
         check("motion_timing", None)
     elif wants["parallel"]:
@@ -1683,7 +1699,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _tracks(paired, frames, fps, duration, wants, check, drift)
     if wants.get("paths"):
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
-        _paired_paths(wants, paired, frames, fps, duration, check)
+        _paired_paths(wants, paired, frames, fps, duration, check, drift)
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits

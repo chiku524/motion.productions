@@ -477,6 +477,22 @@ def test_connected_texture_requires_a_supported_center_and_unique_core():
             assert _thick_subject(frame, *np.nonzero(mask)[::-1], box) is None
 
 
+def test_small_saturated_box_against_a_similarly_tinted_landscape():
+    from src.analysis.verification import _single_subject
+
+    y, x = np.indices((180, 320))
+    frame = np.zeros((180, 320, 3), dtype=np.int16)
+    frame[..., 2] = 28 + y//6
+    frame[..., 1] = frame[..., 2]//2
+    hue = np.array([0., .5, 1.])
+    assert _single_subject(frame, hue, box=True) is None
+    frame[80:118, 110:148] = (10, 60, 110)
+    assert _single_subject(frame, hue, box=True)[2] == (110, 80, 38, 38)
+    assert _single_subject(frame, hue) is None
+    frame[89:109, 119:139] = (0, 20, 40)
+    assert _single_subject(frame, hue, box=True) is None
+
+
 def test_same_chroma_rejects_hollow_ring_and_stripe():
     from src.analysis.verification import _single_subject
 
@@ -754,8 +770,39 @@ def test_mixed_parallel_travel_requires_real_overlap():
     checks = {}
     _paired_paths(wants, paired, 48, 24, 2, lambda key, ok, *_: checks.update({key: bool(ok)}))
     assert checks == {"waypoints_1": True, "direction_2": True, "motion_timing": False}
-    _, issues = _requirements(prompt + " City. Camera pans right.", [])
-    assert "camera_pan" in issues
+    moving, issues = _requirements(prompt + " City. Camera pans right.", [])
+    assert not issues and moving["pan"] == "right"
+    checks.clear()
+    _paired_paths(moving, paired, 48, 24, 2, lambda key, ok, *_: checks.update({key: ok}), [None]*47)
+    assert checks["waypoints_1"] and checks["direction_2"] is None and checks["motion_timing"] is None
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("route_first", [True, False])
+def test_mixed_pan_uses_separate_coordinate_systems(tmp_path, route_first):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    if route_first:
+        prompt = ("A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), "
+                  "then at 0.75 seconds a green cube moves left in a mountain setting. Camera pans left.")
+        side, other, actor, waypoint = "left", "right", 2, "50%, 13%"
+    else:
+        prompt = ("A red ball moves right while a green cube moves from (80%, 72%) via (60%, 85%) "
+                  "to (20%, 72%) in a city setting. Camera pans right.")
+        side, other, actor, waypoint = "right", "left", 1, "60%, 85%"
+    gen = ProceduralVideoGenerator(config=cfg)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert [layer["screen_path"] for layer in shot.spec.scene_layers] == [route_first, not route_first]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "mixed-pan.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    motion = report["checks"][f"direction_{actor}"]["observed"]
+    assert abs(motion["relativeToScene"] - motion["screen"]) == pytest.approx(.138, abs=.01)
+    for changed, key in [(prompt.replace("pans " + side, "pans " + other), "camera_pan"),
+                         (prompt.replace("moves " + side, "moves " + other), f"direction_{actor}"),
+                         (prompt.replace(waypoint, "50%, 50%"), f"waypoints_{3-actor}")]:
+        checks = verify_output(path, changed, 2)["checks"]
+        assert checks[key]["status"] == "fail", checks
 
 
 def test_covered_peak_needs_camera_alignment_and_obstruction():
@@ -780,7 +827,7 @@ def test_covered_peak_needs_camera_alignment_and_obstruction():
     assert not covered_peak(reference, current, .05, [(.49, .43, .1, .1)], slopes, left)
 
 
-@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair"])
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair", "mixed"])
 def test_independent_camera_pan_requires_progress(tmp_path, mode):
     y, x = np.indices((144, 320))
     ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
@@ -796,20 +843,24 @@ def test_independent_camera_pan_requires_progress(tmp_path, mode):
     elif mode == "reversal":
         offsets[20:25] -= 11
     prompt = "Mountains. Camera pans right."
-    if mode in ("landmark", "pair"):
+    if mode in ("landmark", "pair", "mixed"):
         # The ball travels left on screen solely because the camera pans.
         frame[(x-152)**2 + (y-97)**2 < 13**2] = (230, 10, 10)
         prompt = "A red ball moves left in a mountain setting. Camera pans right."
-        if mode == "pair":
+        if mode in ("pair", "mixed"):
             frame[(abs(x-84) < 12) & (abs(y-97) < 12)] = (10, 230, 10)
             prompt = prompt.replace("left in", "left while a green cube moves left in")
+            if mode == "mixed":
+                prompt = prompt.replace("cube moves left", "cube moves from (33%, 67%) to (19%, 67%)")
     frames = np.stack([frame[:, i:i+256] for i in offsets])
     result = _verify_landscape(tmp_path, frames, prompt)
     assert result["checks"]["mountain_range"]["status"] == "pass"
-    moving = mode in ("pan", "landmark", "pair")
+    moving = mode in ("pan", "landmark", "pair", "mixed")
     assert result["checks"]["camera_pan"]["status"] == ("pass" if moving else "fail"), result
-    if mode == "pair":
-        for key in ("direction_1", "direction_2"):
+    if mode in ("pair", "mixed"):
+        if mode == "mixed":
+            assert result["checks"]["waypoints_2"]["status"] == "pass"
+        for key in (("direction_1", "direction_2") if mode == "pair" else ("direction_1",)):
             motion = result["checks"][key]
             assert motion["status"] == "fail" and motion["observed"]["screen"] < -.1
             assert abs(motion["observed"]["relativeToScene"]) < .01

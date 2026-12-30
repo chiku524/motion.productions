@@ -423,13 +423,13 @@ def compile_scene_plan(
             screen_paths = bool(verbs) and verbs <= {"path", "curve"}
             supported = (1 <= len(actions) <= 2 and len(layers) == len(actions)
                          and len({a.get("subject") for a in actions}) == len(actions)
-                         and (screen_paths or verbs == {"move"})
+                         and verbs <= {"path", "curve", "move"}
                          and all(layer["kind"] in ("circle", "rect") for layer in layers))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
             elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
                   or (layers and not supported)):
-                plan.warnings.append("Directed pans support city or mountain shots with up to two moves or two paths.")
+                plan.warnings.append("Directed pans support up to two separate moves or paths in a city or mountain shot.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()
@@ -437,6 +437,11 @@ def compile_scene_plan(
                 spec.camera_steadiness = "locked"
                 spec.instance["directed_pan"] = {"side": side, "duration": duration,
                                                  "screen_path": screen_paths}
+                if "move" in verbs and len(verbs) > 1:
+                    # Only explicit percentage routes stay fixed to screen coordinates.
+                    path_ids = {a["subject"] for a in actions if a["verb"] in ("path", "curve")}
+                    for layer in layers:
+                        layer["screen_path"] = layer["id"] in path_ids
                 plan.bindings.append({"domain": "camera", "key": "pan", "direction": side,
                                       "source": "instruction", "locked": True, "span": list(pan.span())})
         if travel and not group and len(_TRAVEL.findall(motion_prompt)) > 1:

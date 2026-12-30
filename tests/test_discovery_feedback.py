@@ -571,6 +571,20 @@ def test_joint_camera_pan_probe_keeps_both_paths(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_joint_mixed_pan_probe_keeps_both_coordinate_systems(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), "
+              "then at 1.5 seconds a green cube moves left in a mountain setting. Camera pans left.")
+    record(prompt, "camera_pan", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["routes"][0]["curve"] and fields["routes"][1] == {"direction": "left"}
+    assert fields["pan"] == "left" and fields["frame"] == 18
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_joint_camera_pan_probe_keeps_both_moves(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball moves right, then at 1.5 seconds a green cube moves left "

@@ -715,6 +715,8 @@ def _accumulate_contact_shadows(
         pose = sample_layer_at(layer, t, smoothness=smoothness)
         cx = max(0.02, min(0.98, float(pose["x"]) + dx))
         cx = apply_composition_symmetry_x(cx, composition_symmetry)
+        if layer.get("screen_path"):
+            cx += pan_x
         cy = max(0.02, min(0.98, float(pose["y"]) + dy))
         scale = max(0.15, float(pose["scale"]))
         opacity = max(0.0, min(1.0, float(pose["opacity"]))) * 0.85
@@ -802,6 +804,8 @@ def _render_layers_rgba(
         kind = pose.get("kind") or layer.get("kind") or "circle"
         cx = max(0.02, min(0.98, float(pose["x"]) + dx))
         cx = apply_composition_symmetry_x(cx, composition_symmetry)
+        if layer.get("screen_path"):
+            cx += pan_x
         cy = max(0.02, min(0.98, float(pose["y"]) + dy))
         scale = max(0.15, float(pose["scale"]))
         opacity = max(0.0, min(1.0, float(pose["opacity"]))) * 0.85

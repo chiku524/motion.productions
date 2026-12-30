@@ -99,7 +99,11 @@ For simultaneous travel, use “while” and give the actors separate lanes.
 
 > A red ball moves right while a green cube moves from (80%, 72%) via (60%, 85%) to (20%, 72%). Fixed camera.
 
-[Decoded verification](OUTPUT_VERIFICATION.md#one-path-and-one-direction) checks both trajectories and their timing. Use distinct hues and keep both actors visible. Camera pans remain unsupported for this combination.
+[Decoded verification](OUTPUT_VERIFICATION.md#one-path-and-one-direction) checks both trajectories and their timing. Use distinct hues and keep both actors visible. For a horizontal camera pan in a city or mountain setting, try this variation.
+
+> A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), then at 0.75 seconds a green cube moves left in a mountain setting. Camera pans left.
+
+The ball and its contact shadow follow screen coordinates. While the cube waits, it shifts on screen with the landscape. After the handoff the cube travels left relative to that landscape. Leave room at the edges for the pan. The studio uses its enhanced procedural fallback for these settings.
 
 ## Smooth paths
 

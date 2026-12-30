@@ -58,7 +58,7 @@ Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpreta
 
 ## Directed landscape pans
 
-Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. It supports up to two directional moves or two percentage paths on separate subjects. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
+Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
 
 The verifier reads the direction from the prompt and locates two strips of the first frame in each subsequent decoded frame. It compares brightness profiles across eight horizontal bands and allows the scenery to shift up to 20% of the width in either direction. A rightward camera move shifts the scenery left. The strips must agree within 1.5% of the frame width or two sampled pixels, whichever is larger. Repeated patterns, weak matches and fewer than six frames can leave the check unsupported.
 
@@ -94,7 +94,7 @@ For a [percentage path](COMPOSITION.md#percentage-paths), the verifier compares 
 
 A two-second 1280×720 render used the mountain alias Alpine Divide. A red cube curved from (20%, 60%) through (48%, 30%) at 0.75 seconds to (80%, 65%). The camera moved right by 13.8% of frame width. The verifier tracked the cube in all 48 frames with a maximum normalized position error of 0.0033. The weakest mountain window matched 23 of 24 frames.
 
-With two paths, the verifier excludes both tracked subjects from camera measurements. A missing subject leaves the camera check unsupported. In the [paired example](COMPOSITION.md#percentage-paths) at 1280×720, both subjects were visible for 48/48 frames. The maximum normalized errors were 0.0035 for the curved cube path and 0.0018 for the straight ball path. The measured leftward pan reached 13.8% of frame width. These tests cover simultaneous paths and a timed handoff. Mixed actions and longer sequences during pans remain unsupported.
+With two paths, the verifier excludes both tracked subjects from camera measurements. A missing subject leaves the camera check unsupported. In the [paired example](COMPOSITION.md#percentage-paths) at 1280×720, both subjects were visible for 48/48 frames. The maximum normalized errors were 0.0035 for the curved cube path and 0.0018 for the straight ball path. The measured leftward pan reached 13.8% of frame width. These tests cover simultaneous paths and a timed handoff. Longer sequences during pans remain unsupported.
 
 During a paired mountain pan, two visible peaks must align with a reference from the previous half second before the verifier can infer a third. The reference must contain three directly observed peaks outside the subject boxes. Inferred peaks cannot become references.
 
@@ -213,6 +213,16 @@ A two-second 720p studio test tracked a Bright Ember cube and Deep Ocean Blue ba
 
 In a 720p studio test a Bright Ember ball moved down, a Deep Ocean Blue cube moved up, then the ball moved right and the cube moved left. Both appeared in all 48 frames. Maximum errors were 0.0005 and 0.0011. Rescoring the upward move as downward failed direction alone. Changing it to leftward also failed timing with 0.60 vertical drift. In a separate procedural clip the cube moved down while the ball moved up, with concurrent travel of 54.4% of frame height. Crossing tracks can obscure a subject and fail visibility.
 
+## Mixed travel during pans
+
+For a [percentage path paired with a direction](COMPOSITION.md#combining-a-path-with-a-direction), the verifier measures camera travel from the visible landscape. It adds that offset to the horizontal position of the directional actor before checking travel, timing and drift during a hold. The percentage path stays in screen coordinates. Missing camera offsets leave relative travel and timing unsupported. An independent fixture panned across two stationary shapes. The cube followed its requested screen path, while the ball's apparent leftward motion failed the scene-relative direction check.
+
+In a 1280×720 enhanced procedural render, a Bright Ember ball followed a curve and a Deep Ocean Blue cube moved left in Alpine Divide. These local registry names resolved to two colors and a mountain setting. A similarly tinted mountain background initially hid the cube from the tracker. When the 99th percentile of matching chroma exceeds the 90th by at least 40%, the tracker can examine pixels a quarter of the way up that gap and above. It requires a filled center, a matching silhouette and stronger chroma than the surrounding region.
+
+Rescoring the same H.264 file recovered both shapes in 48/48 frames. The ball's maximum normalized error was 0.002. The cube began moving at frame 19 for a requested handoff at frame 18. It traveled left by 53.7% of the frame width on screen and 67.3% relative to the mountains. Measured camera travel was 13.6%.
+
+At 320×192, 27 of 32 seed-42 clips passed across two landscapes, both pan directions, simultaneous and sequential travel, and four route combinations. Two leftward city pans lost one and four paired detections. Three rightward mountain pans had only 18, 15 and 14 matching frames in their weakest 24-frame windows. The remaining failures limit confidence in small shots with background clutter or obscured peaks.
+
 ## One path and one direction
 
 For [mixed travel](COMPOSITION.md#combining-a-path-with-a-direction) the verifier checks both silhouettes in every frame. One actor must follow the requested percentage path, including any hold before or after it. The other must move at least 10% along the requested axis with at most 2.5% backward drift.
@@ -221,7 +231,7 @@ For a handoff, the directional actor must stay within 0.025 of its waiting posit
 
 All eight 320×192 H.264 tests passed with horizontal and vertical travel, both actor orders and both timing modes. A two-second 1280×720 studio render used local registry colors Bright Ember and Deep Ocean Blue. Both actors were visible in 48/48 frames. The curved ball's maximum normalized error was 0.0069. The cube moved left by 67.8% of frame width, starting at frame 19 for a requested handoff at frame 18. Controls changed the direction, a waypoint or the handoff time independently. Each failed its corresponding check.
 
-The balanced worker can retest the combination in its existing two-second slot, preserving shape, color, direction, curve and relative timing. This check covers two distinct subjects without a camera pan. Very short travel and overlapping silhouettes can prevent reliable measurement.
+The balanced worker can retest the combination in its existing two-second slot, preserving shape, color, direction, curve and relative timing. For a [mixed pan](#mixed-travel-during-pans), the probe also retains the landscape and camera direction. Very short travel and overlapping silhouettes can prevent reliable measurement.
 
 ## Percentage paths
 
