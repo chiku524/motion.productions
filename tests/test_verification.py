@@ -145,6 +145,49 @@ def test_solid_and_silent_with_unsupported_camera(tmp_path):
     assert verify_output(video, brief + " Fixed camera.", 2)["status"] == "unsupported"
 
 
+@pytest.mark.parametrize("mode,solid,still", [
+    ("clean", "pass", "pass"), ("static", "fail", "pass"), ("flash", "fail", "fail"),
+    ("seven", "fail", "pass"), ("five", "pass", "pass"), ("flicker", "pass", "fail"),
+])
+def test_full_resolution_named_color_and_stillness(tmp_path, mode, solid, still):
+    # The general tracking grid samples only even coordinates at this size.
+    path = tmp_path / "field.mp4"
+    frames = np.full((12, 360, 640, 3), 128, np.uint8)
+    if mode == "static":
+        frames[:, :, 1::2] = 192
+    elif mode != "clean":
+        stop = {"seven": 15, "five": 11}.get(mode)
+        frames[6, :, 1:stop:2] = 134 if mode == "flicker" else 192
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "640x360", "-framerate", "12", "-i", "-", "-f", "lavfi", "-i",
+                    "anullsrc=r=44100:cl=mono", "-t", "1", "-c:v", "libx264", "-crf", "0",
+                    "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], input=frames.tobytes(), check=True)
+    report = verify_output(path, "A solid Pebble Grey frame. No motion. Silent.", 1,
+                           bindings=[dict(domain="color", name="Pebble Grey", rgb=[128]*3)])
+    assert report["pixelStride"] == 2 and report["fullFrame"]["pixelStride"] == 1
+    assert report["checks"]["solid_rgb"]["status"] == solid, report
+    assert report["checks"]["stillness"]["status"] == still, report
+    assert report["status"] == ("pass" if solid == still == "pass" else "fail")
+    if mode in ("flash", "seven", "five"):
+        assert report["fullFrame"]["lowestCoverageFrame"] == 6
+    if still == "fail":
+        assert report["fullFrame"]["largestChangeFrame"] == 6
+    assert json.loads(header_value(report)) == report
+
+
+def test_field_metrics_match_direct_scan_across_blocks():
+    from src.analysis.verification import _field_metrics
+
+    rng = np.random.default_rng(71)
+    frame = rng.integers(0, 256, (513, 721, 3), dtype=np.uint8)
+    previous = 255 - frame
+    target = np.array([255., 0., 70.])
+    frame[::3, ::5] = [247, 8, 62]
+    fraction, delta = _field_metrics(frame, previous, target)
+    assert fraction == np.all(abs(frame - target) <= 8, axis=2).mean()
+    assert delta == abs(frame.astype(float) - previous).mean()
+
+
 def test_unreadable_and_unsupported_clips_stay_in_denominator(delivery):
     suite = [{"video": delivery.name, "prompt": BRIEF, "duration": 2},
              {"video": delivery.name, "prompt": "A taxi in the forest.", "duration": 2},

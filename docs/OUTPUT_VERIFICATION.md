@@ -32,11 +32,21 @@ The suite file is a JSON array with one original brief per delivered clip. Paths
 These thresholds target the current constant-frame-rate procedural renderer. They are regression checks, not general visual understanding.
 
 * Count decoded frames against requested duration times media FPS. Check decoded audio length within 50 ms or one frame, whichever is larger.
-* Read every frame on a spatial grid with maximum side 320 samples. Record the stride. Require at least 99% of samples in every solid frame within eight RGB levels per channel. Stillness requires maximum adjacent-frame mean channel change below one.
+* Use a tracking grid with a maximum side of 320 samples and record its stride. Check [solid color and stillness](#solid-color-and-stillness) at full resolution.
 * Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require displacement of at least 10% of frame width for left or right and 10% of frame height for up or down. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
 * For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
 * Decode mono PCM at 44.1 kHz. Silence allows a peak of one int16 unit. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Require all five to match together on more than half the frames both overall and in each roughly one-second window. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
+
+## Solid color and stillness
+
+The verifier compares every decoded pixel with the requested primitive, literal RGB or named color. A solid frame requires at least 99% of its pixels to match within eight levels on all three channels together. Stillness requires mean absolute channel change below one for every consecutive frame pair. These tolerances allow small codec errors, subtle shifts and very small defects.
+
+The report's `pixelStride` describes the tracking grid. The separate `fullFrame.pixelStride` is one. For solid fields, `lowestCoverageFrame` identifies the first frame with the worst coverage. When any change occurs, `largestChangeFrame` identifies the second frame of the pair with the largest change. Both indices start at zero. The verifier compares identical frames byte for byte and processes changed frames in strips to limit temporary memory.
+
+A two-second 1280×720 H.264 render of the local registry color Deep Ocean Blue (14, 70, 121) passed with 100% coverage and zero change across 48 frames. Independent 640×360 tests placed defects on odd columns. The earlier two-pixel grid missed all of them. The full scan distinguished a one-frame flash on seven columns (98.91%, fail) from five columns (99.22%, pass). A subtler flash on every odd column kept 100% color coverage but failed stillness with a mean change of 2.5.
+
+At 1280×720, a similar H.264 test changed every fourth column on frame 6. Coverage fell to 75% and the largest mean change reached 16.251. Both diagnostics identified frame 6. A permanent stripe pattern failed color and passed stillness.
 
 ## Weather settings
 

@@ -778,6 +778,26 @@ def _check_finish(samples, finish, fps, frames, check):
           f"{finish} highlight lift {'<= 20' if matte else '>= 40'} and shading >= 24 in >= 80% of each window")
 
 
+def _field_metrics(native, previous, rgb):
+    """Scan every decoded pixel for solid color and adjacent-frame change."""
+    # Bound the signed difference buffer even at 4K. Channels must match
+    # together at the same pixel. Widen before subtracting unsigned bytes.
+    hits = delta = 0
+    rows = max(1, 65536 // native.shape[1])
+    for top in range(0, len(native), rows):
+        block = native[top:top+rows]
+        if rgb is not None:
+            valid = np.ones(block.shape[:2], dtype=bool)
+            for channel, value in enumerate(rgb):
+                valid &= block[..., channel] >= value - 8
+                valid &= block[..., channel] <= value + 8
+            hits += np.count_nonzero(valid)
+        if previous is not None:
+            diff = np.subtract(block, previous[top:top+rows], dtype=np.int16)
+            delta += int(np.abs(diff, out=diff).sum())
+    return float(hits / (native.shape[0] * native.shape[1])), delta / native.size
+
+
 def _video(path, wants):
     reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
@@ -792,6 +812,10 @@ def _video(path, wants):
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
+    field_rgb = rgb if wants.get("solid") and "rgb" in wants else None
+    last_raw = None
+    if field_rgb is not None or wants.get("still"):
+        measurements["fullFrame"] = {"pixelStride": 1}
     previous = None
     last_disk = None
     previous_marks, setting_pairs = None, []
@@ -821,8 +845,20 @@ def _video(path, wants):
                 if not frames or not wants.get("camera"):
                     previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
-            if wants.get("solid") and "rgb" in wants:
-                coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
+            if "fullFrame" in measurements:
+                # Identical frames preserve coverage and contribute zero change.
+                if raw != last_raw:
+                    prior = (np.frombuffer(last_raw, np.uint8).reshape(native.shape)
+                             if last_raw is not None and wants.get("still") else None)
+                    fraction, delta = _field_metrics(native, prior, field_rgb)
+                    if field_rgb is not None and (not frames or fraction < coverage):
+                        coverage = fraction
+                        measurements["fullFrame"]["lowestCoverageFrame"] = frames
+                    if delta > change:
+                        change = delta
+                        measurements["fullFrame"]["largestChangeFrame"] = frames
+                    del prior
+                last_raw = raw
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
             if "light_side" in measurements:
@@ -882,8 +918,6 @@ def _video(path, wants):
             if previous is None:
                 first, first_box, first_pair = frame, box, pair_boxes
             else:
-                if wants.get("still"):
-                    change = max(change, float(abs(frame - previous).mean()))
                 if wants.get("camera"):
                     drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
                 elif wants.get("pan"):
@@ -1461,6 +1495,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("video_decode", False)
         return finish()
     report.update(frames=frames, fps=fps, pixelStride=step)
+    if "fullFrame" in measurements:
+        report["fullFrame"] = measurements["fullFrame"]
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
     if wants.get("skyline") or wants.get("mountain_range"):
         key = "skyline" if wants.get("skyline") else "mountain_range"
