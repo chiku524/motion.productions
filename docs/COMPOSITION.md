@@ -49,7 +49,15 @@ To change one or both sounds, repeat both channel assignments after each timed c
 
 > Left channel: sound named Glass Chime, right channel: sound named Copper Tone, then at 0.75s left channel: sound named Copper Tone, right channel: sound named Glass Chime, then at 1.5s left channel: sound named Amber Ring, right channel: sound named Glass Chime. A red cube moves up.
 
-An unchanged channel continues playing across the cut. Crossfades and mixing several named cells simultaneously on one channel remain open.
+An unchanged channel continues playing across the cut. Crossfades remain open.
+
+## Two tones in mono
+
+> Mono mix: sound named Low Reed, plus sound named High Bell. A red ball moves right.
+
+Use two distinct registry tones for the whole clip. The example uses local mappings Low Reed (`s2.06-2-0-1-0`) and High Bell (`s2.07-5-0-1-2`). The Python renderer gives each tone half gain and mixes both into one AAC channel. It chooses a whole number of cycles per frame to limit spectral leakage.
+
+Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6 with at least one intervening band. The frequency interval compatible with the tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. Unsupported pairs produce a planning warning. Use 24 or 30 fps for [decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification). This syntax does not support timed changes or broadband sounds.
 
 ## Percentage paths
 

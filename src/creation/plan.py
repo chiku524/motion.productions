@@ -75,6 +75,9 @@ def _sound_sequence(prompt):
     cues = list(_SOUND.finditer(prompt))
     if len(cues) < 2:
         return None
+    mix = re.search(r"\bmono mix\s*:\s*$", prompt[:cues[0].start()], re.I)
+    if mix and len(cues) == 2 and re.fullmatch(r"\s*,\s*plus\s+", prompt[cues[0].end():cues[1].start()], re.I):
+        return cues, [0.], mix.start(), "mono_mix"
     left = re.search(r"\bleft channel\s*:\s*$", prompt[:cues[0].start()], re.I)
     if left and len(cues) % 2:
         return None
@@ -93,7 +96,7 @@ def _sound_sequence(prompt):
         if not timing:
             return None
         starts.append(float(timing[1]))
-    return cues, starts, left.start() if left else cues[0].start(), bool(left)
+    return cues, starts, left.start() if left else cues[0].start(), "stereo" if left else "sequence"
 
 
 _FIXED = re.compile(
@@ -232,7 +235,8 @@ def _direct_audio(plan: ScenePlan) -> None:
     # Only explicit sound phrases select a named bed. Descriptive prose stays with the interpreter.
     sequence = _sound_sequence(plan.prompt)
     if sequence:
-        cues, starts, _, stereo = sequence
+        cues, starts, _, pairing = sequence
+        stereo = pairing == "stereo"
         if len(cues) > 12 or any(a >= b for a, b in zip(starts, starts[1:] + [plan.duration])):
             plan.warnings.append("Use up to six stereo pairs with increasing start times inside the clip." if stereo else
                                  "Use up to 12 timed sounds with increasing start times inside the clip.")
@@ -241,6 +245,16 @@ def _direct_audio(plan: ScenePlan) -> None:
                  and h["span"] == list(cue.span(1)) and h["recipe"].get("space") == "sound.L1"]
                 for cue in cues]
         keys = [group[0]["key"] if len(group) == 1 else None for group in hits]
+        if pairing == "mono_mix":
+            from ..audio.v2_synth import tonal_carrier
+
+            cells = [group[0]["recipe"]["bins"] for group in hits if len(group) == 1]
+            if (len(cells) != 2 or any(tonal_carrier(c) is None for c in cells)
+                    or abs(cells[0]["band"] - cells[1]["band"]) < 2):
+                plan.warnings.append("Mono mix needs two audible tonal cells with compatible crossing rates "
+                                     "in bands 2–6 at least two bands apart.")
+                return
+            starts = [0., 0.]
         phases = list(zip(keys[::2], keys[1::2])) if stereo else keys
         if (None in keys or (stereo and any(a == b for a, b in phases))
                 or any(a == b for a, b in zip(phases, phases[1:]))):
@@ -248,12 +262,14 @@ def _direct_audio(plan: ScenePlan) -> None:
                                  "Each timed sound change must resolve to a different sound.L1 cell.")
             return
         spec.pure_sounds = []
-        spec.sound_pairing = "stereo" if stereo else "sequence"
+        spec.sound_pairing = pairing
         for i, group in enumerate(hits):
             start = starts[i//2 if stereo else i]
             hit = group[0]
             spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
             channel = {"channel": ("left", "right")[i % 2]} if stereo else {}
+            if pairing == "mono_mix":
+                channel = {"channel": "mono", "gain": .5}
             plan.bindings.append({**hit, **channel, "startSeconds": start, "locked": True})
         return
     if len(list(_SOUND.finditer(plan.prompt))) > 1:

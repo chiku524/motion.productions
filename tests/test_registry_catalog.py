@@ -292,6 +292,51 @@ def test_timed_stereo_changes_are_independent(config, tmp_path, fps):
     assert short["checks"]["sound_sequence"]["status"] == "unsupported"
 
 
+MONO = "Mono mix: sound named Low Reed, plus sound named High Bell."
+TONES = [dict(domain="sound", key="s2.06-2-0-1-0", name="Low Reed"),
+         dict(domain="sound", key="s2.07-5-0-1-2", name="High Bell")]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_mono_layers_require_both_bands_in_same_frames(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = TONES
+    prompt = MONO + " A blue cube moves left."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.sound_pairing == "mono_mix"
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "mix.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    bindings = [dict(b, gain=0) for b in reversed(shot.bindings)]
+    assert verify_output(path, prompt, 2, bindings=bindings)["status"] == "pass"
+    for key, effect in [("sound_layer_1", "highpass=f=1000"), ("sound_layer_2", "lowpass=f=800"),
+                        ("mono_channels", "pan=stereo|c0=c0|c1=c0")]:
+        changed = tmp_path / (key + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, prompt, 2, bindings=bindings)["checks"]
+        assert checks[key]["status"] == "fail", checks
+        if key != "mono_channels":
+            assert checks["sound_mix"]["status"] == "fail"
+            assert checks["sound_layer_2" if key.endswith("1") else "sound_layer_1"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("key", ["s2.06-3-0-1-1", "s2.06-5-1-1-2", "s2.06-5-0-1-0"])
+def test_mono_mix_rejects_adjacent_noisy_and_incompatible_cells(config, key):
+    config.pop("api_base")
+    config["registry_mappings"] = [TONES[0], dict(TONES[1], key=key)]
+    shot = plan.compile_scene_plan(MONO, 2, config=config, seed=42)
+    assert not any(b["domain"] == "sound" for b in shot.bindings)
+    assert any("Mono mix" in warning for warning in shot.warnings)
+
+
 def test_invalid_stereo_has_no_partial_lock(config):
     config.pop("api_base")
     config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]

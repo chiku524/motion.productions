@@ -195,6 +195,17 @@ def test_timed_stereo_failure_targets_one_channel_in_one_phase():
     assert (row["role"], row["target"]) == ("sound", "43")
 
 
+def test_mono_layer_failure_selects_only_its_cell():
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in [("Reed", "s2.06-2-0-1-0"), ("Bell", "s2.07-5-0-1-2")]]
+    prompt = "Mono mix: sound named Reed, plus sound named Bell."
+    record(prompt, "sound_mix", bindings, duration=2)
+    assert not feedback.priorities()
+    record(prompt, "sound_layer_2", bindings, duration=2)
+    row, = feedback.priorities()
+    assert (row["role"], row["target"]) == ("sound", str(bindings[1]["recipe"]["ordinal"]))
+
+
 def test_returning_sound_failure_queues_only_the_returned_cell():
     labels = [("First", 2015), ("Second", 43), ("First", 2015)]
     bindings = [{"domain": "sound", "text": name,

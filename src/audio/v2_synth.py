@@ -52,7 +52,10 @@ def render_frame(
 ) -> np.ndarray:
     """One frame (n samples, int16 units, float64). RMS ~= amplitude*32768 unless the peak ceiling bites."""
     t = np.arange(n) / sr
-    if colour == "gated":
+    if colour == "periodic":
+        # Whole cycles keep the carrier concentrated in its own octave.
+        tone = np.sin(2 * np.pi * round(freq * n / sr) * np.arange(n) / n)
+    elif colour == "gated":
         # Two smooth bursts keep the carrier dominant while reducing zero
         # crossings. A quiet fundamental keeps the gaps stable through AAC.
         phase = 2 * np.pi * np.arange(n) / n
@@ -128,9 +131,20 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     }
 
 
+def tonal_carrier(bins, sample_rate=44100):
+    """Midpoint of frequencies compatible with both the octave and a sine's crossing rate."""
+    band, zcr = bins["band"], bins["zcr"]
+    if bins["flat"] or not bins["amp"] or not 2 <= band <= 6:
+        return None
+    crossings = (0., *K.SOUND_V2_ZCR_EDGES, 1.)
+    low = max(K.SOUND_V2_BAND_EDGES[band-1], crossings[zcr] * sample_rate / 2)
+    high = min(K.SOUND_V2_BAND_EDGES[band], crossings[zcr+1] * sample_rate / 2)
+    return (low + high) / 2 if high - low >= 120 else None
+
+
 def synth_v2_cells(
     ordinals: list[int], duration_ms: int, *, seed: int = 0, sample_rate: int = 44100, fps: float = 24.0,
-    switch_seconds: float | list[float] | None = None,
+    switch_seconds: float | list[float] | None = None, periodic: bool = False,
 ):
     """Mono 16-bit audio split evenly for surveys or at requested changes.
 
@@ -158,7 +172,15 @@ def synth_v2_cells(
         lengths = [b - a for a, b in zip(edges, edges[1:])]
     # Repeated cues share the deterministic calibration, while each phase
     # still gets its own noise stream and exact sample interval.
-    calibrated = {o: plan_cell(o, sr=sample_rate, fps=fps, seed=seed) for o in dict.fromkeys(cells)}
+    calibrated = {}
+    for o in dict.fromkeys(cells):
+        if periodic:
+            freq = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(o))), sample_rate)
+            if freq is None:
+                raise ValueError("No separated tonal carrier for this cell")
+            calibrated[o] = dict(K.sound_v2_cell_center(o), ordinal=o, freq=freq, colour="periodic", noise_ratio=0.)
+        else:
+            calibrated[o] = plan_cell(o, sr=sample_rate, fps=fps, seed=seed)
     plans = [calibrated[o].copy() for o in cells]
     chunks: list[np.ndarray] = []
     start = 0

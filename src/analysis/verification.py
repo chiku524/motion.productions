@@ -13,7 +13,7 @@ import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
-from ..knowledge.keyspace import SOUND_V2_FIELDS, sound_v2_bins
+from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
@@ -158,7 +158,13 @@ def _requirements(prompt, bindings):
         # consistent recipe and never infer order or timing from the plan.
         cells = [aliases[label][0] for label in labels]
         left = re.search(r"\bleft channel\s*:\s*$", text[:cues[0].start()]) if cues else None
-        if left:
+        mix = re.search(r"\bmono mix\s*:\s*$", text[:cues[0].start()]) if len(cues) == 2 else None
+        if mix:
+            changes = []
+            valid = (re.fullmatch(r"\s*,\s*plus\s+", text[cues[0].end():cues[1].start()])
+                     and all(c["flat"] == 0 and c["amp"] > 0 and 2 <= c["band"] <= 6 for c in cells)
+                     and abs(cells[0]["band"] - cells[1]["band"]) >= 2)
+        elif left:
             links = [text[a.end():b.start()] for a, b in zip(cues, cues[1:])]
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+left channel\s*:\s*", link)
                        for link in links[1::2]]
@@ -171,12 +177,14 @@ def _requirements(prompt, bindings):
         if (len(cues) == cue_count and valid and all(changes)
                 and all(len(aliases[k]) <= labels.count(k) and all(v == aliases[k][0] for v in aliases[k])
                         for k in set(labels))):
-            if left:
+            if mix:
+                wants["mono_mix"] = cells
+            elif left:
                 wants["stereo"] = [dict(left=a, right=b) for a, b in pairs]
             else:
                 wants["sound_cells"] = cells
             wants["sound_times"] = [float(m[1]) for m in changes]
-            text = text[:left.start() if left else cues[0].start()] + " " + text[cues[-1].end():]
+            text = text[:(mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
         else:
             unsupported.append("sound_sequence")
     elif take(r"sound named|sound of|audio of"):
@@ -1015,6 +1023,48 @@ def _stereo_cells(samples, fps, frames, wants, check):
               "both requested cells in the same frames in > 50% of each window")
 
 
+def _mono_layers(path, samples, fps, frames, cells, check):
+    """Check two separated tonal bands in the actual mono delivery."""
+    try:
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                                "stream=channels", "-of", "csv=p=0", str(path)],
+                               capture_output=True, timeout=10, check=True)
+        channels = int(probe.stdout.strip())
+    except (ValueError, OSError, subprocess.SubprocessError):
+        check("mono_channels", None)
+        return
+    check("mono_channels", channels == 1, channels, 1)
+    if channels != 1:
+        return
+    if any((SOUND_V2_BAND_EDGES[c["band"]] - SOUND_V2_BAND_EDGES[c["band"]-1]) < 6 * fps for c in cells):
+        check("sound_mix", None, fps, "at least six frequency bins per octave")
+        return
+    matches = np.zeros((2, frames), dtype=bool)
+    for i in range(frames):
+        chunk = samples[round(i*RATE/fps):round((i+1)*RATE/fps)]
+        if not chunk.size:
+            continue
+        spectrum = np.fft.rfft(chunk)
+        frequencies = np.fft.rfftfreq(chunk.size, 1/RATE)
+        for j, cell in enumerate(cells):
+            low, high = SOUND_V2_BAND_EDGES[cell["band"]-1:cell["band"]+1]
+            selected = (frequencies >= low) & (frequencies < high)
+            isolated = np.where(selected, spectrum, 0)
+            power = np.abs(isolated)**2
+            # Gated tones can split their energy across two spectral peaks.
+            # A bandpass alone would artificially suppress flatness.
+            if selected.sum() < 6 or not power.any() or np.partition(power, -2)[-2:].sum() < .6 * power.sum():
+                continue
+            recovered = np.fft.irfft(isolated, n=chunk.size) * 2
+            m = measure_audio_frame(recovered, RATE)
+            bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
+            matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
+    for key, mask in zip(("sound_layer_1", "sound_layer_2", "sound_mix"), (*matches, matches.all(axis=0))):
+        start, hits, size = _weakest_window(mask, fps, frames)
+        check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size},
+              "tonal band matches in > 50% of every window")
+
+
 def _acoustics(samples, fps, frames, bins, check):
     target = [bins[key] for key in SOUND_V2_FIELDS]
     matches = _measured_bins(samples, fps, frames) == target
@@ -1200,6 +1250,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
     if "stereo" in wants:
         _stereo_cells(samples, fps, frames, wants, check)
+    if "mono_mix" in wants:
+        _mono_layers(path, samples, fps, frames, wants["mono_mix"], check)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
         check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),

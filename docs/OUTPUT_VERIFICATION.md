@@ -169,6 +169,14 @@ The verifier splits decoded audio at rounded sample offsets for each video frame
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
+## Mono tone verification
+
+For a [two-tone mono mix](COMPOSITION.md#two-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires at least six frequency bins per band and 60% of band energy in the two strongest bins. It then reverses the fixed half gain and measures the five acoustic bins of the isolated signal. Each layer and both together must match in more than half the frames in every window.
+
+The example tones matched together in all 48 frames of a 720p studio render at 24 fps and all 60 frames of a procedural render at 30 fps. Applying a 1 kHz high-pass filter to the studio clip reduced the lower tone to 0 of 24 matches in the weakest window while the higher tone retained 24. An 800 Hz low-pass filter reversed those scores. Both edits failed the joint check.
+
+This establishes evidence for two separated tonal bands. Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. The test cannot recover arbitrary mixed sources or establish perceived timbre.
+
 ## Stereo sound verification
 
 The verifier reads [channel assignments](COMPOSITION.md#simultaneous-stereo-sounds) from the original prompt. Registry bindings supply only the five acoustic bins. Decoding at 44.1 kHz preserves the left and right samples. The `sound_left` and `sound_right` checks each require a majority of matching frames in every window. The `sound_overlap` check requires both channels to match in the **same frames** for a majority of each window. Two distinct cells are required, so duplicating one mono signal cannot pass.

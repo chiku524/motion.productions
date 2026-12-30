@@ -37,6 +37,8 @@ The synthesizer and discovery extractor use rounded sample boundaries per frame.
 
 For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a failed left or right check prioritizes the corresponding registry cell in that phase. A timing or overlap failure alone gives no evidence about which individual cell needs work and creates no survey target.
 
+For [mono mixes](OUTPUT_VERIFICATION.md#mono-tone-verification), a failed layer directs the sound survey to that layer's cell. A failed joint check alone leaves the survey unchanged. The isolated survey cannot establish that the two tones survive mixing together.
+
 ## Percentage path probes
 
 For direct horizontal or vertical travel, the balanced probe preserves the requested color, shape and direction. A missing subject or wrong direction can trigger this test. A hit requires both shape visibility and displacement in the requested direction. The synthetic prompt omits the original setting, so it cannot establish that contrast improved against the original background.

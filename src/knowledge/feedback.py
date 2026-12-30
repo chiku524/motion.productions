@@ -152,6 +152,9 @@ def _targets(prompt, plan, report):
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     stereo = wants.get("stereo", [])
+    for i, bins in enumerate(wants.get("mono_mix", []), 1):
+        if f"sound_layer_{i}" in failed:
+            yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     for i, phase in enumerate(stereo):
         suffix = f"_{i+1}" if len(stereo) > 1 else ""
         for side, bins in phase.items():
