@@ -73,7 +73,8 @@ _HANDOFF = re.compile(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+", re.
 
 def _sound_sequence(prompt):
     cues = list(_SOUND.finditer(prompt))
-    if len(cues) < 2:
+    isolated = re.search(r"\b(left|right) channel only\s*:\s*$", prompt[:cues[0].start()], re.I) if cues else None
+    if len(cues) < 2 and not isolated:
         return None
     mix = re.search(r"\bmono mix\s*:\s*$", prompt[:cues[0].start()], re.I)
     if mix:
@@ -99,6 +100,8 @@ def _sound_sequence(prompt):
         if not timing:
             return None
         starts.append(float(timing[1]))
+    if isolated:
+        return cues, starts, isolated.start(), "isolated"
     return cues, starts, left.start() if left else cues[0].start(), "stereo" if left else "sequence"
 
 
@@ -239,7 +242,7 @@ def _direct_audio(plan: ScenePlan) -> None:
     # Only explicit sound phrases select a named bed. Descriptive prose stays with the interpreter.
     sequence = _sound_sequence(plan.prompt)
     if sequence:
-        cues, starts, _, pairing = sequence
+        cues, starts, offset, pairing = sequence
         stereo = pairing == "stereo"
         if len(cues) > 12 or any(a >= b for a, b in zip(starts, starts[1:] + [plan.duration])):
             plan.warnings.append("Use up to six stereo pairs with increasing start times inside the clip." if stereo else
@@ -274,6 +277,10 @@ def _direct_audio(plan: ScenePlan) -> None:
             hit = group[0]
             spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
             channel = {"channel": ("left", "right")[i % 2]} if stereo else {}
+            if pairing == "isolated":
+                side = plan.prompt[offset:].split()[0].lower()
+                spec.pure_sounds[-1]["channel"] = side
+                channel = {"channel": side, "exclusive": True}
             if pairing == "mono_mix":
                 channel = {"channel": "mono", "gain": 1 / len(cues)}
             plan.bindings.append({**hit, **channel, "startSeconds": start, "locked": True})

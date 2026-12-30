@@ -39,6 +39,14 @@ Use up to 12 consecutive named sound.L1 cells. Each change must select a differe
 
 Video AI displays each requested start time, including the return. The production planner warns and leaves the sequence unlocked if any cue is ambiguous or unresolved. Allow at least four frames per sound for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes).
 
+## Sound in one channel only
+
+Try “Right channel only: sound named Glass Chime.” or “Left channel only: sound named Glass Chime, then at 1.25 seconds sound named Copper Tone. A red cube moves right. Fixed camera.”
+
+Use the channel prefix once before the first sound. It applies to the entire clip. Use one to twelve named sound.L1 cells with increasing change times inside the clip. Each change needs a different cell from the previous one. The example names use local registry mappings. Explicit silence still takes precedence.
+
+The planner records the side and `exclusive` flag on each sound binding. The Python generator supports both stereo WAV and the video soundtrack. It silences the opposite channel again after mixing event accents. The [decoded channel checks](OUTPUT_VERIFICATION.md#sound-in-one-channel-only) also apply to studio renders. Other audio on the active side can affect cell recognition.
+
 ## Simultaneous stereo sounds
 
 > Left channel: sound named Glass Chime, right channel: sound named Copper Tone. A red ball moves right while a blue cube moves left.

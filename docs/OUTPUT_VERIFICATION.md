@@ -473,6 +473,14 @@ Two-second 320×192 H.264/AAC renders of Copper Pipe, Low Reed and Silver Whistl
 
 Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. Two layers with identical octave and crossing-rate bins remain indistinguishable. The test cannot recover arbitrary mixed sources or establish perceived timbre.
 
+## Sound in one channel only
+
+For [a single active side](COMPOSITION.md#sound-in-one-channel-only), the verifier reads the side from the prompt. It requires two decoded channels. On the requested side it measures all five acoustic bins and applies the same continuity and transition checks as for unassigned sounds. On the opposite side, `channel_isolation` requires a peak of at most one sample unit over the entire signed 16-bit PCM stream. A mono delivery fails the stereo requirement even when the cell matches.
+
+In a two-second 1280×720 studio MP4 at 24 fps, Glass Chime switched to Copper Tone on the left at frame 30. Both phases matched throughout and the right channel peaked at zero. The red cube remained visible in 48 frames and moved right by 68.4% of frame width. A 512×288 procedural clip with Glass Chime on the right matched all 48 frames and had a left peak of zero. Both used H.264 and AAC.
+
+Regression tests reject a reversed side in the brief, copying the active signal to both channels and replacing stereo with mono. These checks establish channel routing at decode time. Playback devices may mix or swap speakers. The active side stays fixed for the clip.
+
 ## Stereo sound verification
 
 The `stereo_channels` check requires two delivered channels. A mono or surround stream fails before the verifier scores any left and right registry cells.

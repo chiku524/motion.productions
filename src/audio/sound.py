@@ -78,6 +78,18 @@ def generate_tone(
     return seg.raw_data
 
 
+def _isolate_channel(audio, side):
+    from pydub import AudioSegment
+
+    if side not in ("left", "right"):
+        raise ValueError("Expected left or right audio channel")
+    mono = audio if audio.channels == 1 else audio.split_to_mono()[int(side == "right")]
+    silent = AudioSegment(data=bytes(len(mono.raw_data)), frame_rate=mono.frame_rate,
+                          sample_width=mono.sample_width, channels=1)
+    pair = (mono, silent) if side == "left" else (silent, mono)
+    return AudioSegment.from_mono_audiosegments(*pair)
+
+
 def mix_audio_to_video(
     video_path: Path,
     output_path: Path | None = None,
@@ -194,6 +206,10 @@ def mix_audio_to_video(
                 duration_ms=duration_ms,
                 script_beats=script_beats,
             )
+
+    if sound_pairing == "isolated" and pure_sounds and presence != "silence":
+        # Route the entire bed after event accents so the other channel stays silent.
+        audio = _isolate_channel(audio, pure_sounds[0]["channel"])
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         tmp_wav = f.name
@@ -627,11 +643,12 @@ def generate_audio_from_pure_sounds(
                                          sample_rate=sample_rate, fps=fps,
                                          switch_seconds=[e["startSeconds"] for e in changes[1:]] or None)[0])
         return AudioSegment.from_mono_audiosegments(*layers)
-    if pairing_kind == "sequence" and len(entries) >= 2:
+    if (pairing_kind == "sequence" and len(entries) >= 2) or (pairing_kind == "isolated" and entries):
         from .v2_synth import synth_v2_cells
-        return synth_v2_cells([e["ordinal"] for e in entries], duration_ms, seed=seed or 0,
-                              sample_rate=sample_rate, fps=fps,
-                              switch_seconds=[e["startSeconds"] for e in entries[1:]])[0]
+        bed = synth_v2_cells([e["ordinal"] for e in entries], duration_ms, seed=seed or 0,
+                             sample_rate=sample_rate, fps=fps,
+                             switch_seconds=[e["startSeconds"] for e in entries[1:]] or None)[0]
+        return _isolate_channel(bed, entries[0]["channel"]) if pairing_kind == "isolated" else bed
     if len(entries) == 1 and entries[0].get("space") == "sound.L1":
         from .v2_synth import synth_v2_cells
         return synth_v2_cells([entries[0]["ordinal"]], duration_ms, seed=seed or 0,

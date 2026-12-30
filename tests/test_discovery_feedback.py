@@ -338,6 +338,29 @@ def test_mono_probe_requires_independent_evidence_for_all_layers():
         assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("timed", [True, False])
+def test_isolated_probe_keeps_side_and_transition(monkeypatch, timed):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    labels = [("Chime", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0")]
+    bindings = [dict(domain="sound", text=name, recipe=keyspace.sound_v2_cell_summary(key))
+                for name, key in labels]
+    prompt = "Right channel only: sound named Chime"
+    checks = {"channel_isolation": {"status": "fail"}, "sound_cell": {"status": "fail"}}
+    if timed:
+        prompt += ", then at 1.25s sound named Reed"
+        checks = {"sound_switch": {"status": "fail"}, "sound_phase_1": {"status": "pass"},
+                  "sound_phase_2": {"status": "pass"}}
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    feedback.capture(prompt + ".", plan, {"status": "fail", "checks": checks})
+    row, = feedback.priorities()
+    ids = [b["recipe"]["ordinal"] for b in bindings]
+    fields = {"isolated": ids, "cut": 30, "side": "right"} if timed else {"isolated": ids[:1], "side": "right"}
+    assert row["role"] == "balanced" and json.loads(row["target"]) == fields
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_conflicting_aliases_cannot_queue_arbitrary_cells():
     bindings = [{"domain": "sound", "text": "Glass Chime",
                  "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(n))}

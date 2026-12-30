@@ -621,6 +621,66 @@ def test_named_sound_must_survive_each_second(config, tmp_path, fps):
     assert result["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("side,timed", [("left", True), ("right", False), ("right", True)])
+def test_isolated_sound_requires_original_channel_and_silent_partner(config, tmp_path, side, timed):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=24)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    cue = CUES if timed else "Sound named Glass Chime."
+    prompt = f"{side.title()} channel only: {cue} A red cube moves right. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.sound_pairing == "isolated"
+    sounds = [b for b in shot.bindings if b["domain"] == "sound"]
+    assert len(sounds) == (2 if timed else 1)
+    assert all(b["channel"] == side and b["exclusive"] for b in sounds)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "solo.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["channel_isolation"]["observed"] <= 1
+    if timed:
+        assert result["checks"]["sound_switch"]["observed"] == [30, 30]
+    other = "left" if side == "right" else "right"
+    swapped = prompt.replace(side.title(), other.title())
+    checks = verify_output(path, swapped, 2, bindings=shot.bindings)["checks"]
+    assert checks["channel_isolation"]["status"] == "fail"
+    assert checks["sound_phase_1" if timed else "sound_cell"]["status"] == "fail"
+    active = "c0" if side == "left" else "c1"
+    for layout, key in [("stereo|c0={0}|c1={0}", "channel_isolation"), ("mono|c0={0}", "stereo_channels")]:
+        changed = tmp_path / (key + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af",
+                        "pan=" + layout.format(active), "-c:a", "alac", str(changed)], check=True)
+        report = verify_output(changed, prompt, 2, bindings=shot.bindings)
+        assert report["checks"][key]["status"] == "fail", report
+
+
+def test_isolated_wav_and_unresolved_cue(config, tmp_path):
+    import wave
+
+    from src.audio.sound import generate_audio_only
+
+    config.pop("api_base")
+    config["registry_mappings"] = [dict(ROWS["sound"], domain="sound")]
+    prompt = "Right channel only: sound named Glass Chime."
+    shot = plan.compile_scene_plan(prompt, 2, config=config, seed=42)
+    path = generate_audio_only(2, tmp_path / "right.wav", pure_sounds=shot.spec.pure_sounds,
+                               pairing_kind=shot.spec.sound_pairing, seed=42)
+    with wave.open(str(path), "rb") as wav:
+        assert wav.getnchannels() == 2
+        data = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").reshape(-1, 2)
+    assert not data[:, 0].any() and data[:, 1].any()
+    unresolved = plan.compile_scene_plan(prompt[:-1] + ", then at 1s sound named Missing.",
+                                         2, config=config, seed=42)
+    assert not any(b["domain"] == "sound" for b in unresolved.bindings)
+    assert unresolved.warnings
+
+
 def test_named_sound_fields_cannot_be_assembled_from_different_channels(monkeypatch):
     from src.analysis import verification
 

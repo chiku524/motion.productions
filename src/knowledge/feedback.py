@@ -182,6 +182,8 @@ def _switch_targets(wants, duration, checks, failed):
             switches = {"sound_switch" if len(phases) == 2 else f"sound_switch_{i}"}
             required = {f"sound_phase_{i}", f"sound_phase_{i+1}"}
             fields = {"sequence": [_sound_ordinal(before), _sound_ordinal(after)]}
+            if "isolated" in wants:
+                fields = {"isolated": fields["sequence"], "side": wants["isolated"]}
         if not switches & failed or not all(checks.get(k, {}).get("status") == "pass" for k in required):
             continue
         cut = round(48 * (times[i]-times[i-1]) / (times[i+1]-times[i-1]))
@@ -198,7 +200,12 @@ def _targets(prompt, plan, report):
     wants, _ = _requirements(prompt, plan.bindings)
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
-    if "acoustics" in wants and failed & {"sound_cell", "sound_window"}:
+    routing = "isolated" in wants and failed & {"stereo_channels", "channel_isolation"}
+    if routing:
+        cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
+        for cell in cells:
+            yield "balanced", json.dumps({"isolated": [_sound_ordinal(cell)], "side": wants["isolated"]})
+    if not routing and "acoustics" in wants and failed & {"sound_cell", "sound_window"}:
         bins = wants["acoustics"]
         yield "sound", str(_sound_ordinal(bins))
     yield from _switch_targets(wants, plan.duration, checks, failed)
@@ -222,7 +229,7 @@ def _targets(prompt, plan, report):
             if "sound_" + side + suffix in failed:
                 yield "sound", str(_sound_ordinal(bins))
     for i, bins in enumerate(wants.get("sound_cells", [])):
-        if f"sound_phase_{i+1}" in failed:
+        if not routing and f"sound_phase_{i+1}" in failed:
             yield "sound", str(_sound_ordinal(bins))
     for key, setting in (("starfield", "space"), ("skyline", "city"), ("mountain_range", "mountain")):
         if not wants.get(key):
@@ -468,15 +475,19 @@ def _sound_names(ordinals):
 
 
 def _probe_prompt(fields):
-    if "stereo" in fields or "sequence" in fields:
+    if "isolated" in fields or "stereo" in fields or "sequence" in fields:
         stereo = "stereo" in fields
-        ids = fields["stereo" if stereo else "sequence"]
+        ids = fields["isolated" if "isolated" in fields else "stereo" if stereo else "sequence"]
         if len(ids) != (2 if stereo else 1) * (2 if "cut" in fields else 1):
             raise ValueError("Invalid sound probe phase count")
         names = _sound_names(ids)
         cues = [f"sound named {names[o]}" for o in ids]
         if stereo:
             cues = [f"left channel: {left}, right channel: {right}" for left, right in zip(cues[::2], cues[1::2])]
+        if "isolated" in fields:
+            if fields["side"] not in ("left", "right"):
+                raise ValueError("Invalid probe channel")
+            cues[0] = f"{fields['side']} channel only: {cues[0]}"
         if len(cues) == 2:
             return f"{cues[0]}, then at {fields['cut']/24:.8f} seconds {cues[1]}. A solid blue frame. No motion."
         return f"{cues[0]}. A solid blue frame. No motion."
@@ -568,10 +579,14 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
-    if "mono_mix" in fields or "stereo" in fields or "sequence" in fields:
+    if any(k in fields for k in ("mono_mix", "stereo", "sequence", "isolated")):
         required = {"audio_duration", "video_frames"}
         switches = set()
-        if "sequence" in fields:
+        if "isolated" in fields:
+            required.update(("stereo_channels", "channel_isolation"))
+        if "isolated" in fields and "cut" not in fields:
+            required.update(("sound_cell", "sound_window"))
+        elif "sequence" in fields or "isolated" in fields:
             required.update(("sound_phase_1", "sound_phase_2"))
             switches.add("sound_switch")
         elif "stereo" in fields and "cut" in fields:
@@ -643,7 +658,7 @@ def balanced_probe(cycle):
             surface = _SURFACE_CHECKS.intersection(fields)
             if mirror or surface:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
-            pairing = next((k for k in ("mono_mix", "stereo", "sequence") if k in fields), None)
+            pairing = next((k for k in ("mono_mix", "stereo", "sequence", "isolated") if k in fields), None)
             if pairing:
                 cfg["registry_mappings"] = [
                     dict(domain="sound", key=K.sound_v2_ordinal_to_key(ordinal), name=name)

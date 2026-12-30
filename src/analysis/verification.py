@@ -174,6 +174,7 @@ def _requirements(prompt, bindings):
             unsupported.append("sound_sequence" if cue_count > 1 else "named_sound")
             text = re.sub(pattern, " ", text)
             cues = []
+    isolated = re.search(r"\b(left|right) channel only\s*:\s*$", text[:cues[0].start()]) if cues else None
     if cue_count > 1 and cues:
         changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+(?:with (?:the )?)?",
                                 text[a.end():b.start()]) for a, b in zip(cues, cues[1:])]
@@ -211,14 +212,16 @@ def _requirements(prompt, bindings):
             wants["sound_times"] = [float(m[1]) for m in changes]
         else:
             unsupported.append("sound_sequence")
-        text = text[:(mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
+        text = text[:(isolated or mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
     elif cue_count == 1 and cues:
         choices = aliases[labels[0]]
         if len(choices) == 1:
             wants["acoustics"] = choices[0]
         else:
             unsupported.append("ambiguous_sound")
-        text = text[:cues[0].start()] + " " + text[cues[0].end():]
+        text = text[:(isolated or cues[0]).start()] + " " + text[cues[0].end():]
+    if isolated and ("acoustics" in wants or "sound_cells" in wants):
+        wants["isolated"] = isolated[1]
     text, terms, issues = _color_terms(text, bindings)
     if issues:
         # Never treat the only remaining recognizable color as the missing actor.
@@ -1970,10 +1973,21 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("silence"):
         peak = max(abs(int(samples.min())), abs(int(samples.max())))
         check("silence", peak <= 1, peak, "peak <= 1 in every channel")
-    if "acoustics" in wants:
-        _acoustics(samples, fps, frames, wants["acoustics"], check, report)
-    if "sound_cells" in wants:
-        _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check, report)
+    selected = samples
+    if "isolated" in wants:
+        side = wants["isolated"]
+        check("stereo_channels", channels == 2, channels, 2)
+        selected = None
+        if channels == 2:
+            index = 0 if side == "left" else 1
+            selected = samples[:, index]
+            other = samples[:, 1-index]
+            peak = max(abs(int(other.min())), abs(int(other.max())))
+            check("channel_isolation", peak <= 1, peak, f"peak <= 1 outside the {side} channel")
+    if selected is not None and "acoustics" in wants:
+        _acoustics(selected, fps, frames, wants["acoustics"], check, report)
+    if selected is not None and "sound_cells" in wants:
+        _sound_sequence(_measured_bins(selected, fps, frames), fps, wants, check, report)
     if "stereo" in wants:
         check("stereo_channels", channels == 2, channels, 2)
         if channels == 2:

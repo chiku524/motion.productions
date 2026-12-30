@@ -65,6 +65,12 @@ In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each aff
 
 The stereo phases lasted 18, 18 and 12 frames. The two probes preserved the 18:18 and 18:12 proportions and ran in separate slots at cycles 8 and 16. Each remained pending for delivery evaluation until the original unedited clip was rescored. These experiments test scheduling and decoding locally. They cannot establish whether the original timing issue recurs at a different frame rate or across a longer sequence.
 
+## Single channel probes
+
+For a [one-sided soundtrack](COMPOSITION.md#sound-in-one-channel-only), a missing stereo layout or leakage into the quiet channel queues a balanced probe for each distinct requested cell and side. The routing failure suppresses individual sound retries for that delivery because the wrong speaker may have been measured. When adjacent phases pass but the change time fails, the worker retains the side while replaying those two cells.
+
+Local two-second probes passed for a right-only cell and a right-only switch at frame 30. Both required a silent left channel, the intended stereo layout and decoded cell matches. This tests the local renderer. The desktop delivery rate remains unmeasured.
+
 ## Joint audio probes
 
 The balanced worker can revisit a combination when all individual layers passed but the decoded mix failed. This uses the existing two-second slot every eighth iteration. The sound worker continues surveying individual cells independently.
