@@ -190,6 +190,15 @@ def _requirements(prompt, bindings):
                              for a, b in zip(cues, cues[1:]))
                      and all(c["flat"] == 0 and c["amp"] > 0 and 2 <= c["band"] <= 6 for c in cells)
                      and len({(c["band"], c["zcr"]) for c in cells}) == len(cells))
+        elif isolated:
+            changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
+                                    r"(?:(left|right) channel only\s*:\s*)?(?:with (?:the )?)?",
+                                    text[a.end():b.start()]) for a, b in zip(cues, cues[1:])]
+            sides = [isolated[1]]
+            for change in changes:
+                sides.append(change[2] if change and change[2] else sides[-1])
+            phases = list(zip(cells, sides))
+            valid = all(a != b for a, b in zip(phases, phases[1:]))
         elif left:
             links = [text[a.end():b.start()] for a, b in zip(cues, cues[1:])]
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+left channel\s*:\s*", link)
@@ -210,6 +219,8 @@ def _requirements(prompt, bindings):
             else:
                 wants["sound_cells"] = cells
             wants["sound_times"] = [float(m[1]) for m in changes]
+            if isolated and len(set(sides)) > 1:
+                wants["sound_sides"] = sides
         else:
             unsupported.append("sound_sequence")
         text = text[:(isolated or mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
@@ -1547,6 +1558,9 @@ def _sound_sequence(measured, fps, wants, check, report):
     masks = []
     for i, (bins, start, end) in enumerate(zip(wants["sound_cells"], edges, edges[1:])):
         by_channel = _channel_matches(measured, bins).all(axis=2)
+        if "sound_sides" in wants:
+            channel = int(wants["sound_sides"][i] == "right")
+            by_channel = by_channel[:, channel:channel+1]
         if by_channel.shape[1] > 1:
             report.setdefault("soundChannelMatches", []).append(by_channel[start:end].sum(axis=0).tolist())
         match = by_channel.any(axis=1)
@@ -1978,7 +1992,22 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         side = wants["isolated"]
         check("stereo_channels", channels == 2, channels, 2)
         selected = None
-        if channels == 2:
+        if channels == 2 and "sound_sides" in wants:
+            edges = _sound_edges(frames, fps, wants, check)
+            if edges:
+                selected = samples
+                sides = wants["sound_sides"]
+                peaks = []
+                for i, (start, end) in enumerate(zip(edges, edges[1:])):
+                    # Allow one frame of codec spill on each side of a channel cut.
+                    start += int(i > 0 and sides[i-1] != sides[i])
+                    end -= int(i+1 < len(sides) and sides[i+1] != sides[i])
+                    stop = round(end*RATE/fps) if end < frames else len(samples)
+                    quiet = samples[round(start*RATE/fps):stop, int(sides[i] == "left")]
+                    peaks.append(max(abs(int(quiet.min())), abs(int(quiet.max()))) if quiet.size else None)
+                check("channel_isolation", None not in peaks and max(peaks) <= 1, peaks,
+                      "peak <= 1 on the inactive side outside one frame of each channel cut")
+        elif channels == 2:
             index = 0 if side == "left" else 1
             selected = samples[:, index]
             other = samples[:, 1-index]

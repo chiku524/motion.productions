@@ -43,9 +43,15 @@ Video AI displays each requested start time, including the return. The productio
 
 Try “Right channel only: sound named Glass Chime.” or “Left channel only: sound named Glass Chime, then at 1.25 seconds sound named Copper Tone. A red cube moves right. Fixed camera.”
 
-Use the channel prefix once before the first sound. It applies to the entire clip. Use one to twelve named sound.L1 cells with increasing change times inside the clip. Each change needs a different cell from the previous one. The example names use local registry mappings. Explicit silence still takes precedence.
+Use the channel prefix before the first sound. It stays active until a later cue specifies a different side. Use one to twelve named sound.L1 cells with increasing change times inside the clip. Each change needs a different cell, side or both. The example names use local registry mappings. Explicit silence still takes precedence.
 
 The planner records the side and `exclusive` flag on each sound binding. The Python generator supports both stereo WAV and the video soundtrack. It silences the opposite channel again after mixing event accents. The [decoded channel checks](OUTPUT_VERIFICATION.md#sound-in-one-channel-only) also apply to studio renders. Other audio on the active side can affect cell recognition.
+
+### Switching sides
+
+Try “Left channel only: sound named Glass Chime, then at 0.75 seconds right channel only: sound named Glass Chime, then at 1.5 seconds left channel only: sound named Copper Tone. A red cube moves right. Fixed camera.”
+
+The waveform continues across a side change when the cell stays the same. A WAV test compared every sample with a fixed-side reference and found the same samples on the opposite channel after 0.75 seconds. The mix changes sides at the nearest video frame. The [independent check](OUTPUT_VERIFICATION.md#timed-channel-handoffs) measures both the requested sound and silence on the other side. This is an abrupt switch. Continuous panning and crossfades need separate controls.
 
 ## Simultaneous stereo sounds
 

@@ -184,7 +184,14 @@ def _switch_targets(wants, duration, checks, failed):
             fields = {"sequence": [_sound_ordinal(before), _sound_ordinal(after)]}
             if "isolated" in wants:
                 fields = {"isolated": fields["sequence"], "side": wants["isolated"]}
-        if not switches & failed or not all(checks.get(k, {}).get("status") == "pass" for k in required):
+        routing = False
+        if "sound_sides" in wants:
+            fields["side"], fields["nextSide"] = wants["sound_sides"][i-1:i+1]
+            peaks = checks.get("channel_isolation", {}).get("observed")
+            routing = "stereo_channels" in failed or ("channel_isolation" in failed and (
+                not isinstance(peaks, list) or any(p is None or p > 1 for p in peaks[i-1:i+1])))
+        if not routing and (not switches & failed or not all(
+                checks.get(k, {}).get("status") == "pass" for k in required)):
             continue
         cut = round(48 * (times[i]-times[i-1]) / (times[i+1]-times[i-1]))
         if 4 <= cut <= 44:
@@ -201,7 +208,7 @@ def _targets(prompt, plan, report):
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
     routing = "isolated" in wants and failed & {"stereo_channels", "channel_isolation"}
-    if routing:
+    if routing and "sound_sides" not in wants:
         cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
         for cell in cells:
             yield "balanced", json.dumps({"isolated": [_sound_ordinal(cell)], "side": wants["isolated"]})
@@ -488,6 +495,10 @@ def _probe_prompt(fields):
             if fields["side"] not in ("left", "right"):
                 raise ValueError("Invalid probe channel")
             cues[0] = f"{fields['side']} channel only: {cues[0]}"
+            if "nextSide" in fields:
+                if fields["nextSide"] not in ("left", "right") or len(cues) != 2:
+                    raise ValueError("Invalid probe handoff")
+                cues[1] = f"{fields['nextSide']} channel only: {cues[1]}"
         if len(cues) == 2:
             return f"{cues[0]}, then at {fields['cut']/24:.8f} seconds {cues[1]}. A solid blue frame. No motion."
         return f"{cues[0]}. A solid blue frame. No motion."

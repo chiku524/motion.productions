@@ -660,6 +660,42 @@ def test_isolated_sound_requires_original_channel_and_silent_partner(config, tmp
         assert report["checks"][key]["status"] == "fail", report
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30, 60])
+def test_timed_channel_handoff_preserves_cell_and_switches(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = ("Left channel only: sound named Glass Chime, then at 0.75s right channel only: "
+              "sound named Glass Chime, then at 1.25s sound named Copper Tone, "
+              "then at 1.6s left channel only: sound named Copper Tone. A red cube moves right.")
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert [b["channel"] for b in shot.bindings if b["domain"] == "sound"] == ["left", "right", "right", "left"]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "swap.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    checks = result["checks"]
+    assert max(checks["channel_isolation"]["observed"]) <= 1
+    for i, time in enumerate((.75, 1.25, 1.6), 1):
+        assert checks[f"sound_switch_{i}"]["expected"]["frame"] == round(time*fps)
+    altered = [dict(b, startSeconds=0, channel="right") for b in reversed(shot.bindings)]
+    assert verify_output(path, prompt, 2, bindings=altered)["status"] == "pass"
+    late = verify_output(path, prompt.replace("0.75", "0.9"), 2, bindings=shot.bindings)["checks"]
+    assert late["sound_switch_1"]["status"] == late["channel_isolation"]["status"] == "fail"
+    leaked = tmp_path / "both.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy",
+                    "-af", "pan=stereo|c0=c0+c1|c1=c0+c1", "-c:a", "alac", str(leaked)], check=True)
+    copied = verify_output(leaked, prompt, 2, bindings=shot.bindings)["checks"]
+    assert copied["channel_isolation"]["status"] == "fail"
+    assert copied["sound_switch_1"]["status"] == "fail"
+
+
 def test_isolated_wav_and_unresolved_cue(config, tmp_path):
     import wave
 
@@ -675,6 +711,17 @@ def test_isolated_wav_and_unresolved_cue(config, tmp_path):
         assert wav.getnchannels() == 2
         data = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").reshape(-1, 2)
     assert not data[:, 0].any() and data[:, 1].any()
+    handoff = prompt[:-1] + ", then at 0.75s left channel only: sound named Glass Chime."
+    routed = plan.compile_scene_plan(handoff, 2, config=config, seed=42)
+    path = generate_audio_only(2, tmp_path / "switched.wav", pure_sounds=routed.spec.pure_sounds,
+                               pairing_kind=routed.spec.sound_pairing, seed=42)
+    with wave.open(str(path), "rb") as wav:
+        cut = round(.75*wav.getframerate())
+        switched = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").reshape(-1, 2)
+    np.testing.assert_array_equal(switched[:cut], data[:cut])
+    np.testing.assert_array_equal(switched[cut:], data[cut:, ::-1])
+    unchanged = plan.compile_scene_plan(handoff.replace("left", "right"), 2, config=config, seed=42)
+    assert not any(b["domain"] == "sound" for b in unchanged.bindings)
     unresolved = plan.compile_scene_plan(prompt[:-1] + ", then at 1s sound named Missing.",
                                          2, config=config, seed=42)
     assert not any(b["domain"] == "sound" for b in unresolved.bindings)

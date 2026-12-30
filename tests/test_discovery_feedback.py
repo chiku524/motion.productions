@@ -361,6 +361,23 @@ def test_isolated_probe_keeps_side_and_transition(monkeypatch, timed):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_replay_only_the_leaking_channel_transition(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    cell = keyspace.sound_v2_cell_summary("s2.08-4-0-1-0")
+    bindings = [dict(domain="sound", text="Chime", recipe=cell)]
+    prompt = ("Right channel only: sound named Chime, then at 0.5s left channel only: sound named Chime, "
+              "then at 1.5s right channel only: sound named Chime.")
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    checks = {"channel_isolation": {"status": "fail", "observed": [0, 0, 900]}}
+    feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+    row, = feedback.priorities()
+    assert json.loads(row["target"]) == {"isolated": [cell["ordinal"]]*2, "side": "left",
+                                         "nextSide": "right", "cut": 32}
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_conflicting_aliases_cannot_queue_arbitrary_cells():
     bindings = [{"domain": "sound", "text": "Glass Chime",
                  "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(n))}

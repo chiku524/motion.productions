@@ -78,16 +78,18 @@ def generate_tone(
     return seg.raw_data
 
 
-def _isolate_channel(audio, side):
+def _isolate_channel(audio, entries, fps):
+    """Route on the same frame boundaries as the registry synthesizer."""
+    import numpy as np
     from pydub import AudioSegment
 
-    if side not in ("left", "right"):
-        raise ValueError("Expected left or right audio channel")
-    mono = audio if audio.channels == 1 else audio.split_to_mono()[int(side == "right")]
-    silent = AudioSegment(data=bytes(len(mono.raw_data)), frame_rate=mono.frame_rate,
-                          sample_width=mono.sample_width, channels=1)
-    pair = (mono, silent) if side == "left" else (silent, mono)
-    return AudioSegment.from_mono_audiosegments(*pair)
+    source = np.asarray(audio.get_array_of_samples()).reshape(-1, audio.channels)
+    output = np.zeros((len(source), 2), dtype=source.dtype)
+    edges = [0, *(round(round(e["startSeconds"]*fps)*audio.frame_rate/fps) for e in entries[1:]), len(source)]
+    for entry, start, end in zip(entries, edges, edges[1:]):
+        channel = ("left", "right").index(entry["channel"])
+        output[start:end, channel] = source[start:end, channel if audio.channels > 1 else 0]
+    return AudioSegment(data=output.tobytes(), frame_rate=audio.frame_rate, sample_width=audio.sample_width, channels=2)
 
 
 def mix_audio_to_video(
@@ -209,7 +211,7 @@ def mix_audio_to_video(
 
     if sound_pairing == "isolated" and pure_sounds and presence != "silence":
         # Route the entire bed after event accents so the other channel stays silent.
-        audio = _isolate_channel(audio, pure_sounds[0]["channel"])
+        audio = _isolate_channel(audio, pure_sounds, fps)
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         tmp_wav = f.name
@@ -220,6 +222,8 @@ def mix_audio_to_video(
                 # Keep every video packet. -shortest can discard the last reordered H.264 frame.
                 ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav,
                  "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+                 # Preserve short gated tones through high-frame-rate channel changes.
+                 *(["-b:a", "320k"] if sound_pairing == "isolated" and fps > 30 else []),
                  "-af", f"apad,atrim=duration={duration:.6f}",
                  # moov atom at the front: browsers can start playback after the first range request.
                  "-movflags", "+faststart", str(output_path)],
@@ -645,10 +649,11 @@ def generate_audio_from_pure_sounds(
         return AudioSegment.from_mono_audiosegments(*layers)
     if (pairing_kind == "sequence" and len(entries) >= 2) or (pairing_kind == "isolated" and entries):
         from .v2_synth import synth_v2_cells
-        bed = synth_v2_cells([e["ordinal"] for e in entries], duration_ms, seed=seed or 0,
+        changes = [entries[0]] + [b for a, b in zip(entries, entries[1:]) if a["ordinal"] != b["ordinal"]]
+        bed = synth_v2_cells([e["ordinal"] for e in changes], duration_ms, seed=seed or 0,
                              sample_rate=sample_rate, fps=fps,
-                             switch_seconds=[e["startSeconds"] for e in entries[1:]] or None)[0]
-        return _isolate_channel(bed, entries[0]["channel"]) if pairing_kind == "isolated" else bed
+                             switch_seconds=[e["startSeconds"] for e in changes[1:]] or None)[0]
+        return _isolate_channel(bed, entries, fps) if pairing_kind == "isolated" else bed
     if len(entries) == 1 and entries[0].get("space") == "sound.L1":
         from .v2_synth import synth_v2_cells
         return synth_v2_cells([entries[0]["ordinal"]], duration_ms, seed=seed or 0,

@@ -71,6 +71,8 @@ For a [one-sided soundtrack](COMPOSITION.md#sound-in-one-channel-only), a missin
 
 Local two-second probes passed for a right-only cell and a right-only switch at frame 30. Both required a silent left channel, the intended stereo layout and decoded cell matches. This tests the local renderer. The desktop delivery rate remains unmeasured.
 
+For [timed channel handoffs](OUTPUT_VERIFICATION.md#timed-channel-handoffs), a failed layout queues adjacent pairs. When leakage is localized, only pairs touching an affected phase are eligible. Each probe preserves both sides and the two cells, including a single cell moving between speakers. In a three-phase test with leakage confined to the last phase, only the second boundary entered the queue. The probe switched from left to right at frame 32 of 48 and passed.
+
 ## Joint audio probes
 
 The balanced worker can revisit a combination when all individual layers passed but the decoded mix failed. This uses the existing two-second slot every eighth iteration. The sound worker continues surveying individual cells independently.

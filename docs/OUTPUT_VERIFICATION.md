@@ -479,7 +479,17 @@ For [a single active side](COMPOSITION.md#sound-in-one-channel-only), the verifi
 
 In a two-second 1280×720 studio MP4 at 24 fps, Glass Chime switched to Copper Tone on the left at frame 30. Both phases matched throughout and the right channel peaked at zero. The red cube remained visible in 48 frames and moved right by 68.4% of frame width. A 512×288 procedural clip with Glass Chime on the right matched all 48 frames and had a left peak of zero. Both used H.264 and AAC.
 
-Regression tests reject a reversed side in the brief, copying the active signal to both channels and replacing stereo with mono. These checks establish channel routing at decode time. Playback devices may mix or swap speakers. The active side stays fixed for the clip.
+Regression tests reject a reversed side in the brief, copying the active signal to both channels and replacing stereo with mono. These checks establish channel routing at decode time. Playback devices may mix or swap speakers. With no side changes, the silence check includes every sample.
+
+### Timed channel handoffs
+
+When the brief changes the active side, the verifier compares each cell against its requested channel throughout the clip. It uses those matches to infer each switch without relying on the planner's channel or timing metadata. Only the quiet-channel peak check excludes one frame on either side of each channel change to allow AAC spill. Brief leakage within these margins can escape detection. Each phase needs at least four frames.
+
+The [studio example](COMPOSITION.md#switching-sides) at 1280×720 and 24 fps moved Glass Chime from left to right at frame 18, then switched to Copper Tone on the left at frame 36. Both switches had a unique best frame. All 48 frames matched the intended sound and the quiet-channel peaks outside the margins were zero.
+
+A second two-second test moved Glass Chime to the right at 0.75 s, kept Copper Tone on the right from 1.25 s and moved it left at 1.6 s. At 24 and 30 fps all frames matched. At 60 fps, the first phase initially matched only 17.8% of frames. The Python muxer now requests 320 kbps AAC for isolated channels above 30 fps. This raised the four phase scores to 64.4%, 73.3%, 85.7% and 91.7%. The first measured change spanned frames 45–46 against a target of 45. The others were at frames 75 and 96. This setting can increase file size. Results depend on the encoder and registry cell.
+
+At all three rates, the verifier rejected a requested first switch delayed to 0.9 s and an edit that copied both sounds to both channels.
 
 ## Stereo sound verification
 
