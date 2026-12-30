@@ -44,6 +44,10 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture in ("cross", "vertical_cross"):
+                half = 10 if texture == "vertical_cross" else 8
+                frame[72-half:72+half] = (12, 12, 225)
+                frame[:, 128-half:128+half] = (12, 12, 225)
             elif texture == "broad":
                 frame[64:80] = (12, 12, 225)
             elif texture == "curves":
@@ -51,7 +55,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
-            mask = np.maximum(abs(dx), abs(dy)) < 15 if box else dx**2 + dy**2 < 15**2
+            radius = 24 if texture in ("cross", "vertical_cross") else 15
+            mask = np.maximum(abs(dx), abs(dy)) < radius if box else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
                 frame[mask] = (12, 12, 225)
             if partner:
@@ -76,7 +81,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
         elif not (missing and i == 20):
             cy = 40 + 68 * (1 - abs(i % 24 - 12) / 12) ** 2
             frame[(x - (25 + 4 * i)) ** 2 + (y - cy) ** 2 < 16 ** 2] = (240, 14, 14)
-        frames.append(frame)
+        frames.append(frame.transpose(1, 0, 2) if texture == "vertical_cross" else frame)
     pcm = np.zeros(48000)
     for i, start in enumerate([12000, 36000]):
         amp = [12000, 5000][1 - i if reverse else i]
@@ -84,7 +89,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
     audio = path.with_suffix(".pcm")
     audio.write_bytes(pcm.astype("<i2").tobytes())
     args = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "rawvideo",
-            "-s", "256x144", "-pix_fmt", "rgb24", "-framerate", "24", "-i", "-",
+            "-s", "144x256" if texture == "vertical_cross" else "256x144",
+            "-pix_fmt", "rgb24", "-framerate", "24", "-i", "-",
             "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(audio), "-c:v", "libx264",
             "-pix_fmt", "yuv420p", "-c:a", "aac"]
     if mute:
@@ -406,7 +412,7 @@ def test_component_merges_split_runs_and_bounds_fragmentation():
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross"])
 def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
     path = encode(tmp_path / "texture.mp4", texture=texture, box=box)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
@@ -419,7 +425,7 @@ def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
 
 
 @pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross"])
 def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible, texture):
     path = encode(tmp_path / "control.mp4", texture=texture, **options)
     checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
@@ -449,6 +455,36 @@ def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
         else:
             assert point is None
         assert _single_subject(frame, hue, box=True) is None
+
+
+def test_vertical_cross_keeps_partly_hidden_arc(tmp_path):
+    path = encode(tmp_path / "vertical.mp4", texture="vertical_cross")
+    result = verify_output(path, "A blue ball moves down. Fixed camera.", 2)
+    assert result["status"] == "pass", result
+    assert result["checks"]["ball_hue_shape"]["observed"] == 48
+    assert verify_output(path, "A blue cube moves down.", 2)["status"] == "fail"
+
+
+@pytest.mark.parametrize("box", [False, True])
+def test_crossed_bands_require_visible_shape_and_filled_center(box):
+    from src.analysis.verification import _single_subject
+
+    y, x = np.indices((144, 256))
+    dx, dy = abs(x-128), abs(y-72)
+    cross = (dx <= 9) | (dy <= 9)
+    subject = np.maximum(dx, dy) < 24 if box else dx**2 + dy**2 < 24**2
+    full = cross | subject
+    gap = full & ~((dx < 7) & (dy < 7))
+    hue = np.array([0., 0., 1.])
+    for pattern in (full, cross, gap, cross | (subject & (y < 72))):
+        frame = np.zeros((144, 256, 3), dtype=np.int16)
+        frame[pattern] = (12, 12, 225)
+        point = _single_subject(frame, hue, box=box)
+        if pattern is full:
+            assert point[:2] == pytest.approx((.5, .5), abs=.01)
+        else:
+            assert point is None
+        assert _single_subject(frame, hue, box=not box) is None
 
 
 def test_intersecting_bands_alone_never_create_a_subject():

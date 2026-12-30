@@ -633,6 +633,64 @@ def _strip_texture(frame, x, y):
     return np.nonzero(mask)[::-1]
 
 
+def _crossed_bands(frame, x, y, box):
+    """Compare box and circle fits on pixels outside two perpendicular stripes."""
+    h, w = frame.shape[:2]
+    rows = np.bincount(y, minlength=h) >= .85*w
+    cols = np.bincount(x, minlength=w) >= .85*h
+    for axis in (rows, cols):
+        band = np.flatnonzero(axis)
+        if not .06*len(axis) < len(band) <= .25*len(axis) or np.any(np.diff(band) != 1):
+            return None
+    exposed = ~(rows[y] | cols[x])
+    if exposed.sum() < 100:
+        return None
+    u, v = x[exposed], y[exposed]
+    left, top = int(u.min()), int(v.min())
+    width, height = int(np.ptp(u))+1, int(np.ptp(v))+1
+    # One arc can be hidden entirely, leaving a narrow circular segment.
+    # Constrain the exposed aspect ratio only for a rectangular candidate.
+    if min(width, height) < 16 or (box and not .5 <= width/height <= 2):
+        return None
+    mask = np.zeros((h, w), dtype=bool)
+    mask[y, x] = True
+    visible = ~rows[:, None] & ~cols
+    # Every exposed boundary lies halfway between unlike neighboring pixels.
+    # Discard transitions into a stripe, even when the stripe contains holes.
+    a, b = np.nonzero((mask[:, 1:] != mask[:, :-1]) & visible[:, 1:] & visible[:, :-1])
+    c, d = np.nonzero((mask[1:] != mask[:-1]) & visible[1:] & visible[:-1])
+    if min(len(a), len(c)) < 8:
+        return None
+    px, py = np.r_[b+.5, d], np.r_[a, c+.5]
+    design = np.column_stack((2*px, 2*py, np.ones_like(px)))
+    cx, cy, offset = np.linalg.lstsq(design, px**2 + py**2, rcond=None)[0]
+    radius = np.sqrt(max(0., offset + cx**2 + cy**2))
+    yy, xx = np.ogrid[:h, :w]
+    circle = (xx-cx)**2 + (yy-cy)**2 <= radius**2
+    rect = (xx >= left) & (xx < left+width) & (yy >= top) & (yy < top+height)
+
+    def score(candidate):
+        return np.count_nonzero(candidate[v, u]) / (len(u) + np.count_nonzero(candidate & visible & ~mask))
+
+    square_fit, disk_fit = score(rect), score(circle)
+    if box:
+        if square_fit < .90 or square_fit < disk_fit + .08:
+            return None
+        bounds = (left, top, width, height)
+        cx, cy = left+(width-1)/2, top+(height-1)/2
+    else:
+        if disk_fit < .85 or disk_fit < square_fit + .08:
+            return None
+        bounds = (round(cx-radius), round(cy-radius), round(2*radius), round(2*radius))
+        if cx-radius < 0 or cy-radius < 0 or cx+radius >= w or cy+radius >= h:
+            return None
+    shape = rect if box else circle
+    area = shape.sum()
+    if len(u) < .18*area or not mask[round(cy), round(cx)] or np.count_nonzero(shape & ~mask) > .05*area:
+        return None
+    return (float(cx/w), float(cy/h), bounds)
+
+
 def _band_subject(frame, x, y, box):
     """Measure the visible ends of a silhouette straddling one broad stripe."""
     h, w = frame.shape[:2]
@@ -759,7 +817,7 @@ def _subject_patch(frame, pixels, *, box=False):
             return point
     elif coverage >= .06:
         if coverage <= .35:
-            point = _band_subject(frame, x, y, box)
+            point = _band_subject(frame, x, y, box) or _crossed_bands(frame, x, y, box)
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)

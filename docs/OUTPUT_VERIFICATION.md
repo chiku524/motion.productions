@@ -170,6 +170,16 @@ Independent two-second H.264 fixtures at 24 fps moved a blue ball or box along a
 
 Removing the ball from one frame of the 16-pixel horizontal test yielded 47 detections. A second similar ball yielded zero. Tests also reject an empty stripe, a single visible end, misaligned ends and a gap through the center. The check cannot establish identity through complete cover or distinguish two shapes that create the same visible outline.
 
+### Crossing two broad stripes
+
+A single ball or axis-aligned box can travel along one stripe and cross another of the same hue. The verifier looks for one contiguous horizontal stripe and one vertical stripe. Each must span more than 6% and at most 25% of its axis, with at least 85% matching pixels in each row or column. The combined hue mask must cover at most 35% of the image.
+
+Outside both stripes, the verifier fits a circle to the visible boundary and a rectangle to the visible bounds. It compares the intersection over union of each candidate with the exposed pixels. The better fit must lead by at least eight percentage points and reach 85% for a circle or 90% for a box. A narrow exposed arc can still locate a disk. For a box, the estimated center can shift when one face disappears into a stripe.
+
+At least 100 matching pixels and 18% of the estimated area must remain exposed. The center must match and gaps anywhere inside the candidate must occupy at most 5% of its area. The verifier cannot determine what is hidden behind matching pixels. Rotated boxes, diagonal bands and repeated grids need separate checks.
+
+In independent two-second H.264 fixtures at 24 fps, a Harbor Blue subject moved right or down by about 55% of the corresponding dimension. Both shapes passed all 48 frames with 16- and 20-pixel stripes at 256×144 and 144×256. With 24-pixel stripes both boxes passed, but the balls were only detected in 40 frames each. Scaling the 16-pixel case to 80-pixel stripes at 1280×720 and 720×1280 yielded four passes. All 16 swapped-shape requests failed. Removing the ball for one frame at 256×144 yielded 47 detections and adding a second ball yielded zero.
+
 ### Thin curves and diagonals
 
 When simpler checks fail on a sparse hue mask, the verifier looks for fully matching squares about 7% of the shorter frame dimension across. It keeps a dominant connected group of square positions with a supported center. This removes thin lines even when they touch a subject of the same color. Restoring the union of the observed squares must retain 20–80% of matching pixels. The verifier checks shape before restoration because the corners of the squares can flatten a ball's outline. A box aligned with the image axes has more of its core along the diagonals than a disk does.
