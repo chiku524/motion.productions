@@ -70,7 +70,13 @@ The verifier removes the measured camera offset from horizontal travel at every 
 
 A two-second 1280×720 H.264 render used the mountain alias Alpine Divide and a leftward pan of 13.8%. The red ball traveled 83.6% of frame width rightward on screen and 69.9% relative to the landscape. The green cube traveled 54.1% leftward on screen and 67.8% relative to the landscape. Both were visible for 48/48 frames. The ball stopped at frame 18 and the cube began at frame 19 for a requested handoff at 0.75 seconds.
 
-At 256×144, using the lower chroma quartile as a minimum cutoff in dim scenes restored three missed red ball detections in a city handoff test. Reliability still varies with the setting. In an eight-clip test of paired vertical moves at 320×192, four passed. Two city clips lost one detection each and two mountain clips had insufficient visible ridge evidence. The verifier keeps those failures visible.
+#### Paired vertical travel
+
+In dim scenes, the verifier tries the 25th, 35th and 45th chroma percentiles to separate a disk from similarly tinted lights. Each candidate still needs a dominant connected component, a filled ellipse and a valid silhouette. At 256×144 the first cutoff alone restored three missed red ball detections in a city handoff test.
+
+At 320×192, eight two-second H.264 clips used seed 42 and 24 fps. A red ball moved up and a green cube moved down, either together or with a handoff at 0.75 seconds. Both camera directions were tested in city and mountain settings. Four clips originally passed. The additional chroma cutoffs recovered a missing detection in each of two city clips. Checking for partially obscured slopes raised the weakest mountain handoff windows from 14/24 to 23/24 on the leftward pan and from 18/24 to 24/24 on the rightward pan. All eight clips passed. These results cover one seed and color pairing.
+
+At 1280×720, the same leftward handoff using the interpretation alias “Alpine Divide” produced a 13.8% pan and 48/48 paired detections. The ball rose 59.9% of frame height through frame 18 and the cube descended 57.8% starting at frame 19. Nine frames used occlusion evidence. The studio delegated this scene to the enhanced procedural renderer.
 
 ### Screen paths during pans
 
@@ -80,7 +86,11 @@ A two-second 1280×720 render used the mountain alias Alpine Divide. A red cube 
 
 With two paths, the verifier excludes both tracked subjects from camera measurements. A missing subject leaves the camera check unsupported. In the [paired example](COMPOSITION.md#percentage-paths) at 1280×720, both subjects were visible for 48/48 frames. The maximum normalized errors were 0.0035 for the curved cube path and 0.0018 for the straight ball path. The measured leftward pan reached 13.8% of frame width. These tests cover simultaneous paths and a timed handoff. Mixed actions and longer sequences during pans remain unsupported.
 
-During a paired mountain pan, a subject can briefly obscure a summit. When two visible peaks align with a frame from the previous half second, a third can count if its projected location falls inside a tracked subject's bounding box. The reference must contain three directly observed peaks outside the subject boxes. Inferred peaks cannot become references. The report counts these frames under `coveredPeakFramesInClip`. A 256×144 rightward pan with simultaneous paths improved from 11/24 to 20/24 matches in the weakest window, with nine inferred frames across the clip. A bounding box approximates the visible outline and can include background pixels.
+During a paired mountain pan, two visible peaks must align with a reference from the previous half second before the verifier can infer a third. The reference must contain three directly observed peaks outside the subject boxes. Inferred peaks cannot become references.
+
+A tracked subject must cover the projected summit or part of a measured slope. For a slope, the verifier projects unobstructed ridge samples within 6% of frame width of the reference summit. At least three samples and a quarter of that side's samples must fall inside one subject box. The opposite slope must remain visible at the projected summit. A bounding box approximates the visible outline and can include background pixels.
+
+The report counts both cases under `coveredPeakFramesInClip`. In an earlier 256×144 rightward pan with simultaneous paths, checking covered summits improved the weakest window from 11/24 to 20/24 matches, with nine inferred frames across the clip.
 
 ### Small city shots
 

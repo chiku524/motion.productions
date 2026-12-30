@@ -96,7 +96,7 @@ def mountain_range(frame):
     return len(ridge_peaks(frame)) >= 3
 
 
-def ridge_peaks(frame):
+def ridge_peaks(frame, *, flanks=None, samples=None):
     """Look for several distinct peaks with extended slopes on both sides."""
     step = max(1, (max(frame.shape[:2]) + 639) // 640)
     luma = frame[::step, ::step].mean(axis=2, dtype=np.float32)
@@ -121,6 +121,7 @@ def ridge_peaks(frame):
     # sooner than the other. Test several spans independently per side.
     center = np.arange(w)
     peaks = valid.copy()
+    sides = {}
     for sign in (-1, 1):
         flank = np.zeros(w, dtype=bool)
         for stride in {max(1, round(w/d)) for d in (110, 80, 64, 50)}:
@@ -133,25 +134,48 @@ def ridge_peaks(frame):
             slope &= profile.min(axis=1) >= profile[:, 0] - .015*h
             flank[columns] |= slope
         peaks &= flank
+        sides[sign] = flank
     last, found = -w, []
     for x in center[peaks]:
         if x - last >= .1*w:
             found.append((x/w, ridge[x]/h))
             last = x
+    if flanks is not None:
+        # Keep the actual skyline near complete peaks and the locations
+        # of independently visible slopes for partial occlusion checks.
+        for sign, flank in sides.items():
+            columns = center[flank]
+            flanks[sign] = list(zip(columns/w, ridge[columns]/h))
+    if samples is not None:
+        for x, y in found:
+            for sign in sides:
+                distance = sign*(center/w-x)
+                columns = center[valid & (distance > 0) & (distance <= .06) & (ridge/h > y)]
+                samples[x, sign] = list(zip(columns/w, ridge[columns]/h))
     return found
 
 
-def covered_peak(reference, current, shift, boxes):
-    """Confirm a missing summit only when a tracked actor covers its projected position."""
+def covered_peak(reference, current, shift, boxes, previous=None, visible=None):
+    """Require a covered summit or one covered slope with its opposite still visible."""
     if len(current) != 2 or len(reference) < 3:
         return False
     projected = [(x-shift, y) for x, y in reference]
     if not all(any(abs(x-u) < .025 and abs(y-v) < .04 for x, y in projected) for u, v in current):
         return False
-    for x, y in projected:
-        if all(abs(x-u) >= .1 for u, _ in current):
+    for origin, y in reference:
+        x = origin-shift
+        if 0 <= x < 1 and all(abs(x-u) >= .1 for u, _ in current):
             if any(left <= x <= left+w and top <= y <= top+h for left, top, w, h in boxes):
                 return True
+            if previous and visible:
+                for sign in (-1, 1):
+                    if not any(abs(x-u) < .025 and abs(y-v) < .04 for u, v in visible[-sign]):
+                        continue
+                    slope = previous[origin, sign]
+                    for left, top, w, h in boxes:
+                        blocked = sum(left <= u-shift <= left+w and top <= v <= top+h for u, v in slope)
+                        if blocked >= max(3, len(slope)/4):
+                            return True
     return False
 
 

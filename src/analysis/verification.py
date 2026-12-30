@@ -690,11 +690,13 @@ def _subject_patch(frame, pixels, *, box=False):
         # Weak, similarly tinted lights can obscure a stronger disk. Require
         # a compact, filled ellipse after removing low-chroma pixels.
         strength = np.ptp(frame[y, x], axis=1)
-        # In darker scenes the relative cutoff can fall below the hue
-        # mask's own floor. Remove the dimmest quartile in that case.
-        lower, peak = np.percentile(strength, [25, 99])
-        strong = strength >= min(40, max(lower, .34 * peak))
-        if .35 <= strong.mean() <= .85:
+        # In dark scenes the relative cutoff can fall below the mask's
+        # floor. Trim progressively below the median to separate lights.
+        *levels, peak = np.percentile(strength, [25, 35, 45, 99])
+        for cutoff in dict.fromkeys(min(40, max(q, .34 * peak)) for q in levels):
+            strong = strength >= cutoff
+            if not .35 <= strong.mean() <= .85:
+                continue
             disk = _dominant_component(x[strong], y[strong], allow_single=True)
             if disk is not None and len(disk[0]) >= .35 * len(x) and _ellipse_support(*disk):
                 point = _patch(frame, disk)
@@ -888,21 +890,28 @@ def _video(path, wants):
                     drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
                                             [box] if box else pair_boxes))
             if wants.get("mountain_range") and min(h, w) >= 120:
-                peaks = ridge_peaks(native)
+                paired_pan = wants.get("pan") and (wants.get("paths") or wants.get("tracks")) and len(pair_boxes) == 2
+                flanks = {} if paired_pan else None
+                samples = {} if paired_pan else None
+                peaks = ridge_peaks(native, flanks=flanks, samples=samples)
                 seen = len(peaks) >= 3
-                if wants.get("pan") and (wants.get("paths") or wants.get("tracks")) and len(pair_boxes) == 2:
+                if paired_pan:
                     shift = drift[-1] if drift else 0.
                     fh, fw = frame.shape[:2]
                     bounds = [(x/fw, y/fh, bw/fw, bh/fh) for x, y, bw, bh in pair_boxes]
                     while ridge_history and frames - ridge_history[0][0] > fps/2:
                         ridge_history.popleft()
                     if seen and shift is not None:
-                        clear = [(x, y) for x, y in peaks if not any(
-                            left <= x <= left+bw and top <= y <= top+bh for left, top, bw, bh in bounds)]
+                        def unobstructed(points):
+                            return [(x, y) for x, y in points if not any(
+                                left <= x <= left+bw and top <= y <= top+bh for left, top, bw, bh in bounds)]
+
+                        clear = unobstructed(peaks)
                         if len(clear) >= 3:
-                            ridge_history.append((frames, clear, shift))
-                    elif shift is not None and any(covered_peak(reference, peaks, shift-offset, bounds)
-                                                   for _, reference, offset in ridge_history):
+                            slopes = {key: unobstructed(points) for key, points in samples.items()}
+                            ridge_history.append((frames, clear, shift, slopes))
+                    elif shift is not None and any(covered_peak(reference, peaks, shift-offset, bounds, prior, flanks)
+                                                   for _, reference, offset, prior in ridge_history):
                         measurements["covered_frames"] = measurements.get("covered_frames", 0) + 1
                         seen = True
                 setting_pairs.append(seen)

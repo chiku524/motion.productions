@@ -587,6 +587,23 @@ def test_camera_pan_with_two_directional_moves(tmp_path, scene, link, side):
         assert changed_checks["direction_2"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("scene,link", [("city", "while"), ("city", "then at 0.75 seconds"),
+                                       ("mountain", "then at 0.75 seconds")])
+def test_vertical_pair_during_pan(tmp_path, scene, link):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    prompt = f"A red ball moves up, {link} a green cube moves down in a {scene} setting. Camera pans left."
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=42)
+    generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "vertical.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["two_subjects"]["observed"] == 48
+    if scene == "mountain":
+        assert report["checks"]["mountain_range"]["observed"]["matches"] >= 20
+
+
 def test_covered_peak_needs_camera_alignment_and_obstruction():
     from src.analysis.skyline import covered_peak
 
@@ -598,6 +615,15 @@ def test_covered_peak_needs_camera_alignment_and_obstruction():
     assert not covered_peak(reference, current[:1], .05, boxes)
     assert not covered_peak(reference, current, .05, [(.4, .6, .1, .2)])
     assert not covered_peak(reference[:2], current, .05, boxes)
+
+    # The actor covers only the right slope, leaving the summit in view.
+    boxes = [(.47, .43, .1, .1)]
+    slopes = {(.5, -1): [], (.5, 1): [(.53, .44), (.54, .46), (.55, .48)]}
+    left = {-1: [(.45, .4)], 1: []}
+    assert covered_peak(reference, current, .05, boxes, slopes, left)
+    assert not covered_peak(reference, current, .05, boxes, slopes, {-1: [], 1: [(.45, .4)]})
+    assert not covered_peak(reference, current, .05, boxes, slopes, {-1: [(.35, .4)], 1: []})
+    assert not covered_peak(reference, current, .05, [(.49, .43, .1, .1)], slopes, left)
 
 
 @pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair"])
