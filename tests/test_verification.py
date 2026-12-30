@@ -471,6 +471,13 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
     assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
 
 
+def test_box_emerging_from_a_broad_stripe_keeps_direction(tmp_path):
+    path = encode(tmp_path / "vertical.mp4", texture="vertical_cross", box=True)
+    result = verify_output(path, "A blue cube moves down. Fixed camera.", 2)
+    assert result["status"] == "pass", result
+    assert result["travel"]["largestStep"] <= result["travel"]["stepLimit"]
+
+
 def test_vertical_cross_keeps_partly_hidden_arc(tmp_path):
     path = encode(tmp_path / "vertical.mp4", texture="vertical_cross")
     result = verify_output(path, "A blue ball moves down. Fixed camera.", 2)
@@ -978,6 +985,43 @@ def test_independent_camera_pan_requires_progress(tmp_path, mode):
         motion = result["checks"]["direction"]
         assert motion["status"] == "fail" and motion["observed"]["screen"] < -.1
         assert abs(motion["observed"]["relativeToScene"]) < .01
+
+
+@pytest.mark.parametrize("mode", ["smooth", "reversal", "jump"])
+@pytest.mark.parametrize("pan", [False, True])
+def test_single_travel_checks_intermediate_frames(tmp_path, mode, pan):
+    y, x = np.indices((144, 320))
+    ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
+    scene = np.full((144, 320, 3), 205, dtype=np.uint8)
+    scene[y >= ridge] = 60
+    frames = []
+    # All three trajectories start and end at the same positions.
+    progress = np.linspace(0, 1, 48)
+    if mode == "jump":
+        progress = np.repeat([0, 1], 24)
+    elif mode == "reversal":
+        progress = np.interp(np.arange(48), [0, 16, 28, 47], [0, .55, .35, 1])
+    for i, fraction in enumerate(progress):
+        frame = scene.copy()
+        if pan:
+            frame[(x-round(55+150*fraction))**2 + (y-104)**2 < 13**2] = (230, 10, 10)
+        else:
+            frame[(abs(x-128) < 12) & (abs(y-round(115-85*fraction)) < 12)] = (230, 10, 10)
+        offset = round(i*36/47) if pan else 0
+        frames.append(frame[:, offset:offset+256])
+    prompt = ("A red ball moves right in a mountain setting. Camera pans right." if pan
+              else "A red cube moves up. Fixed camera.")
+    result = _verify_landscape(tmp_path, np.stack(frames), prompt)
+    checks = result["checks"]
+    assert checks["camera_pan" if pan else "fixed_background"]["status"] == "pass", result
+    assert checks["direction"]["status"] == ("pass" if mode == "smooth" else "fail"), result
+    continuity = result["travel"]
+    if mode == "jump":
+        assert continuity["largestStep"] > .5 and continuity["stepFrame"] == 24
+    elif mode == "reversal":
+        assert continuity["backtrack"] > .1 and continuity["largestStep"] < .05
+    else:
+        assert continuity["backtrack"] < .01 and continuity["largestStep"] < .03
 
 
 def test_flat_background_cannot_establish_camera_pan():

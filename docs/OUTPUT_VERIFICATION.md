@@ -56,6 +56,16 @@ The detector samples a central crop up to 480×320 at native resolution. It find
 
 Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
 
+## Single subject travel
+
+For a single subject moving left, right, up or down, the verifier measures progress along the requested axis in every decoded frame. During a horizontal camera pan it adds the measured camera offset to each horizontal position. A missing track or camera offset leaves direction unsupported. The existing direction result reports net displacement. The top-level `travel` object gives the largest backward excursion and forward step, their zero-based frame numbers and the forward step limit.
+
+The subject must advance at least 10% of the corresponding frame dimension. A retreat of more than 2.5% from the furthest position fails, even if the subject recovers. A forward step can cover at most one sixteenth of that dimension or three times the average net step, whichever is larger. At 256×144, a box emerging from a matching 24-pixel stripe shifted its apparent center by 5.86% in one frame. The minimum allowance accommodates that measurement error. Explicit vertical bounces retain the net displacement and separate contact tests because they reverse on purpose.
+
+In six independently encoded two-second 256×144 clips at 24 fps, an upward-moving cube and a rightward-moving ball each followed three routes with identical endpoints. Smooth motion passed with a maximum step of 1.74% in both clips. The verifier rejected retreats of 12.15% and 11.79% at frame 28 and jumps of 59.72% and 58.53% at frame 24. The mountain camera pan passed in all three ball clips. Previously the endpoint check accepted all four altered routes.
+
+Short pauses and small jumps within the limits can pass. These checks do not establish exact speed, constrain motion on the other axis or establish identity through an occlusion. Use a timed path to specify intermediate positions.
+
 ## Directed landscape pans
 
 Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.

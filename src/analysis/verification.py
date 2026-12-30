@@ -872,6 +872,39 @@ def _single_subject(frame, hue, *, box=False):
     return _subject_patch(frame, _hue_pixels(frame, hue), box=box)
 
 
+def _single_travel(centers, drift, wants, report, check):
+    """Measure directed progress in scene coordinates throughout the clip."""
+    direction = wants["direction"]
+    axis, sign = _TRAVEL[direction]
+    if not centers or ("pan" in wants and (len(drift) != len(centers)-1 or None in drift)):
+        check("direction", None)
+        return
+    positions = np.array([point[axis] for point in centers], dtype=float)
+    screen = positions[-1] - positions[0]
+    if "pan" in wants and axis == 0:
+        positions[1:] += drift
+    progress = sign * (positions - positions[0])
+    observed = round(float(screen), 3)
+    if "pan" in wants:
+        observed = {"screen": observed, "relativeToScene": round(float(sign * progress[-1]), 3)}
+    ok = progress[-1] >= .10
+    # A requested vertical bounce intentionally reverses on this axis.
+    # Its contacts are checked separately. Horizontal travel still applies.
+    if len(centers) >= 2 and not (axis == 1 and "bounce" in wants):
+        reverse = np.maximum.accumulate(progress) - progress
+        advances = np.maximum(0., np.diff(progress))
+        # A box emerging from a matching stripe can shift its visible
+        # center by nearly 6% of the frame in a single measurement.
+        limit = max(1/16, 3 * progress[-1] / len(advances))
+        report["travel"] = {
+            "backtrack": round(float(reverse.max()), 4), "backtrackFrame": int(reverse.argmax()),
+            "largestStep": round(float(advances.max()), 4), "stepFrame": int(advances.argmax()) + 1,
+            "stepLimit": round(float(limit), 4),
+        }
+        ok = ok and reverse.max() <= .025 and advances.max() <= limit
+    check("direction", ok, observed, direction)
+
+
 def _contacts(centers):
     """Detect a downward excursion followed by a rebound, with 4% height hysteresis."""
     hits = []
@@ -1838,19 +1871,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         if "path" in wants:
             _check_path("waypoints", wants, centers, frames, fps, 0., duration, check)
         if "direction" in wants:
-            axis, sign = _TRAVEL[wants["direction"]]
-            delta = centers[-1][axis] - centers[0][axis] if visible else 0
-            if "pan" in wants:
-                # A static landmark moves across the screen when the camera
-                # pans. Only displacement relative to the scenery counts.
-                if visible and drift and None not in drift:
-                    travel = delta + drift[-1] if axis == 0 else delta
-                    check("direction", sign * travel >= .10,
-                          {"screen": round(delta, 3), "relativeToScene": round(travel, 3)}, wants["direction"])
-                else:
-                    check("direction", None)
-            else:
-                check("direction", sign * delta >= .10 if visible else None, round(delta, 3), wants["direction"])
+            _single_travel(centers if visible else None, drift, wants, report, check)
         if "bounce" in wants:
             count = wants["bounce"]
             check("bounces", (len(hits) == count if count else bool(hits)) if visible else None,

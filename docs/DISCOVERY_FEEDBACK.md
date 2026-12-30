@@ -82,7 +82,7 @@ Each hit left the follow-up awaiting another delivery. Rescoring the unedited or
 
 ## Percentage path probes
 
-For direct horizontal or vertical travel, the balanced probe preserves the requested color, shape and direction. A missing subject or wrong direction can trigger this test. A hit requires both shape visibility and displacement in the requested direction. The synthetic prompt omits the original setting, so it cannot establish that contrast improved against the original background.
+For direct horizontal or vertical travel, the balanced probe preserves the requested color, shape and direction. A missing subject or wrong direction can trigger this test. A hit requires both shape visibility and [verified travel](OUTPUT_VERIFICATION.md#single-subject-travel) in the requested direction, including checks for reversals and jumps. The synthetic prompt omits the original setting, so it cannot establish that contrast improved against the original background.
 
 When one ball or box misses a requested path, the balanced worker can revisit the shape, color and coordinates in its existing slot. It stores up to twelve percentage pairs rounded to two decimal places. The probe must pass both shape-specific tracking and the per-frame position check.
 
