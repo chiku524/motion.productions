@@ -106,18 +106,30 @@ def mountain_range(frame):
     if valid.mean() < .7 or np.mean(luma[4*h//5:] < 120) < .75:
         return False
     ridge = edges.argmax(axis=0) + gap
+    # Broad spans can cross several stepped roofs. Check for sustained
+    # local slopes before counting peaks at different scales.
+    rise = np.abs(np.diff(ridge))
+    sloping = valid[1:] & valid[:-1] & (rise > 0) & (rise <= np.ceil(6*h/w))
+    if sloping.mean() < .4:
+        return False
     # Sample five steps down each flank. A single vertical wall or an
     # isolated bright line cannot stand in for either slope.
-    stride = max(1, round(w/80))
-    center = np.arange(5*stride, w-5*stride)
-    peaks = valid[center].copy()
+    # A foreground subject or the image boundary can obscure one flank
+    # sooner than the other. Test several spans independently per side.
+    center = np.arange(w)
+    peaks = valid.copy()
     for sign in (-1, 1):
-        indices = center[:, None] + sign*stride*np.arange(6)
-        profile = ridge[indices]
-        peaks &= valid[indices].all(axis=1)
-        peaks &= profile[:, -1] - profile[:, 0] >= .09*h
-        peaks &= (np.diff(profile, axis=1) >= .01*h).sum(axis=1) >= 3
-        peaks &= profile.min(axis=1) >= profile[:, 0] - .015*h
+        flank = np.zeros(w, dtype=bool)
+        for stride in {max(1, round(w/d)) for d in (110, 80, 64, 50)}:
+            columns = center[5*stride:] if sign < 0 else center[:-5*stride]
+            indices = columns[:, None] + sign*stride*np.arange(6)
+            profile = ridge[indices]
+            slope = valid[indices].all(axis=1)
+            slope &= profile[:, -1] - profile[:, 0] >= .09*h
+            slope &= (np.diff(profile, axis=1) >= .01*h).sum(axis=1) >= 3
+            slope &= profile.min(axis=1) >= profile[:, 0] - .015*h
+            flank[columns] |= slope
+        peaks &= flank
     last, count = -w, 0
     for x in center[peaks]:
         if x - last >= .1*w:

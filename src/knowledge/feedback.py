@@ -174,16 +174,22 @@ def _targets(prompt, plan, report):
         if not wants.get(key):
             continue
         pan = wants.get("pan")
-        if key in failed or (pan and failed & {"camera_pan", "direction", "ball_hue_shape", "box_hue_shape"}):
+        if key in failed:
+            yield "semantic", json.dumps(["setting", setting])
+        if key in failed or (pan and failed & {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}):
             fields = {key: True}
             if pan:
                 fields["pan"] = pan
-                if "direction" in wants and "rgb" in wants:
-                    fields.update(travel=wants["direction"], colors=[_probe_color(wants["rgb"])],
-                                  box=bool(wants.get("box")))
+                if "rgb" in wants and ("direction" in wants or "path" in wants):
+                    fields.update(colors=[_probe_color(wants["rgb"])], box=bool(wants.get("box")))
+                    if "path" in wants:
+                        route = _probe_route(wants, plan.duration, 0., plan.duration)
+                        if not route:
+                            continue
+                        fields.update(route)
+                    else:
+                        fields["travel"] = wants["direction"]
             yield "balanced", json.dumps(fields, sort_keys=True)
-        if key in failed:
-            yield "semantic", json.dumps(["setting", setting])
     weather = wants.get("weather")
     weather_miss = weather and "falling_" + weather in failed
     if weather and (weather_miss or "ball_hue_shape" in failed):
@@ -202,7 +208,7 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
-    elif "waypoints" in failed and "path" in wants and "rgb" in wants:
+    elif "waypoints" in failed and "path" in wants and "rgb" in wants and not wants.get("pan"):
         fields = _probe_route(wants, plan.duration, 0., plan.duration)
         if fields:
             fields["colors"] = [_probe_color(wants["rgb"])]
@@ -407,9 +413,10 @@ def _probe_prompt(fields):
     if fields.get("skyline") or fields.get("mountain_range"):
         scene = "City" if fields.get("skyline") else "Mountain range"
         camera = f"Camera pans {fields['pan']}" if fields.get("pan") else "Fixed camera"
-        if "travel" in fields:
+        if "travel" in fields or "path" in fields:
             shape = "cube" if fields["box"] else "ball"
-            scene = f"A {fields['colors'][0]} {shape} moves {fields['travel']} in a {scene.lower()} setting"
+            action = _route_prompt(fields) if "path" in fields else f"moves {fields['travel']}"
+            scene = f"A {fields['colors'][0]} {shape} {action} in a {scene.lower()} setting"
         return f"{scene}. {camera}."
     if "travel" in fields:
         shape = "box" if fields["box"] else "ball"
@@ -482,8 +489,9 @@ def _probe_hit(fields, result):
         if fields.get(setting):
             camera = "camera_pan" if fields.get("pan") else "fixed_background"
             required = {setting, camera}
-            if "travel" in fields:
-                required.update(("direction", "box_hue_shape" if fields["box"] else "ball_hue_shape"))
+            if "travel" in fields or "path" in fields:
+                required.add("waypoints" if "path" in fields else "direction")
+                required.add("box_hue_shape" if fields["box"] else "ball_hue_shape")
             return all(checks.get(k, {}).get("status") == "pass" for k in required)
     if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"

@@ -67,6 +67,8 @@ The frequency interval compatible with each tone's band and zero-crossing rate m
 
 ## Percentage paths
 
+For a city or mountain shot with a single ball or box, you can combine a path with a horizontal camera pan. Try “A red cube curves from (20%, 60%) via (48%, 30%) at 0.75 seconds to (80%, 65%) in a mountain setting. Camera pans right.” The renderer keeps percentages relative to the screen while the landscape moves behind the subject. A simple direction such as “moves right” describes travel relative to the scenery. [Decoded verification](OUTPUT_VERIFICATION.md#screen-paths-during-pans) checks the requested path and camera travel separately.
+
 Try “A red ball moves from (20%, 70%) via (50%, 20%) to (80%, 70%). Fixed camera.” Each pair gives the subject center as a percentage of frame width from the left and height from the top. Use 2–12 points between 0% and 100%, including the start and end. Allow space around each center to keep the entire subject visible.
 
 The planner divides the action duration evenly among straight segments by default. Add `at 0.5 seconds` or `at 0.5s` after a `via` point for an exact arrival. Times are measured from the beginning of the clip, including for an action that starts later. They must increase and fall strictly inside that action. The action boundaries determine the start and end times. Untimed points divide the interval between their nearest timed neighbors evenly.

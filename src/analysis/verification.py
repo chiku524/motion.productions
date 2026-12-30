@@ -397,8 +397,8 @@ def _requirements(prompt, bindings):
         wants.pop("camera", None)
     if "pan" in wants:
         group = any(k in wants for k in ("orbit", "tracks", "paths", "crossing", "collision", "face_pass"))
-        simple_move = (wants.get("direction") in ("left", "right") and "rgb" in wants
-                       and "path" not in wants and "bounce" not in wants)
+        simple_move = ("rgb" in wants and "bounce" not in wants
+                       and ("direction" in wants or "path" in wants))
         if group or (subject and not simple_move):
             wants.pop("pan")
             unsupported.append("camera_pan")
@@ -1469,7 +1469,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                 # A static landmark moves across the screen when the camera
                 # pans. Only displacement relative to the scenery counts.
                 if visible and drift and None not in drift:
-                    travel = delta + drift[-1]
+                    travel = delta + drift[-1] if axis == 0 else delta
                     check("direction", sign * travel >= .10,
                           {"screen": round(delta, 3), "relativeToScene": round(travel, 3)}, wants["direction"])
                 else:

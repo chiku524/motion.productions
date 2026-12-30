@@ -394,6 +394,16 @@ def test_mountain_seed_and_studio_fallback(subject):
     assert np.array_equal(first, repeat) and not np.array_equal(first, other)
 
 
+def test_stepped_roofs_cannot_substitute_for_sloping_peaks():
+    from src.creation.plan import compile_scene_plan
+    from src.procedural.renderer import render_frame
+    from src.analysis.skyline import mountain_range
+
+    shot = compile_scene_plan("City. Fixed camera.", 2, config={"render": {"engine": "procedural"}}, seed=42)
+    for seed in range(20):
+        assert not mountain_range(render_frame(shot.spec, 0, 256, 144, seed=seed))
+
+
 def test_city_skyline_replays_seed_and_reports_studio_fallback():
     from src.creation.plan import compile_scene_plan
     from src.procedural.renderer import render_frame
@@ -487,6 +497,43 @@ def test_low_resolution_city_pan_rejects_false_corners(tmp_path, seed, shape, si
     assert .66 < report["checks"]["direction"]["observed"]["relativeToScene"] < .71
     wrong = "ball" if shape == "cube" else "cube"
     assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("shape,verb,side", [("ball", "moves", "left"), ("cube", "curves", "right")])
+def test_camera_pan_follows_screen_path(tmp_path, shape, verb, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 24}}
+    prompt = (f"A red {shape} {verb} from (20%, 60%) via (48%, 30%) at 0.75 seconds "
+              f"to (80%, 65%) in a mountain setting. Camera pans {side}.")
+    gen = ProceduralVideoGenerator(config=cfg)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert shot.spec.instance["directed_pan"]["screen_path"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "route.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["waypoints"]["observed"]["maxError"] < .025
+    late = verify_output(path, prompt.replace("0.75 seconds", "1.25 seconds"), 2)
+    assert late["checks"]["waypoints"]["status"] == "fail"
+    assert late["checks"]["camera_pan"]["status"] == "pass"
+    wrong_side = "right" if side == "left" else "left"
+    reversed_pan = verify_output(path, prompt.replace(side, wrong_side), 2)
+    assert reversed_pan["checks"]["camera_pan"]["status"] == "fail"
+    assert reversed_pan["checks"]["waypoints"]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_camera_pan_does_not_change_vertical_travel(tmp_path):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 24}}
+    prompt = "A red ball moves up in a city setting. Camera pans right."
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=8)
+    generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "up.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    delta = report["checks"]["direction"]["observed"]
+    assert delta["screen"] == delta["relativeToScene"] < -.5
 
 
 @pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark"])

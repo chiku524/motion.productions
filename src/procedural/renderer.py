@@ -1450,6 +1450,9 @@ def render_frame(
             camera_pan_y=0.0,
         )
     elif scene_layers:
+        # Explicit percentage paths specify screen coordinates. Compensate
+        # for the background pan when projecting the actor and its shadow.
+        screen_path = directed_pan and directed_pan.get("screen_path")
         frame = _composite_scene_layers(
             background, scene_layers, t_abs, width, height,
             composition_balance=composition_balance,
@@ -1459,7 +1462,7 @@ def render_frame(
             smoothness=smoothness,
             shot_type=shot_type,
             zoom=zoom,
-            pan_x=pan_x,
+            pan_x=0. if screen_path else pan_x,
             pan_y=pan_y,
             rotate=rotate,
         )

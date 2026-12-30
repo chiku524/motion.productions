@@ -48,7 +48,7 @@ Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpreta
 
 ## Directed landscape pans
 
-Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot with an optional ball or box moving horizontally. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
+Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot with an optional ball or box following one move or percentage path. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
 
 The verifier reads the direction from the prompt and locates two strips of the first frame in each subsequent decoded frame. It compares brightness profiles across eight horizontal bands and allows the scenery to shift up to 20% of the width in either direction. A rightward camera move shifts the scenery left. The strips must agree within 1.5% of the frame width or two sampled pixels, whichever is larger. Repeated patterns, weak matches and fewer than six frames can leave the check unsupported.
 
@@ -62,7 +62,13 @@ The verifier masks the detected subject in both the first frame and the current 
 
 In a two-second 1280×720 test using the setting alias “Alpine Divide”, the red ball moved right by 82.2% of screen width during a 13.8% left pan. The measured travel relative to the mountains was 68.4%. An independent test held the ball fixed against the mountains. It moved left on screen during a right pan, but its measured travel relative to the terrain was below 1%. The camera check passed and the requested leftward subject motion failed.
 
-At 320×192 and seed 42, all eight combinations of two shapes, two settings and two pan directions passed for rightward travel. Multiple actors, vertical moves and paths during pans remain unsupported.
+At 320×192 and seed 42, all eight combinations of two shapes, two settings and two pan directions passed for rightward travel. For vertical travel, the check compares the vertical displacement directly because the camera moves horizontally.
+
+### Screen paths during pans
+
+For a [percentage path](COMPOSITION.md#percentage-paths), the verifier compares the observed subject center with the requested screen position at every frame. It measures the pan separately on the surrounding landscape. Regression tests change the requested arrival time and camera direction independently on the same file. Only the changed requirement fails.
+
+A two-second 1280×720 render used the mountain alias Alpine Divide. A red cube curved from (20%, 60%) through (48%, 30%) at 0.75 seconds to (80%, 65%). The camera moved right by 13.8% of frame width. The verifier tracked the cube in all 48 frames with a maximum normalized position error of 0.0033. The weakest mountain window matched 23 of 24 frames. Multiple actors and mixed actions during pans remain unsupported.
 
 ### Small city shots
 
@@ -80,7 +86,7 @@ The verifier measures the first strong drop from bright sky to dark land across 
 
 In a 1280×720 H.264 test, the local interpretation alias “Alpine Divide” resolved to mountain. The weakest window matched 24/24 frames. The red ball traveled right by 68.5% of frame width and remained visible in all 48 frames. An independent fixture with eight missing frames across the one-second boundary failed at 16/24. A single summit and a thin outline also failed.
 
-Across 20 seeds at each of 256×144, 320×192 and 512×288, all 60 unencoded mountain frames passed. None of the 120 city and space controls passed. Angular patterns can imitate the silhouette and large foreground subjects can obscure it. The check cannot establish terrain depth, geological realism or geographic identity.
+The verifier samples several spans independently on each flank so a passing subject can obscure part of a slope. To reject stepped roofs, at least 40% of adjacent column pairs must also show a small, nonzero height change. Without this local check, testing several spans accepted 24 of 60 city frames. With it, across 20 seeds at each of 256×144, 320×192 and 512×288, all 60 unencoded mountain frames passed and none of the 120 city and space controls passed. Angular patterns can imitate the silhouette and large foreground subjects can obscure it. The check cannot establish terrain depth, geological realism or geographic identity.
 
 ## Space settings
 

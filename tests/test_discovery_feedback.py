@@ -414,6 +414,22 @@ def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_joint_camera_pan_probe_keeps_timed_curve(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red cube curves from (20%, 60%) via (48%, 30%) at 1.5 seconds "
+              "to (80%, 65%) in a mountain setting. Camera pans right.")
+    record(prompt, "waypoints", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["pan"] == "right" and fields["curve"] and fields["box"]
+    assert fields["viaFrames"] == [18] and fields["mountain_range"]
+    checks = {k: {"status": "pass"} for k in ("mountain_range", "camera_pan", "box_hue_shape")}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 @pytest.mark.parametrize("setting", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan

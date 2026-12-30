@@ -418,20 +418,21 @@ def compile_scene_plan(
         pans = list(_PAN.finditer(motion_prompt))
         if pans:
             actions = spec.instance.get("actions") or []
-            simple_move = (len(spec.scene_layers or []) == 1 and len(actions) == 1
-                           and actions[0].get("verb") == "move" and actions[0].get("direction") in ("left", "right")
+            verb = actions[0].get("verb") if len(actions) == 1 else None
+            simple_move = (len(spec.scene_layers or []) == 1 and verb in ("move", "path", "curve")
                            and spec.scene_layers[0]["kind"] in ("circle", "rect"))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
             elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
                   or (spec.scene_layers and not simple_move)):
-                plan.warnings.append("Directed pans support city or mountain shots with at most one horizontal move.")
+                plan.warnings.append("Directed pans support city or mountain shots with at most one move or path.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()
                 spec.camera_motion = instruction.camera_motion = "pan"
                 spec.camera_steadiness = "locked"
-                spec.instance["directed_pan"] = {"side": side, "duration": duration}
+                spec.instance["directed_pan"] = {"side": side, "duration": duration,
+                                                 "screen_path": verb in ("path", "curve")}
                 plan.bindings.append({"domain": "camera", "key": "pan", "direction": side,
                                       "source": "instruction", "locked": True, "span": list(pan.span())})
         if travel and not group and len(_TRAVEL.findall(motion_prompt)) > 1:
