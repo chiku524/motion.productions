@@ -86,7 +86,13 @@ The verifier tests rows and columns where at least 85% of pixels match the reque
 
 In independent 256×144 H.264 clips, a blue ball and a blue box traveled across intersecting horizontal and vertical blue stripes four pixels wide. Both improved from zero to 48 of 48 detections. Measured travel was 54.9% and 54.7% of frame width respectively. Removing the subject for one frame failed continuity. The tests also rejected swapped shapes, a second similar ball and empty grids.
 
-This fallback cannot establish identity through occlusion. Diagonal bands and irregular connected clutter can distort the outline, and a prominent background object can resemble the requested subject.
+### Thin curves and diagonals
+
+When simpler checks fail on a sparse hue mask, the verifier looks for fully matching squares about 7% of the shorter frame dimension across. It keeps a dominant connected group of square positions with a supported center. This removes thin lines even when they touch a subject of the same color. Restoring the union of the observed squares must retain 20–80% of matching pixels. The verifier checks shape before restoration because the corners of the squares can flatten a ball's outline. A box aligned with the image axes has more of its core along the diagonals than a disk does.
+
+In 256×144 H.264 clips, a blue subject crossed a sinusoidal line and a diagonal stripe of its exact hue. Both shapes improved from zero to 48 of 48 detections. The ball moved right by 55.2% of frame width and the box by 54.7%. Removing the ball for one frame reduced detection to 47. A second similar ball resulted in zero detections. Tests also reject empty lines, swapped shapes and reversed motion.
+
+This fallback cannot establish identity through occlusion. Small subjects, rotated boxes, broad connected patterns and prominent background objects can still distort or mimic a silhouette.
 
 ## Registry colors in two-subject checks
 

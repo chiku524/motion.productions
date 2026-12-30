@@ -411,7 +411,7 @@ def _hue_pixels(frame, hue):
     return x[support >= 5], y[support >= 5]
 
 
-def _patch(frame, pixels, *, box=False, filtered_bands=False):
+def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     """Locate a compact colored silhouette and distinguish its projected shape."""
     x, y = pixels
     if x.size < 16:
@@ -434,6 +434,8 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False):
     corners = np.mean(corner_pixels)
     outside = np.mean(dx*dx + dy*dy > .25)
     angular = corners >= .02 and outside >= .085
+    if core_box is not None:
+        angular = core_box
     if angular and filtered_bands:
         # A band tangent to a disk can truncate one side. Require corners
         # on opposite sides of both axes before calling the result a box.
@@ -445,7 +447,8 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False):
             return None
         return ((left + (width-1)/2) / frame.shape[1], (top + (height-1)/2) / frame.shape[0],
                 (left, top, width, height))
-    if angular or not (.42 <= fill <= .91 and .68 <= width / height <= 1.45):
+    max_fill = .95 if core_box is not None else .91
+    if angular or not (.42 <= fill <= max_fill and .68 <= width / height <= 1.45):
         return None
     return (float(x.mean()) / frame.shape[1], float(y.mean()) / frame.shape[0],
             (left, top, width, height))
@@ -506,7 +509,7 @@ def _brightness_subject(frame, x, y, strength, box):
     return candidate
 
 
-def _dominant_component(x, y):
+def _dominant_component(x, y, *, allow_single=False):
     """Separate a subject from disconnected flecks in a row-ordered hue mask."""
     # Join horizontal runs that overlap in adjacent rows. Bound the work on
     # heavily fragmented masks independently of native render resolution.
@@ -536,7 +539,7 @@ def _dominant_component(x, y):
     largest = int(sizes.argmax())
     area = sizes[largest]
     if area == len(x):
-        return None
+        return (x, y) if allow_single else None
     sizes[largest] = 0
     if area < max(.2 * len(x), 4 * sizes.max()):
         return None
@@ -576,6 +579,47 @@ def _strip_texture(frame, x, y):
     return np.nonzero(mask)[::-1]
 
 
+def _square_counts(mask, side):
+    """Count matching pixels in each full square in linear time."""
+    sums = np.pad(mask, ((1, 0), (1, 0))).cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32)
+    return sums[side:, side:] - sums[:-side, side:] - sums[side:, :-side] + sums[:-side, :-side]
+
+
+def _thick_subject(frame, x, y, box):
+    """Remove thin connected curves by opening the hue mask with a square."""
+    h, w = frame.shape[:2]
+    side = max(7, 2 * round(.035 * min(h, w)) + 1)
+    if min(h, w) < 2 * side or len(x) < 3 * side**2:
+        return None
+    mask = np.zeros((h, w), dtype=bool)
+    mask[y, x] = True
+    full = _square_counts(mask, side) == side**2
+    if not full.any():
+        return None
+    core = _dominant_component(*np.nonzero(full)[::-1], allow_single=True)
+    if core is None:
+        return None
+    u, v = core
+    if min(np.ptp(u), np.ptp(v)) < side:
+        return None
+    if not np.any((u == round(u.mean())) & (v == round(v.mean()))):
+        return None
+    # Restoring squares can flatten a disk's rim. Measure the core before
+    # restoration. Axis-aligned boxes have extra mass along both diagonals
+    # (negative fourth angular harmonic), disks have no preferred angle.
+    dx = (u - u.mean()) / u.std()
+    dy = (v - v.mean()) / v.std()
+    diagonal = np.mean(np.cos(4 * np.arctan2(dy, dx)))
+    full.fill(False)
+    full[v, u] = True
+    # Restore the union of the fully observed squares. No missing pixels
+    # are filled in, even at a junction of two lines.
+    opened = _square_counts(np.pad(full, side - 1), side) > 0
+    if not .2 * len(x) <= opened.sum() <= .8 * len(x):
+        return None
+    return _patch(frame, np.nonzero(opened)[::-1], box=box, core_box=diagonal < -.06)
+
+
 def _subject_patch(frame, pixels, *, box=False):
     x, y = pixels
     point = _patch(frame, pixels, box=box)
@@ -595,7 +639,11 @@ def _subject_patch(frame, pixels, *, box=False):
         if point or coverage >= .2:
             return point
     component = _dominant_component(x, y)
-    return _patch(frame, component, box=box, filtered_bands=filtered is not None) if component is not None else None
+    if component is not None:
+        point = _patch(frame, component, box=box, filtered_bands=filtered is not None)
+        if point:
+            return point
+    return _thick_subject(frame, x, y, box)
 
 
 def _single_subject(frame, hue, *, box=False):

@@ -44,6 +44,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture == "curves":
+                frame[(abs(y - 72 - 16*np.sin(x/18)) <= 2) | (abs(y - x + 48) <= 3)] = (12, 12, 225)
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
@@ -304,7 +306,7 @@ def test_component_merges_split_runs_and_bounds_fragmentation():
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture", ["flecks", "bands"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves"])
 def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
     path = encode(tmp_path / "texture.mp4", texture=texture, box=box)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
@@ -317,7 +319,7 @@ def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
 
 
 @pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
-@pytest.mark.parametrize("texture", ["flecks", "bands"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves"])
 def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible, texture):
     path = encode(tmp_path / "control.mp4", texture=texture, **options)
     checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
@@ -329,11 +331,26 @@ def test_intersecting_bands_alone_never_create_a_subject():
     from src.analysis.verification import _single_subject
 
     y, x = np.indices((144, 256))
-    for pattern in [(abs(y-72) <= 3) | (abs(x-128) <= 3), (x % 54 < 5) | (y % 48 < 4)]:
+    for pattern in [(abs(y-72) <= 3) | (abs(x-128) <= 3), (x % 54 < 5) | (y % 48 < 4),
+                    (abs(y - 72 - 16*np.sin(x/18)) <= 2) | (abs(y - x + 48) <= 3)]:
         frame = np.zeros((144, 256, 3), dtype=np.int16)
         frame[pattern] = (10, 10, 220)
         for box in (False, True):
             assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
+
+
+def test_connected_texture_requires_a_supported_center_and_unique_core():
+    from src.analysis.verification import _thick_subject
+
+    y, x = np.indices((144, 256))
+    frame = np.zeros((144, 256, 3), dtype=np.int16)
+    radius = np.hypot(x-128, y-72)
+    line = abs(y - 72 - 9*np.sin(x/17)) < 3
+    ring = (radius < 32) & (radius > 12)
+    pair = (np.hypot(x-82, y-72) < 16) | (np.hypot(x-170, y-72) < 16)
+    for mask in (ring | line, pair | line):
+        for box in (False, True):
+            assert _thick_subject(frame, *np.nonzero(mask)[::-1], box) is None
 
 
 def test_same_chroma_rejects_hollow_ring_and_stripe():
