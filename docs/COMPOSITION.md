@@ -65,6 +65,10 @@ Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. E
 
 The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. Use 24 or 30 fps for [decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification). This syntax does not support timed changes or broadband sounds.
 
+## Paired travel with a moving camera
+
+Try “A red ball moves right, then at 0.75 seconds a green cube moves left in a mountain setting. Camera pans left.” Replace “then at 0.75 seconds” with “while” for concurrent travel. The two subjects move relative to the landscape. A waiting subject shifts on screen as the camera moves. The [verifier measures both tracks](OUTPUT_VERIFICATION.md#two-directional-moves-during-pans) relative to the scenery.
+
 ## Percentage paths
 
 For a city or mountain shot, you can combine a horizontal camera pan with one or two percentage paths. Try “A red cube curves from (20%, 78%) via (50%, 56%) to (80%, 78%), while a green ball moves from (80%, 18%) to (20%, 18%) in a mountain setting. Camera pans left.” The renderer keeps percentages relative to the screen while the landscape moves behind the subjects. Replace “while” with “then at 0.75 seconds” for a timed handoff. Each subject needs a distinct hue and a visible route. A simple direction such as “moves right” describes travel relative to the scenery. [Decoded verification](OUTPUT_VERIFICATION.md#screen-paths-during-pans) checks each requested path and camera travel separately.

@@ -105,7 +105,7 @@ def _group_target(wants, failed, duration):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()))
-    pan = wants.get("pan") if kind == "paths" else None
+    pan = wants.get("pan") if kind in ("tracks", "paths") else None
     if pan:
         setting = "skyline" if wants.get("skyline") else "mountain_range"
         required = required | {"camera_pan", setting}
@@ -183,8 +183,8 @@ def _targets(prompt, plan, report):
         pan = wants.get("pan")
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
-        if pan and wants.get("paths"):
-            continue  # Both routes and the camera share one group probe.
+        if pan and (wants.get("paths") or wants.get("tracks")):
+            continue  # Both subjects and the camera share one group probe.
         if key in failed or (pan and failed & {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}):
             fields = {key: True}
             if pan:
@@ -519,7 +519,7 @@ def _probe_hit(fields, result):
     if kind is None:
         return True
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()))
-    if kind == "paths" and fields.get("pan"):
+    if kind in ("tracks", "paths") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}

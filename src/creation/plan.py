@@ -419,16 +419,17 @@ def compile_scene_plan(
         if pans:
             actions = spec.instance.get("actions") or []
             layers = spec.scene_layers or []
-            screen_paths = (1 <= len(actions) <= 2 and len(layers) == len(actions)
-                            and len({a.get("subject") for a in actions}) == len(actions)
-                            and all(a.get("verb") in ("path", "curve") for a in actions))
-            simple_move = len(layers) == len(actions) == 1 and actions[0].get("verb") == "move"
-            supported = (screen_paths or simple_move) and all(layer["kind"] in ("circle", "rect") for layer in layers)
+            verbs = {a.get("verb") for a in actions}
+            screen_paths = bool(verbs) and verbs <= {"path", "curve"}
+            supported = (1 <= len(actions) <= 2 and len(layers) == len(actions)
+                         and len({a.get("subject") for a in actions}) == len(actions)
+                         and (screen_paths or verbs == {"move"})
+                         and all(layer["kind"] in ("circle", "rect") for layer in layers))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
             elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
                   or (layers and not supported)):
-                plan.warnings.append("Directed pans support city or mountain shots with one move or up to two paths.")
+                plan.warnings.append("Directed pans support city or mountain shots with up to two moves or two paths.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()

@@ -397,7 +397,7 @@ def _requirements(prompt, bindings):
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
     if "pan" in wants:
-        group = any(k in wants for k in ("orbit", "tracks", "crossing", "collision", "face_pass"))
+        group = any(k in wants for k in ("orbit", "beats", "crossing", "collision", "face_pass"))
         simple_move = ("rgb" in wants and "bounce" not in wants
                        and ("direction" in wants or "path" in wants))
         if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
@@ -690,7 +690,10 @@ def _subject_patch(frame, pixels, *, box=False):
         # Weak, similarly tinted lights can obscure a stronger disk. Require
         # a compact, filled ellipse after removing low-chroma pixels.
         strength = np.ptp(frame[y, x], axis=1)
-        strong = strength >= min(40, .34 * np.percentile(strength, 99))
+        # In darker scenes the relative cutoff can fall below the hue
+        # mask's own floor. Remove the dimmest quartile in that case.
+        lower, peak = np.percentile(strength, [25, 99])
+        strong = strength >= min(40, max(lower, .34 * peak))
         if .35 <= strong.mean() <= .85:
             disk = _dominant_component(x[strong], y[strong], allow_single=True)
             if disk is not None and len(disk[0]) >= .35 * len(x) and _ellipse_support(*disk):
@@ -887,7 +890,7 @@ def _video(path, wants):
             if wants.get("mountain_range") and min(h, w) >= 120:
                 peaks = ridge_peaks(native)
                 seen = len(peaks) >= 3
-                if wants.get("pan") and wants.get("paths") and len(pair_boxes) == 2:
+                if wants.get("pan") and (wants.get("paths") or wants.get("tracks")) and len(pair_boxes) == 2:
                     shift = drift[-1] if drift else 0.
                     fh, fw = frame.shape[:2]
                     bounds = [(x/fw, y/fh, bw/fw, bh/fh) for x, y, bw, bh in pair_boxes]
@@ -1009,7 +1012,7 @@ def _sequence_tracks(paired, fps, duration, wants, check):
           {"handoffFrames": times[1:-1].round(3).tolist(), "maxError": .035})
 
 
-def _tracks(paired, frames, fps, duration, wants, check):
+def _tracks(paired, frames, fps, duration, wants, check, drift=()):
     """Measure travel windows in prompt order from decoded centers."""
     visibility = "two_subjects" if len(wants["tracks"]) == 2 else "group_visibility"
     check(visibility, len(paired) == frames, len(paired), frames)
@@ -1017,18 +1020,29 @@ def _tracks(paired, frames, fps, duration, wants, check):
         return
     if "beats" in wants:
         return _sequence_tracks(paired, fps, duration, wants, check)
+    if wants.get("pan") and (len(drift) != frames-1 or None in drift):
+        for key in ("direction_1", "direction_2", "motion_timing"):
+            check(key, None)
+        return
     windows, advances = [], []
     for index, direction in enumerate(wants["directions"]):
         axis, sign = _TRAVEL[direction]
         x = np.array([pair[index][axis] for pair, _ in paired])
+        screen = x[-1] - x[0]
+        if wants.get("pan") and axis == 0:
+            # Remove camera motion before detecting starts, stops and
+            # simultaneous advances, including the waiting actor's hold.
+            x[1:] += drift
         dx = x[-1] - x[0]
         progress = (x - x[0]) * sign
         # Permit subpixel fluctuations but reject sustained movement backwards.
         furthest = np.maximum.accumulate(progress)
         advances.append(np.diff(furthest))
         reverse = np.max(furthest - progress)
-        check(f"direction_{index+1}", progress[-1] >= .1 and reverse <= .025,
-              round(float(dx), 3), direction)
+        observed = round(float(dx), 3)
+        if wants.get("pan"):
+            observed = {"screen": round(float(screen), 3), "relativeToScene": observed}
+        check(f"direction_{index+1}", progress[-1] >= .1 and reverse <= .025, observed, direction)
         start = np.flatnonzero(abs(x - x[0]) > .01)
         end = np.flatnonzero(abs(x - x[-1]) > .01)
         if start.size and end.size:
@@ -1434,7 +1448,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("pan"):
         if (((wants.get("ball") or wants.get("box")) and len(centers) != frames)
-                or (wants.get("paths") and visible_pairs != frames)):
+                or ((wants.get("paths") or wants.get("tracks")) and visible_pairs != frames)):
             check("camera_pan", None)
         else:
             check_pan(drift, wants["pan"], check)
@@ -1453,7 +1467,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("crossing"):
         _crossing(paired, wants["front"], check, wants["pair_boxes"])
     if wants.get("tracks"):
-        _tracks(paired, frames, fps, duration, wants, check)
+        _tracks(paired, frames, fps, duration, wants, check, drift)
     if wants.get("paths"):
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
         for i, (start, end) in enumerate(_path_intervals(wants, duration)):

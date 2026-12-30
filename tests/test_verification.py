@@ -560,6 +560,33 @@ def test_camera_pan_and_two_screen_paths(tmp_path, scene, link, side):
         assert checks[key]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("scene,link,side", [("city", "then at 0.75 seconds", "left"),
+                                            ("mountain", "while", "left")])
+def test_camera_pan_with_two_directional_moves(tmp_path, scene, link, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 24}}
+    prompt = f"A red ball moves right, {link} a green cube moves left in a {scene} setting. Camera pans {side}."
+    gen = ProceduralVideoGenerator(config=cfg)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert not shot.spec.instance["directed_pan"]["screen_path"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "moves.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    checks = report["checks"]
+    assert checks["two_subjects"]["observed"] == 48
+    for i in (1, 2):
+        motion = checks[f"direction_{i}"]["observed"]
+        assert .12 < motion["screen"] - motion["relativeToScene"] < .15
+    timing = "then at 1.25 seconds" if link != "while" else "then"
+    for changed, key in [(prompt.replace(link, timing), "motion_timing"),
+                         (prompt.replace("moves right", "moves left"), "direction_1"),
+                         (prompt.replace("pans left", "pans right"), "camera_pan")]:
+        changed_checks = verify_output(path, changed, 2)["checks"]
+        assert changed_checks[key]["status"] == "fail", changed_checks
+        assert changed_checks["direction_2"]["status"] == "pass"
+
+
 def test_covered_peak_needs_camera_alignment_and_obstruction():
     from src.analysis.skyline import covered_peak
 
@@ -573,7 +600,7 @@ def test_covered_peak_needs_camera_alignment_and_obstruction():
     assert not covered_peak(reference[:2], current, .05, boxes)
 
 
-@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark"])
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair"])
 def test_independent_camera_pan_requires_progress(tmp_path, mode):
     y, x = np.indices((144, 320))
     ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
@@ -589,14 +616,24 @@ def test_independent_camera_pan_requires_progress(tmp_path, mode):
     elif mode == "reversal":
         offsets[20:25] -= 11
     prompt = "Mountains. Camera pans right."
-    if mode == "landmark":
+    if mode in ("landmark", "pair"):
         # The ball travels left on screen solely because the camera pans.
         frame[(x-152)**2 + (y-97)**2 < 13**2] = (230, 10, 10)
         prompt = "A red ball moves left in a mountain setting. Camera pans right."
+        if mode == "pair":
+            frame[(abs(x-84) < 12) & (abs(y-97) < 12)] = (10, 230, 10)
+            prompt = prompt.replace("left in", "left while a green cube moves left in")
     frames = np.stack([frame[:, i:i+256] for i in offsets])
     result = _verify_landscape(tmp_path, frames, prompt)
     assert result["checks"]["mountain_range"]["status"] == "pass"
-    assert result["checks"]["camera_pan"]["status"] == ("pass" if mode in ("pan", "landmark") else "fail"), result
+    moving = mode in ("pan", "landmark", "pair")
+    assert result["checks"]["camera_pan"]["status"] == ("pass" if moving else "fail"), result
+    if mode == "pair":
+        for key in ("direction_1", "direction_2"):
+            motion = result["checks"][key]
+            assert motion["status"] == "fail" and motion["observed"]["screen"] < -.1
+            assert abs(motion["observed"]["relativeToScene"]) < .01
+        assert result["checks"]["motion_timing"]["status"] == "fail"
     if mode == "landmark":
         motion = result["checks"]["direction"]
         assert motion["status"] == "fail" and motion["observed"]["screen"] < -.1
