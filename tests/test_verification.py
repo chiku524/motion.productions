@@ -36,7 +36,7 @@ def test_weakest_window_matches_direct_scan():
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False):
     frames = []
-    vertical = texture in ("vertical_cross", "vertical_grid")
+    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond")
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
@@ -45,6 +45,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture in ("diamond", "vertical_diamond"):
+                frame[((x+y) % 64 < 12) | ((x-y) % 64 < 12)] = (12, 12, 225)
             elif texture in ("grid", "vertical_grid"):
                 half = 5 if texture == "vertical_grid" else 4
                 frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
@@ -59,7 +61,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
-            radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid") else 15
+            radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
+                                       "diamond", "vertical_diamond") else 15
             mask = np.maximum(abs(dx), abs(dy)) < radius if box else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
                 frame[mask] = (12, 12, 225)
@@ -537,6 +540,40 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
     result = verify_output(path, prompt, 2)
     assert result["status"] == "pass", result
     assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
+
+
+@pytest.mark.parametrize("box", [False, True])
+@pytest.mark.parametrize("texture,direction", [("diamond", "right"), ("vertical_diamond", "down")])
+def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction):
+    path = encode(tmp_path / "diamond.mp4", texture=texture, box=box)
+    shape, wrong = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    result = verify_output(path, prompt, 2)
+    assert result["status"] == "pass", result
+    assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
+
+
+@pytest.mark.parametrize("missing,partner,expected", [(True, False, 47), (False, True, 0)])
+def test_diagonal_grid_cannot_supply_a_missing_or_ambiguous_ball(tmp_path, missing, partner, expected):
+    path = encode(tmp_path / "missing.mp4", texture="diamond", missing=missing, partner=partner)
+    result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["ball_hue_shape"]["observed"] == expected
+
+
+def test_diagonal_grid_requires_separated_bands_on_both_axes():
+    from src.analysis.verification import _diagonal_grid
+
+    y, x = np.indices((144, 256))
+    frame = np.zeros((144, 256, 3))
+    disk = (x-128)**2 + (y-72)**2 < 24**2
+    first = (x+y) % 64 < 12
+    grid = first | ((x-y) % 64 < 12)
+    crowded = grid | ((x+y) % 64 == 15)
+    dense = ((x+y) % 64 < 25) | ((x-y) % 64 < 25)
+    assert _diagonal_grid(frame, *np.nonzero(grid | disk)[::-1], False)
+    for pattern in (grid, disk | first, disk | crowded, disk | dense):
+        assert _diagonal_grid(frame, *np.nonzero(pattern)[::-1], False) is None
 
 
 def test_box_emerging_from_a_broad_stripe_keeps_direction(tmp_path):

@@ -704,7 +704,36 @@ def _crossed_bands(frame, x, y, box):
         edges = np.flatnonzero(np.diff(np.r_[False, axis, False]))
         if len(edges) > 16 or np.any(np.diff(edges)[1::2] < 4):
             return None
-    exposed = ~(rows[y] | cols[x])
+    return _visible_shape(~rows[:, None] & ~cols, x, y, box)
+
+
+def _diagonal_grid(frame, x, y, box):
+    """Find long matching lines along both 45-degree diagonals."""
+    h, w = frame.shape[:2]
+    n = h+w-1
+    indices = np.arange(n)
+    lengths = np.minimum(np.minimum(indices+1, n-indices), min(h, w))
+    reliable = lengths >= max(16, min(h, w)//4)
+    bands = []
+    for coords in (x+y, x-y+h-1):
+        counts = np.bincount(coords, minlength=n)
+        lines = reliable & (counts >= .8*lengths)
+        if not .06 < lines[reliable].mean() <= .25:
+            return None
+        edges = np.flatnonzero(np.diff(np.r_[False, lines, False]))
+        if not 4 <= len(edges) <= 16 or np.any(np.diff(edges)[1::2] < 6):
+            return None
+        # Leave a small margin for mixed pixels at compressed edges.
+        bands.append(~reliable | (np.convolve(lines, np.ones(7, dtype=int), "same") > 0))
+    yy, xx = np.ogrid[:h, :w]
+    visible = ~(bands[0][xx+yy] | bands[1][xx-yy+h-1])
+    return _visible_shape(visible, x, y, box)
+
+
+def _visible_shape(visible, x, y, box):
+    """Compare a disk and rectangle using only pixels outside detected stripes."""
+    h, w = visible.shape
+    exposed = visible[y, x]
     if exposed.sum() < 100:
         return None
     u, v = x[exposed], y[exposed]
@@ -726,7 +755,6 @@ def _crossed_bands(frame, x, y, box):
         return None
     mask = np.zeros((h, w), dtype=bool)
     mask[y, x] = True
-    visible = ~rows[:, None] & ~cols
     # Every exposed boundary lies halfway between unlike neighboring pixels.
     # Discard transitions into a stripe, even when the stripe contains holes.
     a, b = np.nonzero((mask[:, 1:] != mask[:, :-1]) & visible[:, 1:] & visible[:, :-1])
@@ -893,7 +921,7 @@ def _subject_patch(frame, pixels, *, box=False):
             if point:
                 return point
         if coverage <= .45:
-            point = _crossed_bands(frame, x, y, box)
+            point = _crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box)
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)

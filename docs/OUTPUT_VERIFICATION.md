@@ -206,7 +206,22 @@ A few stray pixels across a grid line can extend the estimated rectangle by the 
 
 Independent two-second H.264 fixtures at 24 fps moved a Harbor Blue ball or cube through three horizontal and four vertical stripes, then transposed the scene for downward motion. Tests used 6-, 8- and 10-pixel stripes at 256×144 and 40-pixel stripes at 1280×720. Before this change, all 16 clips yielded zero detections. Afterward all 16 passed with 48 detections each. Shifting the grid by 12 horizontal and 8 vertical pixels at the smaller scale and proportionally at the larger scale gave another 16 passes. All 32 swapped-shape requests failed. In a separate 8-pixel grid fixture, removing the ball for one frame yielded 47 detections and adding a second ball yielded zero.
 
-The estimated center can move as a box edge enters a stripe. Measured travel for the same box ranged from 53.5% to 55.5% of the travel axis across the two layouts. Exact positions behind a stripe remain uncertain. Denser grids, angled lines and heavily obscured subjects need further work.
+The estimated center can move as a box edge enters a stripe. Measured travel for the same box ranged from 53.5% to 55.5% of the travel axis across the two layouts. Exact positions behind a stripe remain uncertain. Denser grids and heavily obscured subjects need further work.
+
+### Diagonal grids
+
+For a diamond grid matching the subject hue, the verifier counts pixels along lines of constant x + y and x − y. It skips corner diagonals shorter than 16 pixels or a quarter of the shorter frame dimension, whichever is larger. On each axis it looks for two to eight stripes made of lines with at least 80% hue coverage. Together they must occupy more than 6% and at most 25% of eligible lines, with gaps of at least six lines. The verifier excludes those stripes, three neighboring lines on either side and the short corner diagonals. The remaining pixels must support the same disk or rectangle fit as for an upright grid.
+
+We tested independent two-second H.264 clips at 24 fps with a Harbor Blue ball or cube moving right at 256×144 or down at 144×256. Each stripe repeated every 64 diagonal lines. With diagonal detection disabled, none of 24 clips yielded a single detection. With it enabled, 20 clips passed with all 48 detections.
+
+| Matching lines per stripe | Grid offset in lines | Clips passing out of four |
+| --- | --- | --- |
+| 8, 10 or 12 | 0 | 4 for each width |
+| 14 | 0 | 1 |
+| 12 | 16 | 4 |
+| 12 | 32 | 3 |
+
+The four failures had 46 or 47 detections. Scaling the unshifted 12-line fixtures fivefold before encoding at 1280×720 or 720×1280 gave four passes with 55.1% to 55.3% travel. All 28 swapped-shape requests failed. In the small unshifted 12-line fixtures, removing the requested object for one frame yielded 47 detections. Adding a second ball yielded zero in all four cases. The method assumes 45-degree stripes and cannot reliably distinguish objects concealed by wide stripes or near the excluded corners.
 
 ### Thin curves and diagonals
 
