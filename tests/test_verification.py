@@ -155,6 +155,67 @@ def test_opposite_polarity_impacts_still_have_energy(delivery, tmp_path):
     assert verify_output(path, "A red ball. No audio.", 2)["checks"]["silence"]["status"] == "fail"
 
 
+@pytest.mark.parametrize("codec", ["aac", "alac"])
+@pytest.mark.parametrize("mode", ["split", "quiet", "extra", "late", "below", "spread"])
+def test_impact_detection_across_unequal_channels(delivery, tmp_path, codec, mode):
+    rate = 44100
+    channels = 6 if mode in ("quiet", "spread") else 2
+    pcm = np.zeros((2*rate, channels), dtype="<i2")
+    tone = np.sin(2*np.pi*500*np.arange(1323)/rate)
+
+    def hit(t, channel, amplitude):
+        start = round(t*rate)
+        pcm[start:start+len(tone), channel] = np.rint(amplitude*tone)
+
+    hit(.5, 0, {"quiet": 300, "spread": 3000}.get(mode, 12000))
+    if mode == "spread":
+        for channel in (0, 1, 2, 4, 5):
+            hit(1.5, channel, 2000)
+    elif mode == "extra":
+        hit(1.5, 0, 5000)
+        hit(1., 1, 240)
+    else:
+        hit(1.65 if mode == "late" else 1.5, 1, 80 if mode == "below" else 240)
+    path = tmp_path / "split.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(delivery),
+                    "-f", "s16le", "-ar", str(rate), "-channel_layout", "5.1" if channels == 6 else "stereo",
+                    "-i", "-", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", codec,
+                    "-b:a", "384k", str(path)], input=pcm.tobytes(), check=True)
+    report = verify_output(path, BRIEF, 2)
+    assert report["audioChannels"] == channels
+    checks = report["checks"]
+    if mode in ("split", "quiet"):
+        assert report["status"] == "pass", report
+        assert report["onsetSeconds"] == pytest.approx([.5, 1.5], abs=.01)
+        expected = .64 if mode == "quiet" else .0004
+        assert checks["decreasing_energy"]["observed"][1] == pytest.approx(expected, rel=.2)
+    elif mode == "spread":
+        assert checks["impact_sync"]["status"] == "pass"
+        assert checks["decreasing_energy"]["status"] == "fail"
+    elif mode == "late":
+        assert checks["audible_impacts"]["status"] == "pass"
+        assert checks["impact_sync"]["status"] == "fail"
+    else:
+        assert checks["audible_impacts"]["status"] == "fail"
+        assert len(report["onsetSeconds"]) == (3 if mode == "extra" else 1)
+
+
+def test_final_partial_block_cannot_hide_an_extra_impact(delivery, tmp_path):
+    rate = 44100
+    pcm = np.zeros((2*rate + 220, 2), dtype="<i2")
+    pcm[rate//2:rate//2+441, 0] = 5000
+    pcm[3*rate//2:3*rate//2+441, 0] = 2000
+    pcm[2*rate:, 1] = 400
+    path = tmp_path / "tail.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(delivery),
+                    "-f", "s16le", "-ar", str(rate), "-ac", "2", "-i", "-", "-map", "0:v", "-map", "1:a",
+                    "-c:v", "copy", "-c:a", "alac", str(path)], input=pcm.tobytes(), check=True)
+    report = verify_output(path, BRIEF, 2)
+    assert report["checks"]["audio_duration"]["status"] == "pass"
+    assert report["onsetSeconds"] == [.5, 1.5, 2.]
+    assert report["checks"]["audible_impacts"]["status"] == "fail"
+
+
 def test_unknown_channel_count_cannot_certify_silence(delivery, monkeypatch):
     from src.analysis import verification
 

@@ -1423,12 +1423,20 @@ def _audio(path, *, channels=1):
     if len(samples) < RATE // 100:
         raise ValueError("no audio samples")
     block = RATE // 100
-    blocks = samples[:len(samples) // block * block].reshape(-1, block * channels)
-    # Average energy after squaring each channel, so opposite polarities
-    # cannot cancel. Widen before squaring and bound temporary memory.
+    blocks = samples[:len(samples) // block * block].reshape(-1, block, channels)
+    # Detect onsets independently so a loud speaker cannot raise the
+    # threshold on a quiet one. Widen before squaring in bounded chunks.
     power = np.concatenate([np.square(blocks[i:i+100], dtype=float).mean(axis=1)
                             for i in range(0, len(blocks), 100)])
-    active = np.flatnonzero(power > max(100**2, power.max() * .01))
+    # Treat the missing part of a final short block as silence without
+    # padding the samples used for duration and registry measurements.
+    tail = samples[len(blocks)*block:].reshape(-1, channels)
+    if tail.size:
+        power = np.vstack((power, np.square(tail, dtype=float).sum(axis=0) / block))
+    threshold = np.maximum(100**2, power.max(axis=0) * .01)
+    active = np.flatnonzero((power > threshold).any(axis=1))
+    # Count simultaneous hits once, retaining energy from every channel.
+    power = power.mean(axis=1)
     events = np.split(active, np.flatnonzero(np.diff(active) > 5) + 1) if active.size else []
     return samples, [float(e[0]) / 100 for e in events], [float(power[e].sum()) for e in events]
 
@@ -1945,7 +1953,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
               if hits else None, offsets[:12], "within 1 frame")
         if wants.get("quieter"):
             check("decreasing_energy", len(energies) >= 2 and all(a > b for a, b in zip(energies, energies[1:])),
-                  [round(x / max(energies), 3) for x in energies[:12]], "strictly decreasing")
+                  [round(x / max(energies), 6) for x in energies[:12]], "strictly decreasing")
     return finish()
 
 

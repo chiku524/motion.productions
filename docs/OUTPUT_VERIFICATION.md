@@ -390,7 +390,24 @@ Silence requires a peak of at most one signed 16-bit unit across all channels. A
 | Left only | 2,180 | 4,359 | Fail |
 | Only the low-frequency effects channel of 5.1 | 0 | 4,147 | Fail |
 
-For impacts, each 10 ms block uses the mean of squared samples across channels. Opposite-polarity stereo versions of the bouncing-ball fixture encoded with AAC and ALAC both retained onsets at 0.50 and 1.50 seconds. The second impact had 17.3% of the first impact's energy. Both clips passed synchronization and decreasing energy and failed a separate silence request. Averaging across channels can still hide a quiet impact in one channel.
+For impacts, the detector measures mean square power independently in each channel over 10 ms blocks of 44.1 kHz signed 16-bit PCM. A block is active if any channel exceeds both 100 RMS sample units and 1% of that channel's peak block power. A partial final block counts with the missing samples treated as silence for this calculation only. Active blocks whose starts are at most 50 ms apart belong to the same event.
+
+The event energy sums the average power across all channels over active blocks. This counts simultaneous channel hits once while retaining their combined energy. The report gives relative energies to six decimal places. Opposite-polarity stereo versions of the bouncing-ball fixture encoded with AAC and ALAC both retained onsets at 0.50 and 1.50 seconds. The second impact had 17.3% of the first impact's energy. Both clips passed synchronization and decreasing energy and failed a separate silence request.
+
+### Unequal channel levels
+
+A two-second H.264 clip at 24 fps showed a red ball touching down at frames 12 and 36. Independent 30 ms tone bursts on different channels tested impact detection across a range of levels. The previous detector missed the second stereo hit and both quiet 5.1 hits.
+
+| Delivery | First onset | Second onset | Second energy relative to first |
+| --- | --- | --- | --- |
+| Stereo AAC | 0.50 s | 1.50 s | 0.000398 |
+| Stereo ALAC | 0.50 s | 1.50 s | 0.000400 |
+| Quiet 5.1 AAC | 0.50 s | 1.50 s | 0.646652 |
+| Quiet 5.1 ALAC | 0.50 s | 1.50 s | 0.640156 |
+
+Both codecs exposed a third quiet hit at 1.00 s and rejected a second hit delayed to 1.65 s. A second impact spread across five speakers had more than twice the first impact's energy despite a smaller peak on each speaker. Synchronization passed and decreasing energy failed. An extra five milliseconds of audio in an ALAC fixture passed duration tolerance but exposed a third hit at 2.00 s.
+
+A loud hit can still mask a much quieter one in the same channel. Low-level signals below the absolute threshold can go undetected. Other transient sounds can trigger the detector, and closely spaced hits can merge. These measurements describe signal energy and timing. They do not establish perceived loudness or the physical source of a sound.
 
 ## Mono tone verification
 
