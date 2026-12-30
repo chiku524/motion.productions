@@ -307,6 +307,16 @@ The box check requires a compact silhouette with colored corners and coverage be
 
 A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
 
+## Warm and cool studio lighting
+
+Try “A Deep Ocean Blue ball moves right. Cool light from the right. Fixed camera.” With RGB (14, 70, 121) at 1280×720 and 24 fps, the verifier tracked the ball across all 48 frames. The right side was brighter by a median of 24 levels. The median red minus blue difference divided by mean RGB was −0.1706 in the surrounding field. Both lighting checks matched 24 of 24 frames in their weakest windows.
+
+The `light_cast` check excludes the tracked ball or box. It samples every fourth tracking pixel on both axes, keeping midtones with mean RGB from 32 to 225, channel spread up to 26% of that mean and green within five levels of the red and blue midpoint. Each quadrant needs at least 12 usable samples and at least one sixteenth of the whole grid. Insufficient coverage leaves the check unsupported.
+
+At least three quadrant medians must reach +0.035 for warm or −0.115 or lower for cool. The thresholds account for the default studio's slightly blue background. At least 80% of frames must qualify in every roughly one-second window. A tinted backdrop can mimic this appearance. The check cannot measure a lamp's physical temperature or distinguish white balance from a lighting change.
+
+In 48 two-second H.264 clips we combined Deep Ocean Blue and Bright Ember, moving balls and cubes, left and right lighting, and warm, cool or unspecified casts. The two runs used 320×192 with seed 42 and 256×144 with seed 8. All passed and all 48 swapped-shape requests failed. On a cool field the moving blue ball initially appeared in only 42 frames under right lighting at 320×192. Retrying with higher chroma thresholds and requiring an elliptical outline recovered the six missing detections.
+
 ## Light direction on a sphere
 
 “A Bright Ember ball moves right. Light from the left. Fixed camera.”
@@ -321,9 +331,9 @@ This measures visible shading. A painted gradient can mimic a light source. The 
 
 Try “A Deep Ocean Blue cube moves right. Light from the right. Fixed camera.” with Deep Ocean Blue bound to RGB (14, 70, 121). In a two-second 1280×720 H.264 clip at 24 fps, the cube traveled 68.6% of the frame width. The verifier tracked all 48 frames, measured a median right-minus-left difference of +17.216 and matched 24 of 24 frames in the weakest window.
 
-For one saturated box at least 24 sampled pixels wide and tall, the verifier compares two vertical strips about 8–16% inward from either edge, between 40% and 70% of the height. To reduce the effect of neutral reflections it raises each RGB channel to the power 2.2, subtracts the minimum from the maximum and takes the inverse power. This matters on dark blue faces where a bright reflection can reverse the apparent direction.
+For one saturated box at least 24 sampled pixels wide and tall, the verifier compares two vertical strips about 8–16% inward from either edge, between 40% and 70% of the height. Below 40 samples in width, each strip is two pixels wide and starts two pixels from the edge to stay inside the narrow face. To reduce the effect of neutral reflections it raises each RGB channel to the power 2.2, subtracts the minimum from the maximum and takes the inverse power. This matters on dark blue faces where a bright reflection can reverse the apparent direction.
 
-The median difference between the strips must favor the requested side by at least 12 in 80% of frames in every [window](#continuity-across-window-boundaries). A step across about 12% of the width must account for at least 60% of the difference at a common position across rows. This rejects smooth gradients. The shape check also accepts compressed corners when the subject fills at least 78% of its bounding rectangle, at least 9% of its pixels fall outside the inscribed ellipse and one column within three pixels of either edge covers at least 70% of the height. The existing ellipse test still screens out tilted disks.
+The median difference between the strips must favor the requested side by at least 12 in 80% of frames in every [window](#continuity-across-window-boundaries). A step across about 12% of the width must account for at least 60% of the difference at a common position across rows. This rejects smooth gradients. The shape check also accepts compressed corners when the subject fills at least 78% of its bounding rectangle, at least 9% of its pixels fall outside the inscribed ellipse and one column within three pixels of either edge covers at least 70% of the height. For fills from 75% to 78%, the verifier also requires at least 1.5% corner pixels and a change in adjacent column counts of at least 60% of the height. The existing ellipse test still screens out tilted disks.
 
 All 16 two-second studio clips at 320×192 and 24 fps passed with seed 42. They combined red, green, Bright Ember and Deep Ocean Blue with stationary or rightward motion and left or right light. At 256×144 with seed 8, the initial tracker missed 12 and 16 frames on the moving Deep Ocean Blue cube under left and right lighting. After the shape adjustment, all 16 clips passed at this size. The weakest right-light window matched 21 of 24 frames. This check assumes two visible faces with a nearly vertical seam. Painted panels can mimic the effect. Multiple subjects, neutral colors, box finish and arbitrary orientations remain outside its scope.
 

@@ -409,9 +409,11 @@ def _requirements(prompt, bindings):
     elif take(r"box|cube|square|block"):
         wants["box"] = True
     if wants.get("ball") or wants.get("box"):
-        light = take(r"light(?:ing)? from (?:the )?(left|right)")
+        light = take(r"(?:(warm|cool) )?light(?:ing)? from (?:the )?(left|right)")
         if light:
-            wants["light_side"] = light[1]
+            wants["light_side"] = light[2]
+            if light[1]:
+                wants["light_cast"] = light[1]
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
@@ -508,11 +510,14 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     corners = np.mean(corner_pixels)
     outside = np.mean(dx*dx + dy*dy > .25)
     angular = corners >= .02 and outside >= .085
-    if not angular and outside >= .09 and fill >= .78 and min(width, height) >= 24:
+    if not angular and outside >= .09 and fill >= .75 and min(width, height) >= 24:
         # A tilted box may lose corners and one edge to chroma compression.
         # Look for a long vertical edge within three pixels of the silhouette.
         columns = np.bincount(x-left)
-        angular = max(columns[:4].max(), columns[-4:].max()) >= .70*height
+        edge = max(columns[:4].max(), columns[-4:].max()) >= .70*height
+        # A dim face may be only partly saturated. Require a sharp rise
+        # into the other face before accepting its lower fill fraction.
+        angular = edge and (fill >= .78 or (corners >= .015 and np.abs(np.diff(columns)).max() >= .6*height))
     if core_box is not None:
         angular = core_box
     elif angular and outside < .14 and _ellipse_support(x, y):
@@ -548,6 +553,15 @@ def _strong_subject(frame, x, y, strength, box):
         # landscape. Separate the upper tail and require a filled center.
         strong = strength >= upper + .25 * (peak-upper)
         candidate = _patch(frame, (x[strong], y[strong]), box=box)
+        if not candidate and not box:
+            # A cool cast can leave a ragged blue rim around a blue disk.
+            # Retry deeper in the chroma tail only for a filled ellipse.
+            for fraction in (.4, .48, .7):
+                strong = strength >= upper + fraction * (peak-upper)
+                if strong.sum() >= 100 and _disk_outline(x[strong], y[strong]):
+                    candidate = _patch(frame, (x[strong], y[strong]))
+                    if candidate:
+                        break
         if candidate:
             left, top, width, height = candidate[2]
             core = (abs(x-left-(width-1)/2) <= .25*width) & (abs(y-top-(height-1)/2) <= .25*height)
@@ -996,6 +1010,29 @@ def _background(frame, first, boxes):
     return float(np.abs(frame - first)[keep].mean())
 
 
+def _light_cast(frame, box):
+    """Estimate the red-blue balance of midtone scenery around a tracked subject."""
+    h, w = frame.shape[:2]
+    left, top, width, height = box
+    # Sample the field on a coarse grid, skipping the subject and saturated patches.
+    rgb = frame[::4, ::4].astype(np.float32)
+    y, x = np.ogrid[:h:4, :w:4]
+    outside = (x < left) | (x >= left+width) | (y < top) | (y >= top+height)
+    level = rgb.mean(axis=2)
+    red, green, blue = rgb.transpose(2, 0, 1)
+    valid = (outside & (level >= 32) & (level <= 225) & (np.ptp(rgb, axis=2) <= .26*level)
+             & (abs(green - (red+blue)/2) <= 5))
+    balance = (red-blue) / np.maximum(level, 1)
+    medians = []
+    for half in (x < w/2, x >= w/2):
+        for band in (y < h/2, y >= h/2):
+            patch = balance[valid & half & band]
+            if patch.size < max(12, level.size // 16):
+                return None
+            medians.append(np.median(patch))
+    return medians
+
+
 def _box_light_contrast(frame, box):
     """Measure a brightness step between two visible faces of a box."""
     left, top, width, height = box
@@ -1006,7 +1043,9 @@ def _box_light_contrast(frame, box):
     # Approximate the diffuse component on a saturated dielectric.
     # Neutral reflections add similar energy to all three linear channels.
     crop = (rgb.max(axis=2)**2.2 - rgb.min(axis=2)**2.2)**(1/2.2)
-    margin = max(2, round(.08*width))
+    # Keep the sampling strip inside a narrow face even when the hue
+    # mask misses its outermost pixels at low resolution.
+    margin = 2 if width < 40 else round(.08*width)
     a = np.median(crop[:, margin:2*margin], axis=1)
     b = np.median(crop[:, -2*margin:-margin], axis=1)
     contrast = float(np.median(b-a))
@@ -1087,7 +1126,7 @@ def _video(path, wants):
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
-    measurements = {key: [] for key in ("light_side", "finish") if key in wants}
+    measurements = {key: [] for key in ("light_side", "light_cast", "finish") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -1144,6 +1183,8 @@ def _video(path, wants):
                 last_raw = raw
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
+            if "light_cast" in measurements:
+                measurements["light_cast"].append(_light_cast(frame, box) if box else None)
             if "light_side" in measurements:
                 contrast_fn = _box_light_contrast if wants.get("box") else _light_contrast
                 measurements["light_side"].append(contrast_fn(frame, box) if box else None)
@@ -1943,6 +1984,19 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
         if "finish" in wants:
             _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
+        if "light_cast" in wants:
+            casts = measurements["light_cast"]
+            if visible and all(c is not None for c in casts):
+                values = np.asarray(casts)
+                tone = wants["light_cast"]
+                matches = values >= .035 if tone == "warm" else values <= -.115
+                start, hits_cast, size = _weakest_window(matches.sum(axis=1) >= 3, fps, frames)
+                check("light_cast", hits_cast >= .8*size,
+                      {"startFrame": start, "matches": hits_cast, "frames": size,
+                       "medianRedMinusBlueRatio": round(float(np.median(values)), 4)},
+                      f"{tone} in at least three quadrants in >= 80% of each window")
+            else:
+                check("light_cast", None)
         if "light_side" in wants:
             contrast_samples = measurements["light_side"]
             side = wants["light_side"]

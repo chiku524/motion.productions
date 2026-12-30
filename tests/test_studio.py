@@ -93,6 +93,44 @@ def test_registry_cube_light_tracks_moving_faces(config, tmp_path, side, width, 
     assert swapped["checks"]["ball_hue_shape"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("shape,cast", [("ball", "cool"), ("cube", "warm")])
+@pytest.mark.parametrize("width,height,seed", [(320, 192, 42), (256, 144, 8)])
+def test_studio_light_cast_is_measured_independently(config, tmp_path, shape, cast, width, height, seed):
+    config["output"].update(width=width, height=height)
+    config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt = f"A Deep Ocean Blue {shape} moves right. {cast} light from the right. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=seed)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "cast.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["light_cast"]["observed"]["matches"] == 24
+    other = "cool" if cast == "warm" else "warm"
+    checks = verify_output(path, prompt.replace(cast, other), 2, bindings=plan.bindings)["checks"]
+    assert checks["light_cast"]["status"] == "fail"
+    assert checks["light_side"]["status"] == "pass"
+
+
+def test_light_cast_excludes_color_alias(config):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Warm Ember", r=240, g=48, b=18)]
+    for light, expected in [("Light", 0), ("Cool light", -1), ("Warm light", 1)]:
+        prompt = f"A Warm Ember cube. {light} from the left. Fixed camera."
+        plan = compile_scene_plan(prompt, 2, config=config, seed=42)
+        assert plan.preview()["studio"]["warmth"] == expected
+
+
+def test_light_cast_needs_neutral_midtone_scenery():
+    from src.analysis.verification import _light_cast
+
+    image = np.full((144, 256, 3), [255, 15, 20], dtype=np.int16)
+    rect = (108, 52, 40, 40)
+    assert _light_cast(image, rect) is None
+    image[:] = [120, 120, 120]
+    image[:72, :128] = [125, 120, 115]
+    assert np.count_nonzero(np.asarray(_light_cast(image, rect)) > .035) == 1
+
+
 def test_box_light_requires_a_step_in_surface_color():
     from src.analysis.verification import _box_light_contrast
 

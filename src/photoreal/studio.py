@@ -50,6 +50,14 @@ def prepare(plan):
     roughness = _FINISH[finish]
     override = _ROUGHNESS.search(plan.prompt)
     light = _LIGHT.search(plan.prompt)
+    # Registry labels such as "Warm Ember" describe the subject, not the light.
+    lighting_text = plan.prompt
+    for binding in plan.bindings:
+        if binding.get("domain") in ("color", "sound") and binding.get("span"):
+            start, end = binding["span"]
+            lighting_text = lighting_text[:start] + " "*(end-start) + lighting_text[end:]
+    temperature = (re.search(r"\b(warm|cool) light(?:ing)?\b", lighting_text, re.I)
+                   or re.search(r"\b(warm|cool)\b", lighting_text, re.I))
     bind = spec.instance.get("photoreal_bind", {})
     recipe = {
         "backend": "analytic-studio.v1", "material": finish,
@@ -57,8 +65,7 @@ def prepare(plan):
         "metalness": .94 if finish in _METALS else .02,
         "keySide": light[1].lower() if light else "left",
         "lighting": bind.get("lighting") or spec.lighting_preset,
-        "warmth": 1 if re.search(r"\bwarm\b", plan.prompt, re.I) else
-                  -1 if re.search(r"\bcool\b", plan.prompt, re.I) else 0,
+        "warmth": (1 if temperature[1].lower() == "warm" else -1) if temperature else 0,
         "lightSize": .15 if re.search(r"\bhard light", plan.prompt, re.I) else .54,
     }
     spec.instance["studio"] = recipe
@@ -80,7 +87,7 @@ def prepare(plan):
         layer["id"] for layer in layers if len(layers) > 1
         and recipe["surfaces"].get(layer["id"], recipe)["roughness"] < .28
     ]
-    for key, match in (("roughness", override), ("material", material), ("keySide", light)):
+    for key, match in (("roughness", override), ("material", material), ("keySide", light), ("warmth", temperature)):
         if match and (key != "material" or not recipe["surfaces"]):
             plan.bindings.append(dict(domain="appearance", key=key, value=recipe[key],
                                       source="instruction", span=list(match.span()), locked=True))

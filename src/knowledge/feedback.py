@@ -60,7 +60,7 @@ _GROUP_CHECKS = {
 }
 _GROUP_CHECKS["mirror_orbit"] = _GROUP_CHECKS["orbit"] | {"moving_reflection"}
 _STUDIO_PROBES = {"mirror_orbit", "face_pass"}
-_SURFACE_CHECKS = {"light_side", "finish"}
+_SURFACE_CHECKS = {"light_side", "light_cast", "finish"}
 
 
 def _group_checks(kind, count, windows=(), routes=()):
@@ -510,7 +510,8 @@ def _probe_prompt(fields):
         return f"Mono mix: {cues}. A solid blue frame. No motion."
     if _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
-        light = f" Light from the {fields['light_side']}." if "light_side" in fields else ""
+        cast = fields["light_cast"] + " " if "light_cast" in fields else ""
+        light = f" {cast}light from the {fields['light_side']}." if "light_side" in fields else ""
         shape = "cube" if fields.get("box") else "ball"
         return f"A {finish}{fields['colors'][0]} {shape}.{light} Fixed camera."
     if fields.get("starfield"):

@@ -502,13 +502,13 @@ def test_box_light_probe_preserves_shape_and_registry_color(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     config = {"render": {"engine": "photoreal"}, "registry_mappings": [
         dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
-    prompt = "A Private Ember cube. Light from the right."
+    prompt = "A Private Ember cube. Warm light from the right."
     plan = compile_scene_plan(prompt, 2, config=config)
-    feedback.capture(prompt, plan, {"status": "fail", "checks": {"light_side": {"status": "fail"}}})
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"light_cast": {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields == {"box": True, "light_side": "right", "colors": ["#f03012"]}
-    checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side")}
+    assert fields == {"box": True, "light_side": "right", "light_cast": "warm", "colors": ["#f03012"]}
+    checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side", "light_cast")}
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"
@@ -548,7 +548,7 @@ def test_finish_probe_keeps_light_and_discards_alias(monkeypatch, light):
     row, = feedback.priorities()
     fields = json.loads(row["target"])
     assert fields == {"finish": "glossy", "colors": ["#f03012"], **({"light_side": "right"} if light else {})}
-    checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side")}
+    checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side", "light_cast")}
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"

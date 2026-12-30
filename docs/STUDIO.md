@@ -17,6 +17,10 @@ The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface 
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
+## Light color
+
+Use “Warm light from the left” or “Cool lighting from the right” to control the key and surrounding studio tint. The preview reports warmth as +1 for warm and −1 for cool. The renderer excludes bound color and sound names when interpreting these words, so a color named Warm Ember leaves the lighting choice open. A single saturated ball or cube supports [separate measurements of direction and cast](OUTPUT_VERIFICATION.md#warm-and-cool-studio-lighting).
+
 ## Reflections on spheres and boxes
 
 Use `mirror white ball` or `mirror white cube` for a neutral reflective surface. Other registry colors tint the reflection. In scenes with multiple objects, the preview lists the IDs of spheres and boxes with roughness below 0.28 under `studio.reflectors`. On these surfaces, the renderer traces a reflected ray from each visible point and uses the nearest sphere or box it hits. The reflection follows that object's position and color. Increasing roughness attenuates fine reflections. At 0.28 and above only the studio environment contributes to reflections.
