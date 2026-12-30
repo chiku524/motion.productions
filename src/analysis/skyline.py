@@ -2,6 +2,59 @@
 import numpy as np
 
 
+def pan_offset(first, frame):
+    """Estimate horizontal camera travel from two independent strips of scenery."""
+    width = frame.shape[1]
+    if width < 120:
+        return None
+    margin = width // 5
+    offsets = []
+    # The scenery moves opposite the camera. Locate each original strip
+    # in the new frame, allowing for exposure changes between frames.
+    def profiles(image):
+        rows = np.array_split(image, 8, axis=0)
+        profile = np.stack([row.mean(axis=(0, 2)) for row in rows])
+        # Average over adjacent columns so a window light shifting by a
+        # fraction of a pixel cannot dominate its whole facade.
+        padded = np.pad(profile, ((0, 0), (1, 1)), mode="edge")
+        return (padded[:, :-2] + profile + padded[:, 2:]) / 3
+
+    original = profiles(first)
+    current = profiles(frame)
+    for left, right in ((margin, width//2), (width//2, width-margin)):
+        ref = original[:, left:right]
+        ref = ref - ref.mean(axis=1, keepdims=True)
+        if ref.std() < 5:
+            return None
+        windows = np.lib.stride_tricks.sliding_window_view(current[:, left-margin:right+margin], right-left, axis=1)
+        windows = windows - windows.mean(axis=2, keepdims=True)
+        norm = np.linalg.norm(windows, axis=(0, 2)) * np.linalg.norm(ref)
+        scores = (windows * ref[:, None]).sum(axis=(0, 2)) / np.maximum(norm, 1.)
+        best = int(scores.argmax())
+        far = np.abs(np.arange(len(scores)) - best) > .04*width
+        if scores[best] < .7 or scores[best] - scores[far].max() < .05:
+            return None
+        offsets.append(margin-best)
+    if abs(offsets[0] - offsets[1]) > max(2, .015*width):
+        return None
+    return sum(offsets) / (2*width)
+
+
+def check_pan(offsets, direction, check):
+    if len(offsets) < 5 or None in offsets:
+        check("camera_pan", None)
+        return
+    distances = np.r_[0., offsets] * (1 if direction == "right" else -1)
+    thirds = distances[np.rint(np.linspace(0, len(offsets), 4)).astype(int)]
+    backwards = np.max(np.maximum.accumulate(distances) - distances)
+    step = np.max(np.diff(distances))
+    ok = (distances[-1] >= .08 and np.min(np.diff(thirds)) >= .015 and backwards <= .02
+          and step <= max(.025, 3 * distances[-1] / len(offsets)))
+    check("camera_pan", ok, {"progress": np.round(thirds, 3).tolist(), "backtrack": round(float(backwards), 3),
+                             "largestStep": round(float(step), 3)},
+          f"pan {direction} at least 8% of frame width with progress in every third")
+
+
 def mountain_range(frame):
     """Look for several distinct peaks with extended slopes on both sides."""
     step = max(1, (max(frame.shape[:2]) + 639) // 640)

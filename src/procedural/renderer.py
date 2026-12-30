@@ -1305,6 +1305,11 @@ def render_frame(
         shake = np.sin(t_motion * 23.7) * handheld * 0.02
         pan_x += shake
         pan_y += np.sin(t_motion * 17.3) * handheld * 0.02
+    directed_pan = instance.get("directed_pan")
+    if directed_pan:
+        progress = np.clip(t_abs / max(.001, directed_pan["duration"]), 0, 1)
+        sign = 1 if directed_pan["side"] == "right" else -1
+        zoom, pan_x, pan_y, rotate = 1., sign * .14 * (progress - .5), 0., 0.
     # Pairing field: motion is pixel color-change, not camera catalog motion.
     if not (creation_mode == "pure_per_frame" and pure_colors):
         xx, yy = _apply_camera_transform(xx, yy, zoom, pan_x, pan_y, rotate)
@@ -1582,6 +1587,9 @@ def render_frame(
             from .film import apply_film_look, estimate_depth_map
             # Camera pan delta for smear (finite difference)
             _z2, px2, py2, _r2 = get_camera_params(camera_motion, t_motion + 0.04)
+            if directed_pan:
+                px2 = pan_x + sign * .14 * .04 / max(.001, directed_pan["duration"])
+                py2 = pan_y
             depth_map = estimate_depth_map(
                 height, width,
                 scene_layers=scene_layers or None,

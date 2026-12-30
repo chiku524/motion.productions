@@ -46,6 +46,16 @@ The detector samples a central crop up to 480×320 at native resolution. It find
 
 Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
 
+## Directed landscape pans
+
+Try “City. Camera pans right.” or “Mountain range. Pan the camera to the left.” The planner locks the pan direction for a single blended shot without foreground actors. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
+
+The verifier reads the direction from the prompt and locates two strips of the first frame in each subsequent decoded frame. It compares brightness profiles across eight horizontal bands and allows the scenery to shift up to 20% of the width in either direction. A rightward camera move shifts the scenery left. The strips must agree within 1.5% of the frame width or two sampled pixels, whichever is larger. Repeated patterns, weak matches and fewer than six frames can leave the check unsupported.
+
+The report gives progress in the requested direction at thirds of the clip, the largest backward excursion and the largest forward step. A pass requires at least 8% net travel, at least 1.5% in each third and at most 2% backtracking. A single forward jump may cover at most 2.5% of frame width or three times the average step, whichever is larger. A moving background can mimic camera movement. These measurements do not establish physical camera position or depth.
+
+A two-second 1280×720 H.264 clip used the interpretation alias “Evening District” for city. The rightward pan reached 4.7%, 9.1% and 13.8% of frame width, with no measured backtracking. Its weakest skyline window matched 24/24 frames. Independent mountain fixtures reject stationary footage, a single jump, a sequence of large steps and a brief reversal.
+
 ## Mountain ranges
 
 Try “A red ball moves right in a mountain setting. Fixed camera.” In blended scenes the Python renderer creates three seeded layers of ridges and foothills. It accepts “mountain”, “mountains”, “mountain range” and semantic or interpretation aliases that resolve to the mountain setting. A studio request falls back to enhanced procedural rendering and records a warning.

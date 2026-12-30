@@ -171,8 +171,12 @@ def _targets(prompt, plan, report):
         if f"sound_phase_{i+1}" in failed:
             yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     for key, setting in (("starfield", "space"), ("skyline", "city"), ("mountain_range", "mountain")):
-        if key in failed and wants.get(key):
-            yield "balanced", json.dumps({key: True})
+        if not wants.get(key):
+            continue
+        pan = wants.get("pan")
+        if key in failed or (pan and "camera_pan" in failed):
+            yield "balanced", json.dumps({key: True, **({"pan": pan} if pan else {})})
+        if key in failed:
             yield "semantic", json.dumps(["setting", setting])
     weather = wants.get("weather")
     weather_miss = weather and "falling_" + weather in failed
@@ -394,10 +398,10 @@ def _probe_prompt(fields):
         return f"A {finish}{fields['colors'][0]} ball.{light} Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
-    if fields.get("skyline"):
-        return "City. Fixed camera."
-    if fields.get("mountain_range"):
-        return "Mountain range. Fixed camera."
+    if fields.get("skyline") or fields.get("mountain_range"):
+        scene = "City" if fields.get("skyline") else "Mountain range"
+        camera = f"Camera pans {fields['pan']}" if fields.get("pan") else "Fixed camera"
+        return f"{scene}. {camera}."
     if "travel" in fields:
         shape = "box" if fields["box"] else "ball"
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
@@ -467,7 +471,8 @@ def _probe_hit(fields, result):
                    for k in surface | {"ball_hue_shape", "fixed_background"})
     for setting in ("starfield", "skyline", "mountain_range"):
         if fields.get(setting):
-            return all(checks.get(k, {}).get("status") == "pass" for k in (setting, "fixed_background"))
+            camera = "camera_pan" if fields.get("pan") else "fixed_background"
+            return all(checks.get(k, {}).get("status") == "pass" for k in (setting, camera))
     if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         motion = "waypoints" if "path" in fields else "direction"

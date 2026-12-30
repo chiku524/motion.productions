@@ -15,7 +15,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
-from .skyline import lit_skyline, mountain_range
+from .skyline import check_pan, lit_skyline, mountain_range, pan_offset
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
 
@@ -235,6 +235,12 @@ def _requirements(prompt, bindings):
                 wants["mountain_range"] = True
             else:
                 wants["weather"] = settings[setting[1]]
+    pan = take(r"(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)")
+    if pan:
+        if wants.get("camera") or not (wants.get("skyline") or wants.get("mountain_range")):
+            unsupported.append("camera_pan")
+        else:
+            wants["pan"] = pan[1]
     first = rf"(?P<hue1>{palette})\s+(?P<shape1>{_SHAPE})"
     article = r"(?:(?:a|the) )?"
     subject = rf"(?P<hue2>{palette})\s+(?P<shape2>{_SHAPE})"
@@ -389,6 +395,10 @@ def _requirements(prompt, bindings):
     if "indistinct_subjects" in unsupported or "path_sequence" in unsupported:
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
+    if "pan" in wants and any(k in wants for k in (
+            "ball", "box", "orbit", "tracks", "paths", "crossing", "collision", "face_pass")):
+        wants.pop("pan")
+        unsupported.append("camera_pan")
     return wants, unsupported
 
 
@@ -831,6 +841,8 @@ def _video(path, wants):
                     change = max(change, float(abs(frame - previous).mean()))
                 if wants.get("camera"):
                     drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
+                elif wants.get("pan"):
+                    drift.append(pan_offset(first, frame))
             previous = frame
             frames += 1
     finally:
@@ -1357,6 +1369,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("still"):
         check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
+    if wants.get("pan"):
+        check_pan(drift, wants["pan"], check)
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames

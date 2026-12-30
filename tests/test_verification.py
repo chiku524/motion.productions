@@ -415,6 +415,59 @@ def test_decoded_landscape_alias_preserves_motion(tmp_path, domain, setting, key
     assert verify_output(path, "City and snow.", 2)["status"] == "unsupported"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("setting,side", [("mountain", "left"), ("city", "right")])
+def test_decoded_camera_pan(tmp_path, setting, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24},
+           "registry_mappings": [dict(domain="interpretation", target="setting", key="evening district",
+                                      name="Evening District", value=setting)]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = f"Evening District. Camera pans {side}."
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.camera_motion == "pan" and not shot.spec.scene_layers
+    assert any(b.get("direction") == side and b.get("locked") for b in shot.bindings)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "pan.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert .12 < report["checks"]["camera_pan"]["observed"]["progress"][-1] < .16
+    wrong = "left" if side == "right" else "right"
+    reversed_pan = verify_output(path, f"Evening District. Pan the camera to the {wrong}.", 2, bindings=shot.bindings)
+    assert reversed_pan["checks"]["camera_pan"]["status"] == "fail"
+    fixed = verify_output(path, "Evening District. Fixed camera.", 2, bindings=shot.bindings)
+    assert fixed["checks"]["fixed_background"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal"])
+def test_independent_camera_pan_requires_progress(tmp_path, mode):
+    y, x = np.indices((144, 320))
+    ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
+    frame = np.full((144, 320, 3), 205, dtype=np.uint8)
+    frame[y >= ridge] = 60
+    offsets = np.rint(np.linspace(0, 36, 48)).astype(int)
+    if mode == "stationary":
+        offsets[:] = 0
+    elif mode == "jump":
+        offsets[:24], offsets[24:] = 0, 36
+    elif mode == "steps":
+        offsets = np.repeat([0, 12, 24, 36], 12)
+    elif mode == "reversal":
+        offsets[20:25] -= 11
+    frames = np.stack([frame[:, i:i+256] for i in offsets])
+    result = _verify_landscape(tmp_path, frames, "Mountains. Camera pans right.")
+    assert result["checks"]["mountain_range"]["status"] == "pass"
+    assert result["checks"]["camera_pan"]["status"] == ("pass" if mode == "pan" else "fail"), result
+
+
+def test_flat_background_cannot_establish_camera_pan():
+    from src.analysis.skyline import pan_offset
+
+    blank = np.zeros((144, 256, 3), dtype=np.int16)
+    assert pan_offset(blank, blank) is None
+    blank[:, ::8] = 255
+    assert pan_offset(blank, np.roll(blank, 4, axis=1)) is None
+
+
 @pytest.mark.parametrize("mode", ["range", "single", "outline", "dropout"])
 def test_independent_mountain_profiles(tmp_path, mode):
     y, x = np.indices((144, 256))

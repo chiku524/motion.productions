@@ -386,6 +386,21 @@ def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_camera_pan_probe_retains_side_without_alias(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    bindings = [{"domain": "interpretation", "target": "setting", "text": "Private Vale", "value": "city"}]
+    record("Private Vale. Camera pans left.", "camera_pan", bindings)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields == {"skyline": True, "pan": "left"}
+    checks = {k: {"status": "pass"} for k in ("skyline", "fixed_background")}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+
+
 @pytest.mark.parametrize("setting", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan

@@ -102,6 +102,7 @@ def _sound_sequence(prompt):
     return cues, starts, left.start() if left else cues[0].start(), "stereo" if left else "sequence"
 
 
+_PAN = re.compile(r"\b(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)\b", re.I)
 _FIXED = re.compile(
     r"\b(?:(?:keep (?:the )?|the )?camera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)"
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
@@ -329,7 +330,7 @@ def compile_scene_plan(
             end = cues[-1].end()
             # The audio change must not create a new visual beat. Preserve registry offsets.
             motion_prompt = visual = prompt[:start] + " " * (end - start) + prompt[end:]
-        for directive in (_FIXED, _SILENCE, _SOUND):
+        for directive in (_FIXED, _SILENCE, _SOUND, _PAN):
             visual = directive.sub(" ", visual)
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
@@ -414,6 +415,20 @@ def compile_scene_plan(
         if fixed:
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
+        pans = list(_PAN.finditer(motion_prompt))
+        if pans:
+            if fixed or len(pans) > 1:
+                plan.warnings.append("Use one camera direction per shot.")
+            elif spec.setting not in ("city", "mountain") or spec.scene_layers or spec.creation_mode != "blended":
+                plan.warnings.append("Directed pans currently require a city or mountain setting without actors.")
+            else:
+                pan = pans[0]
+                side = pan[1].lower()
+                spec.camera_motion = instruction.camera_motion = "pan"
+                spec.camera_steadiness = "locked"
+                spec.instance["directed_pan"] = {"side": side, "duration": duration}
+                plan.bindings.append({"domain": "camera", "key": "pan", "direction": side,
+                                      "source": "instruction", "locked": True, "span": list(pan.span())})
         if travel and not group and len(_TRAVEL.findall(motion_prompt)) > 1:
             plan.warnings.append("Multiple travel directions require separate shot instructions.")
         elif travel and not group:
