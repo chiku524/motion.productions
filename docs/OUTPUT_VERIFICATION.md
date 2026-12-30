@@ -307,6 +307,21 @@ The box check requires a compact silhouette with colored corners and coverage be
 
 A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
 
+## Hard and soft studio shadows
+
+The `shadow_softness` check looks beside a single tracked ball or box, opposite the requested light. It measures a vertical brightness profile across a narrow strip of floor. The baseline interpolates between the median brightness at each end of the strip. A shadow needs a dip of at least ten RGB levels near the subject's base and one connected interval at half that depth. The verifier interpolates the two crossings and divides the width by the larger tracked dimension. An absent shadow fails. A clipped strip, a lost track or a subject under 20 sampled pixels tall leaves the check unsupported.
+
+| Subject | Hard shadow | Soft shadow |
+| --- | --- | --- |
+| Ball | 0.08 to below 0.26 | 0.26 to below 0.50 |
+| Box | 0.08 to below 0.20 | 0.20 to below 0.50 |
+
+At least 80% of frames must match in each roughly one-second window. A moving Bright Ember cube under warm left lighting at 1280×720 and 24 fps measured 0.1542 for hard and 0.2529 for soft. Both weakest windows matched 24 of 24 frames. The separate light direction and cast checks passed in both clips.
+
+With Bright Ember and Deep Ocean Blue, two shapes, two sides and both shadow requests, all 32 two-second clips passed across 320×192 and 256×144. At 320×192, all 32 additional clips combining warm or cool lighting with hard or soft shadows also passed. All 64 swapped softness requests failed. At 256×144, 29 of the 32 combined clips passed. The tracker missed one to four frames on three moving Deep Ocean Blue subjects, leaving shadow width unsupported.
+
+This measures the apparent width of a shadow on the studio floor. A dark stripe can imitate it. The thresholds do not establish physical emitter size or model arbitrary surface angles, multiple lights or airborne objects.
+
 ## Warm and cool studio lighting
 
 Try “A Deep Ocean Blue ball moves right. Cool light from the right. Fixed camera.” With RGB (14, 70, 121) at 1280×720 and 24 fps, the verifier tracked the ball across all 48 frames. The right side was brighter by a median of 24 levels. The median red minus blue difference divided by mean RGB was −0.1706 in the surrounding field. Both lighting checks matched 24 of 24 frames in their weakest windows.

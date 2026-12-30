@@ -112,6 +112,40 @@ def test_studio_light_cast_is_measured_independently(config, tmp_path, shape, ca
     assert checks["light_side"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("shape,modifiers", [("cube", "warm hard"), ("ball", "soft cool"),
+                                             ("ball", "hard cool"), ("cube", "warm soft")])
+def test_shadow_softness_tracks_moving_subject(config, tmp_path, shape, modifiers):
+    config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt = f"A Deep Ocean Blue {shape} moves right. {modifiers} light from the right. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    hard = "hard" in modifiers
+    assert plan.preview()["studio"]["lightSize"] == (.15 if hard else .54)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "shadow.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    swapped = prompt.replace("hard", "soft") if hard else prompt.replace("soft", "hard")
+    checks = verify_output(path, swapped, 2, bindings=plan.bindings)["checks"]
+    assert checks["shadow_softness"]["status"] == "fail"
+    assert all(checks[k]["status"] == "pass" for k in ("light_cast", "light_side", "direction"))
+
+
+def test_shadow_needs_an_isolated_dip_opposite_the_light():
+    from src.analysis.verification import _shadow_width
+
+    y = np.arange(144)[:, None, None]
+    image = np.full((144, 256, 3), 135., dtype=float)
+    box = (108, 52, 40, 40)
+    assert _shadow_width(image, box, "left") == 0
+    assert _shadow_width(image, (0, 52, 40, 40), "right") is None
+    image[:, 148:] -= 50*np.exp(-((y-90)/5)**2)
+    assert .18 < _shadow_width(image, box, "left") < .24
+    assert _shadow_width(image, box, "right") == 0
+    image[:, 148:] -= 50*np.exp(-((y-104)/4)**2)
+    assert _shadow_width(image, box, "left") == 0
+
+
 def test_light_cast_excludes_color_alias(config):
     config["registry_mappings"] = [dict(domain="color", key="ember", name="Warm Ember", r=240, g=48, b=18)]
     for light, expected in [("Light", 0), ("Cool light", -1), ("Warm light", 1)]:

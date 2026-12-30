@@ -496,18 +496,21 @@ def test_mirror_probe_requires_decoded_motion(monkeypatch, prompt, kind):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-def test_box_light_probe_preserves_shape_and_registry_color(monkeypatch):
+@pytest.mark.parametrize("softness", ["", "hard "])
+def test_box_light_probe_preserves_shape_and_registry_color(monkeypatch, softness):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     config = {"render": {"engine": "photoreal"}, "registry_mappings": [
         dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
-    prompt = "A Private Ember cube. Warm light from the right."
+    prompt = f"A Private Ember cube. Warm {softness}light from the right."
     plan = compile_scene_plan(prompt, 2, config=config)
-    feedback.capture(prompt, plan, {"status": "fail", "checks": {"light_cast": {"status": "fail"}}})
+    failed = "shadow_softness" if softness else "light_cast"
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {failed: {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields == {"box": True, "light_side": "right", "light_cast": "warm", "colors": ["#f03012"]}
+    assert fields == {"box": True, "light_side": "right", "light_cast": "warm", "colors": ["#f03012"],
+                      **({"shadow_softness": "hard"} if softness else {})}
     checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side", "light_cast")}
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     feedback.balanced_probe(8)

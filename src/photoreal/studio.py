@@ -15,7 +15,7 @@ COS = .9702957
 _C, _S = np.cos(.31), np.sin(.31)
 _BOX_AXES = np.array([[_C, SIN*_S, -COS*_S], [0, COS, SIN], [_S, -SIN*_C, COS*_C]], np.float32)
 _MATERIAL = re.compile(r"\b(matte|glossy|polished|metallic|metal|mirror|satin|ceramic|rubber)\b", re.I)
-_LIGHT = re.compile(r"\b(?:(?:warm|cool|soft|hard) )?light(?:ing)? from (?:the )?(left|right)\b", re.I)
+_LIGHT = re.compile(r"\b(?:(?:warm|cool|soft|hard) ){0,2}light(?:ing)? from (?:the )?(left|right)\b", re.I)
 _ROUGHNESS = re.compile(r"\broughness\s*(?:=|of)?\s*(0(?:\.\d+)?|1(?:\.0+)?)(?!\d|\.\d)", re.I)
 _FINISH = {"glossy": .16, "polished": .10, "metal": .22, "metallic": .22,
            "matte": .82, "rubber": .68, "satin": .44, "ceramic": .29, "mirror": .06}
@@ -49,13 +49,14 @@ def prepare(plan):
     finish = material[0].lower() if material else "ceramic"
     roughness = _FINISH[finish]
     override = _ROUGHNESS.search(plan.prompt)
-    light = _LIGHT.search(plan.prompt)
     # Registry labels such as "Warm Ember" describe the subject, not the light.
     lighting_text = plan.prompt
     for binding in plan.bindings:
         if binding.get("domain") in ("color", "sound") and binding.get("span"):
             start, end = binding["span"]
             lighting_text = lighting_text[:start] + " "*(end-start) + lighting_text[end:]
+    light = _LIGHT.search(lighting_text)
+    softness = re.search(r"\b(hard|soft) (?:(?:warm|cool) )?light(?:ing)?\b", lighting_text, re.I)
     temperature = (re.search(r"\b(warm|cool) light(?:ing)?\b", lighting_text, re.I)
                    or re.search(r"\b(warm|cool)\b", lighting_text, re.I))
     bind = spec.instance.get("photoreal_bind", {})
@@ -66,7 +67,7 @@ def prepare(plan):
         "keySide": light[1].lower() if light else "left",
         "lighting": bind.get("lighting") or spec.lighting_preset,
         "warmth": (1 if temperature[1].lower() == "warm" else -1) if temperature else 0,
-        "lightSize": .15 if re.search(r"\bhard light", plan.prompt, re.I) else .54,
+        "lightSize": .15 if softness and softness[1].lower() == "hard" else .54,
     }
     spec.instance["studio"] = recipe
     recipe["surfaces"] = {}
@@ -87,7 +88,8 @@ def prepare(plan):
         layer["id"] for layer in layers if len(layers) > 1
         and recipe["surfaces"].get(layer["id"], recipe)["roughness"] < .28
     ]
-    for key, match in (("roughness", override), ("material", material), ("keySide", light), ("warmth", temperature)):
+    for key, match in (("roughness", override), ("material", material), ("keySide", light),
+                       ("warmth", temperature), ("lightSize", softness)):
         if match and (key != "material" or not recipe["surfaces"]):
             plan.bindings.append(dict(domain="appearance", key=key, value=recipe[key],
                                       source="instruction", span=list(match.span()), locked=True))

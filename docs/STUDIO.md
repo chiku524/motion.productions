@@ -17,6 +17,10 @@ The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface 
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
+## Shadow softness
+
+Try “A Bright Ember cube moves right. Hard warm light from the left. Fixed camera.” Swap “Hard” for “Soft” to broaden the shadow and the specular highlight. The color and softness words can appear in either order. The preview records `lightSize` as 0.15 for hard light or 0.54 for soft light. The [independent shadow check](OUTPUT_VERIFICATION.md#hard-and-soft-studio-shadows) measures the encoded floor shadow.
+
 ## Light color
 
 Use “Warm light from the left” or “Cool lighting from the right” to control the key and surrounding studio tint. The preview reports warmth as +1 for warm and −1 for cool. The renderer excludes bound color and sound names when interpreting these words, so a color named Warm Ember leaves the lighting choice open. A single saturated ball or cube supports [separate measurements of direction and cast](OUTPUT_VERIFICATION.md#warm-and-cool-studio-lighting).
