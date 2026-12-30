@@ -195,6 +195,29 @@ def test_timed_stereo_failure_targets_one_channel_in_one_phase():
     assert (row["role"], row["target"]) == ("sound", "43")
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("timed", [False, True])
+def test_balanced_stereo_probe_preserves_failed_phase_order(monkeypatch, timed):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in [("Chime", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0")]]
+    prompt = "Left channel: sound named Chime, right channel: sound named Reed."
+    if timed:
+        prompt = prompt[:-1] + ", then at 1s left channel: sound named Reed, right channel: sound named Chime."
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    suffix = "_2" if timed else ""
+    checks = {"sound_" + k + suffix: {"status": "pass"} for k in ("left", "right")}
+    checks["sound_overlap" + suffix] = {"status": "fail"}
+    feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+    row, = feedback.priorities()
+    expected = [b["recipe"]["ordinal"] for b in bindings]
+    assert row["role"] == "balanced"
+    assert json.loads(row["target"]) == {"stereo": expected[::-1] if timed else expected}
+    feedback.balanced_probe(8)
+    row, = feedback.priorities()
+    assert row["outcome"] == "hit"
+
+
 def test_third_mono_layer_failure_selects_only_its_cell():
     bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
                 for name, key in [("Pipe", "s2.08-4-0-1-1"), ("Reed", "s2.06-2-0-1-0"),
@@ -216,6 +239,46 @@ def test_mono_layer_failure_selects_only_its_cell():
     record(prompt, "sound_layer_2", bindings, duration=2)
     row, = feedback.priorities()
     assert (row["role"], row["target"]) == ("sound", str(bindings[1]["recipe"]["ordinal"]))
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("count,failed", [(2, "sound_mix"), (3, "sound_band_coverage")])
+def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    names = ("Secret Chime", "Private Reed", "Quiet Whistle")[:count]
+    keys = ("s2.08-4-0-1-1", "s2.06-3-0-1-1", "s2.07-4-0-1-2")[:count]
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in zip(names, keys)]
+    plan = SimpleNamespace(bindings=bindings[::-1], warnings=[], duration=2,
+                           spec=SimpleNamespace(render_engine="procedural"))
+    checks = {f"sound_layer_{i+1}": {"status": "pass"} for i in range(count)}
+    checks[failed] = {"status": "fail"}
+    for order in (names, names[::-1]):
+        prompt = "Mono mix: " + ", plus ".join(f"sound named {name}" for name in order) + "."
+        feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+    row, = feedback.priorities()
+    assert row["role"] == "balanced" and row["demand"] == 2
+    fields = json.loads(row["target"])
+    assert fields == {"mono_mix": sorted(keyspace.sound_v2_key_to_ordinal(key) for key in keys)}
+    assert all(name not in feedback._probe_prompt(fields) for name in names)
+    feedback.balanced_probe(7)
+    assert feedback.priorities()[0]["attempts"] == 0
+    feedback.balanced_probe(8)
+    row, = feedback.priorities()
+    assert row["outcome"] == "hit" and row["attempts"] == 1
+    feedback.capture(prompt, plan, {"status": "pass", "checks": {}})
+    outcome, = feedback.delivery_outcomes()
+    assert outcome["passed"] == 1 and outcome["awaiting"] == 1
+
+
+def test_mono_probe_requires_independent_evidence_for_all_layers():
+    fields = {"mono_mix": [123, 456]}
+    checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "video_frames",
+              "sound_band_coverage", "sound_layer_1", "sound_layer_2", "sound_mix")}
+    assert feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    for missing in checks:
+        partial = {k: v for k, v in checks.items() if k != missing}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
 
 
 def test_returning_sound_failure_queues_only_the_returned_cell():

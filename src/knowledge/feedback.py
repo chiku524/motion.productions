@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 LIMIT = 256
 MAX_TRIES = 3
 TTL = 7 * 86400
+_MIX_NAMES = ("Amber Chime", "Copper Reed", "Silver Pipe")
 
 
 def _run(operation, default=None):
@@ -166,11 +167,22 @@ def _targets(prompt, plan, report):
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     stereo = wants.get("stereo", [])
-    for i, bins in enumerate(wants.get("mono_mix", []), 1):
+    mix = wants.get("mono_mix", [])
+    for i, bins in enumerate(mix, 1):
         if f"sound_layer_{i}" in failed:
             yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
+    # Test the combination without attributing a joint failure to one cell.
+    if (mix and failed & {"sound_mix", "sound_band_coverage"}
+            and all(checks.get(f"sound_layer_{i+1}", {}).get("status") == "pass" for i in range(len(mix)))):
+        ordinals = sorted(K.sound_v2_ordinal(tuple(c[k] for k in K.SOUND_V2_FIELDS)) for c in mix)
+        yield "balanced", json.dumps({"mono_mix": ordinals})
     for i, phase in enumerate(stereo):
         suffix = f"_{i+1}" if len(stereo) > 1 else ""
+        if ("sound_overlap" + suffix in failed and all(
+                checks.get("sound_" + side + suffix, {}).get("status") == "pass" for side in ("left", "right"))):
+            pair = [K.sound_v2_ordinal(tuple(phase[side][k] for k in K.SOUND_V2_FIELDS))
+                    for side in ("left", "right")]
+            yield "balanced", json.dumps({"stereo": pair})
         for side, bins in phase.items():
             if "sound_" + side + suffix in failed:
                 yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
@@ -413,6 +425,17 @@ def _route_prompt(fields):
 
 
 def _probe_prompt(fields):
+    if "stereo" in fields:
+        if len(fields["stereo"]) != 2:
+            raise ValueError("Expected two stereo channels")
+        return (f"Left channel: sound named {_MIX_NAMES[0]}, right channel: sound named {_MIX_NAMES[1]}. "
+                "A solid blue frame. No motion.")
+    if "mono_mix" in fields:
+        count = len(fields["mono_mix"])
+        if count not in (2, 3):
+            raise ValueError("Expected two or three mono layers")
+        cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
+        return f"Mono mix: {cues}. A solid blue frame. No motion."
     if _SPHERE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         light = f" Light from the {fields['light_side']}." if "light_side" in fields else ""
@@ -494,6 +517,14 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "mono_mix" in fields or "stereo" in fields:
+        required = {"audio_duration", "video_frames"}
+        if "stereo" in fields:
+            required.update(("stereo_channels", "sound_left", "sound_right", "sound_overlap"))
+        else:
+            required.update(("mono_channels", "sound_mix", "sound_band_coverage"))
+            required.update(f"sound_layer_{i+1}" for i in range(len(fields["mono_mix"])))
+        return all(checks.get(k, {}).get("status") == "pass" for k in required)
     surface = _SPHERE_CHECKS.intersection(fields)
     if surface:
         return all(checks.get(k, {}).get("status") == "pass"
@@ -550,6 +581,11 @@ def balanced_probe(cycle):
             surface = _SPHERE_CHECKS.intersection(fields)
             if mirror or surface:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
+            pairing = next((k for k in ("mono_mix", "stereo") if k in fields), None)
+            if pairing:
+                cfg["registry_mappings"] = [
+                    dict(domain="sound", key=K.sound_v2_ordinal_to_key(ordinal), name=name)
+                    for name, ordinal in zip(_MIX_NAMES, fields[pairing])]
             for color in fields.get("colors", []):
                 if color.startswith("#"):
                     r, g, b = bytes.fromhex(color[1:])
@@ -557,6 +593,11 @@ def balanced_probe(cycle):
                         dict(domain="color", key="probe-" + color[1:], r=r, g=g, b=b))
             generator = ProceduralVideoGenerator(config=cfg)
             plan = generator.prepare(prompt, 2, seed=cycle)
+            if pairing:
+                keys = [b["key"] for b in plan.bindings if b["domain"] == "sound"]
+                if plan.spec.sound_pairing != pairing or keys != [m["key"] for m in cfg["registry_mappings"]]:
+                    finish("balanced", target, False, measured=False)
+                    return
             studio = plan.spec.instance.get("studio") or {}
             if (mirror and not studio.get("reflectors")) or (surface and not studio):
                 finish("balanced", target, False)
@@ -567,7 +608,7 @@ def balanced_probe(cycle):
             finish("balanced", target, hit)
             motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
                            if k in fields), "bounce")
-            kind = fields.get("group") or fields.get("weather") or motion
+            kind = pairing or fields.get("group") or fields.get("weather") or motion
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")

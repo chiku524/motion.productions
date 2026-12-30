@@ -47,6 +47,23 @@ For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a fai
 
 For [mono mixes](OUTPUT_VERIFICATION.md#mono-tone-verification), a failed layer directs the sound survey to that layer's cell in prompt order. A failed joint check alone leaves the survey unchanged. The isolated survey cannot establish that all tones survive mixing together.
 
+## Joint audio probes
+
+The balanced worker can revisit a combination when all individual layers passed but the decoded mix failed. This uses the existing two-second slot every eighth iteration. The sound worker continues surveying individual cells independently.
+
+* For mono, a failed joint match or [excess energy outside the requested bands](OUTPUT_VERIFICATION.md#unrequested-energy-in-mono-mixes) queues two or three numeric sound cell IDs in sorted order. Reordering the same tones increases demand for the same target.
+* For stereo, failed overlap with two passing channels queues the left and right cell IDs in channel order. In timed sequences the probe isolates the affected pair. A missed switch alone does not trigger it.
+* Missing layer results cannot establish a joint failure. The probe uses temporary local names and a solid blue frame. It checks the resolved keys before rendering. A hit requires a passing delivery with the requested channel count, frame count, audio duration, all layer scores and joint evidence. Mono also requires passing band coverage.
+
+Two local H.264/AAC experiments at 24 fps used isolated SQLite databases.
+
+| Delivery | Decoded failure | Balanced result |
+| --- | --- | --- |
+| Three mono edits adding a tone, a short burst or noise | Each layer retained 24/24 matches. Band coverage fell to 0/24, 16/24 and 0/24 respectively. | One target with demand three. One probe scored 24/24 jointly in its weakest window with median band coverage of 99.96%. |
+| Stereo with the start of the left channel and end of the right channel muted | Each channel matched 16/24 frames with only 8/24 matching together. | One ordered target. Both channels matched together in 24/24 frames in the weakest window. |
+
+Each hit left the follow-up awaiting another delivery. Rescoring the unedited original then recorded a separate pass. These controls demonstrate local scheduling and measurement. They do not establish improvement on the desktop. The probe cannot reproduce interference, original frame rate, phase transitions or user content.
+
 ## Percentage path probes
 
 For direct horizontal or vertical travel, the balanced probe preserves the requested color, shape and direction. A missing subject or wrong direction can trigger this test. A hit requires both shape visibility and displacement in the requested direction. The synthetic prompt omits the original setting, so it cannot establish that contrast improved against the original background.
