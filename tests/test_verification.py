@@ -520,6 +520,29 @@ def test_mountain_seed_and_studio_fallback(subject):
     assert np.array_equal(first, repeat) and not np.array_equal(first, other)
 
 
+def test_edge_peaks_need_a_bright_sky_and_cannot_be_tracked_actors():
+    from src.analysis.skyline import ridge_peaks
+
+    y, x = np.indices((144, 300))
+    ridge = 36 + abs(x % 100 - 50)
+    sky = np.where((x < 75) | (x > 225), 120, 190)
+    frame = np.repeat(np.where(y < ridge, sky, 45)[..., None], 3, axis=2)
+    assert len(ridge_peaks(frame)) == 3
+    assert len(ridge_peaks(frame, boxes=[(.4, .2, .2, .2)])) == 2
+    assert len(ridge_peaks(np.minimum(frame, 120))) < 3
+    assert len(ridge_peaks(np.maximum(frame, 90))) < 3
+
+
+def test_disk_outline_rejects_hollow_and_angular_regions():
+    from src.analysis.verification import _disk_outline
+
+    y, x = np.indices((96, 96))
+    radius = np.hypot(x-48, y-48)
+    for mask in [(radius < 32) & (radius > 14), np.maximum(abs(x-48), abs(y-48)) < 25,
+                 abs(x-48) + abs(y-48) < 32]:
+        assert not _disk_outline(*np.nonzero(mask)[::-1])
+
+
 def test_stepped_roofs_cannot_substitute_for_sloping_peaks():
     from src.creation.plan import compile_scene_plan
     from src.procedural.renderer import render_frame
@@ -803,6 +826,25 @@ def test_mixed_pan_uses_separate_coordinate_systems(tmp_path, route_first):
                          (prompt.replace(waypoint, "50%, 50%"), f"waypoints_{3-actor}")]:
         checks = verify_output(path, changed, 2)["checks"]
         assert checks[key]["status"] == "fail", checks
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("prompt", [
+    "A red ball moves up while a green cube moves from (75%, 70%) to (75%, 25%) in a city setting. Camera pans left.",
+    "A red ball moves right, then at 0.75 seconds a green cube moves from (80%, 72%) via (60%, 85%) "
+    "to (20%, 72%) in a city setting. Camera pans left.",
+    "A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), then at 0.75 seconds "
+    "a green cube moves left in a mountain setting. Camera pans right.",
+])
+def test_mixed_pan_preserves_dim_silhouettes_and_edge_peaks(tmp_path, prompt):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "edge.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    assert gen.last_verification["checks"]["two_subjects"]["observed"] == 48
+    assert verify_output(path, prompt.replace("ball", "cube"), 2)["checks"]["two_subjects"]["status"] == "fail"
 
 
 def test_covered_peak_needs_camera_alignment_and_obstruction():

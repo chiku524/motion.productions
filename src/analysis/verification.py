@@ -721,6 +721,20 @@ def _thick_subject(frame, x, y, box):
     return _patch(frame, np.nonzero(opened)[::-1], box=box, core_box=diagonal < -.06)
 
 
+def _disk_outline(x, y):
+    """Allow small codec artifacts on a large disk's rim."""
+    if _ellipse_support(x, y):
+        return True
+    width, height = int(np.ptp(x))+1, int(np.ptp(y))+1
+    if min(width, height) < 24:
+        return False
+    mask = np.zeros((height, width), dtype=bool)
+    mask[y-y.min(), x-x.min()] = True
+    smooth = _square_counts(np.pad(mask, 2), 5) >= 13
+    return (np.count_nonzero(mask != smooth) <= .05*len(x)
+            and _ellipse_support(*np.nonzero(smooth)[::-1]))
+
+
 def _subject_patch(frame, pixels, *, box=False):
     x, y = pixels
     if x.size < 16:
@@ -766,7 +780,7 @@ def _subject_patch(frame, pixels, *, box=False):
             if not .35 <= strong.mean() <= .85:
                 continue
             disk = _dominant_component(x[strong], y[strong], allow_single=True)
-            if disk is not None and len(disk[0]) >= .35 * len(x) and _ellipse_support(*disk):
+            if disk is not None and len(disk[0]) >= .35 * len(x) and _disk_outline(*disk):
                 point = _patch(frame, disk)
                 if point:
                     return point
@@ -995,23 +1009,16 @@ def _video(path, wants):
                 paired_pan = wants.get("pan") and (wants.get("paths") or wants.get("tracks")) and len(pair_boxes) == 2
                 flanks = {} if paired_pan else None
                 samples = {} if paired_pan else None
-                peaks = ridge_peaks(native, flanks=flanks, samples=samples)
+                fh, fw = frame.shape[:2]
+                bounds = [(x/fw, y/fh, bw/fw, bh/fh) for x, y, bw, bh in ([box] if box else pair_boxes)]
+                peaks = ridge_peaks(native, flanks=flanks, samples=samples, boxes=bounds)
                 seen = len(peaks) >= 3
                 if paired_pan:
                     shift = drift[-1] if drift else 0.
-                    fh, fw = frame.shape[:2]
-                    bounds = [(x/fw, y/fh, bw/fw, bh/fh) for x, y, bw, bh in pair_boxes]
                     while ridge_history and frames - ridge_history[0][0] > fps/2:
                         ridge_history.popleft()
                     if seen and shift is not None:
-                        def unobstructed(points):
-                            return [(x, y) for x, y in points if not any(
-                                left <= x <= left+bw and top <= y <= top+bh for left, top, bw, bh in bounds)]
-
-                        clear = unobstructed(peaks)
-                        if len(clear) >= 3:
-                            slopes = {key: unobstructed(points) for key, points in samples.items()}
-                            ridge_history.append((frames, clear, shift, slopes))
+                        ridge_history.append((frames, peaks, shift, samples))
                     elif shift is not None and any(covered_peak(reference, peaks, shift-offset, bounds, prior, flanks)
                                                    for _, reference, offset, prior in ridge_history):
                         measurements["covered_frames"] = measurements.get("covered_frames", 0) + 1

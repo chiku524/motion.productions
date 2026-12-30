@@ -96,13 +96,20 @@ def mountain_range(frame):
     return len(ridge_peaks(frame)) >= 3
 
 
-def ridge_peaks(frame, *, flanks=None, samples=None):
+def ridge_peaks(frame, *, flanks=None, samples=None, boxes=()):
     """Look for several distinct peaks with extended slopes on both sides."""
     step = max(1, (max(frame.shape[:2]) + 639) // 640)
     luma = frame[::step, ::step].mean(axis=2, dtype=np.float32)
     h, w = luma.shape
     gap = max(2, h//55)
-    edges = (luma[:-gap] > 135) & (luma[:-gap] - luma[gap:] > 45)
+    # Estimate the local sky level above the ridge. A vignette can
+    # darken both edges of a shot while leaving the skyline contrast.
+    sky = luma[h//10:h//5].mean(axis=0)
+    threshold = np.full(w, 135., dtype=np.float32)
+    if np.median(sky[w//4:3*w//4]) >= 135:
+        threshold[:w//4] = np.clip(sky[:w//4], 110, 135)
+        threshold[3*w//4:] = np.clip(sky[3*w//4:], 110, 135)
+    edges = (luma[:-gap] >= threshold) & (luma[:-gap] - luma[gap:] > 45)
     edges[:h//10] = False
     edges[3*h//4:] = False
     valid = edges.any(axis=0)
@@ -120,7 +127,13 @@ def ridge_peaks(frame, *, flanks=None, samples=None):
     # A foreground subject or the image boundary can obscure one flank
     # sooner than the other. Test several spans independently per side.
     center = np.arange(w)
-    peaks = valid.copy()
+    unobstructed = valid.copy()
+    # The silhouette of a foreground ball can resemble a peak. Do not
+    # count a tracked object as direct evidence for the landscape.
+    for left, top, bw, bh in boxes:
+        unobstructed &= ~((center/w >= left) & (center/w <= left+bw)
+                          & (ridge/h >= top) & (ridge/h <= top+bh))
+    peaks = unobstructed.copy()
     sides = {}
     for sign in (-1, 1):
         flank = np.zeros(w, dtype=bool)
@@ -144,13 +157,13 @@ def ridge_peaks(frame, *, flanks=None, samples=None):
         # Keep the actual skyline near complete peaks and the locations
         # of independently visible slopes for partial occlusion checks.
         for sign, flank in sides.items():
-            columns = center[flank]
+            columns = center[flank & unobstructed]
             flanks[sign] = list(zip(columns/w, ridge[columns]/h))
     if samples is not None:
         for x, y in found:
             for sign in sides:
                 distance = sign*(center/w-x)
-                columns = center[valid & (distance > 0) & (distance <= .06) & (ridge/h > y)]
+                columns = center[unobstructed & (distance > 0) & (distance <= .06) & (ridge/h > y)]
                 samples[x, sign] = list(zip(columns/w, ridge[columns]/h))
     return found
 

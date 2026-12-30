@@ -221,7 +221,17 @@ In a 1280×720 enhanced procedural render, a Bright Ember ball followed a curve 
 
 Rescoring the same H.264 file recovered both shapes in 48/48 frames. The ball's maximum normalized error was 0.002. The cube began moving at frame 19 for a requested handoff at frame 18. It traveled left by 53.7% of the frame width on screen and 67.3% relative to the mountains. Measured camera travel was 13.6%.
 
-At 320×192, 27 of 32 seed-42 clips passed across two landscapes, both pan directions, simultaneous and sequential travel, and four route combinations. Two leftward city pans lost one and four paired detections. Three rightward mountain pans had only 18, 15 and 14 matching frames in their weakest 24-frame windows. The remaining failures limit confidence in small shots with background clutter or obscured peaks.
+### Dim silhouettes and edge peaks
+
+At 320×192, the first run passed 27 of 32 seed-42 clips across two landscapes, both pan directions, simultaneous and sequential travel, and four route combinations. Two leftward city pans lost one and four paired detections. Three rightward mountain pans showed only 18, 15 and 14 matches in their weakest 24-frame windows.
+
+In city shots, compression distorted the edge of the red ball. If a connected color patch fails the ellipse test and spans at least 24 samples in each dimension, the verifier can retry that test with a 5×5 majority filter. At most 5% of the patch area may change. The original pixels still determine the shape check and position. Hollow rings and angular patches remain negative controls.
+
+In mountain shots, a vignette darkened the sky near the sides. When the middle half of the sky is bright, each outer quarter now uses the local mean brightness between 10% and 20% of frame height, bounded to 110–135. The required brightness drop still exceeds 45 levels. The verifier also excludes summit candidates inside tracked subject boxes. This prevents the top of a moving ball from supplying a missing summit. A bounding box can hide some real scenery near its corners.
+
+Repeating the same 32 clips passed all 32. The two city clips each retained both subjects for 48/48 frames. The three mountain clips reached 23, 24 and 24 matches in their weakest windows. Their reports counted one, zero and six frames with a temporarily obscured peak respectively.
+
+A separate run with seed 8 passed the same 32 combinations. Both runs used two-second H.264 clips at 24 fps with a red ball and green cube. Other hue combinations, lighting, resolutions and foreground shapes remain untested in this sweep.
 
 ## One path and one direction
 
