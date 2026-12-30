@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import subprocess
+from collections import deque
 from itertools import combinations
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
-from .skyline import check_pan, lit_skyline, mountain_range, pan_offset
+from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
 
@@ -396,10 +397,10 @@ def _requirements(prompt, bindings):
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
     if "pan" in wants:
-        group = any(k in wants for k in ("orbit", "tracks", "paths", "crossing", "collision", "face_pass"))
+        group = any(k in wants for k in ("orbit", "tracks", "crossing", "collision", "face_pass"))
         simple_move = ("rgb" in wants and "bounce" not in wants
                        and ("direction" in wants or "path" in wants))
-        if group or (subject and not simple_move):
+        if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
             wants.pop("pan")
             unsupported.append("camera_pan")
     return wants, unsupported
@@ -778,7 +779,7 @@ def _video(path, wants):
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
-    surface = {key: [] for key in ("light_side", "finish") if key in wants}
+    measurements = {key: [] for key in ("light_side", "finish") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -789,6 +790,7 @@ def _video(path, wants):
     previous = None
     last_disk = None
     previous_marks, setting_pairs = None, []
+    ridge_history = deque()
     try:
         meta = next(reader)
         fps = meta["fps"]
@@ -807,8 +809,6 @@ def _video(path, wants):
                 previous_marks = marks
             elif wants.get("skyline") and min(h, w) >= 120:
                 setting_pairs.append(lit_skyline(native))
-            elif wants.get("mountain_range") and min(h, w) >= 120:
-                setting_pairs.append(mountain_range(native))
             elif wants.get("starfield") and min(h, w) >= 120:
                 marks = star_centers(native)
                 if frames:
@@ -820,10 +820,10 @@ def _video(path, wants):
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
-            if "light_side" in surface:
-                surface["light_side"].append(_light_contrast(frame, box) if box else None)
-            if "finish" in surface:
-                surface["finish"].append(_surface_sample(frame, box) if box else None)
+            if "light_side" in measurements:
+                measurements["light_side"].append(_light_contrast(frame, box) if box else None)
+            if "finish" in measurements:
+                measurements["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
@@ -882,7 +882,27 @@ def _video(path, wants):
                 if wants.get("camera"):
                     drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
                 elif wants.get("pan"):
-                    drift.append(pan_offset(first, frame, first_box, box))
+                    drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
+                                            [box] if box else pair_boxes))
+            if wants.get("mountain_range") and min(h, w) >= 120:
+                peaks = ridge_peaks(native)
+                seen = len(peaks) >= 3
+                if wants.get("pan") and wants.get("paths") and len(pair_boxes) == 2:
+                    shift = drift[-1] if drift else 0.
+                    fh, fw = frame.shape[:2]
+                    bounds = [(x/fw, y/fh, bw/fw, bh/fh) for x, y, bw, bh in pair_boxes]
+                    while ridge_history and frames - ridge_history[0][0] > fps/2:
+                        ridge_history.popleft()
+                    if seen and shift is not None:
+                        clear = [(x, y) for x, y in peaks if not any(
+                            left <= x <= left+bw and top <= y <= top+bh for left, top, bw, bh in bounds)]
+                        if len(clear) >= 3:
+                            ridge_history.append((frames, clear, shift))
+                    elif shift is not None and any(covered_peak(reference, peaks, shift-offset, bounds)
+                                                   for _, reference, offset in ridge_history):
+                        measurements["covered_frames"] = measurements.get("covered_frames", 0) + 1
+                        seen = True
+                setting_pairs.append(seen)
             previous = frame
             frames += 1
     finally:
@@ -891,7 +911,7 @@ def _video(path, wants):
         raise ValueError("no frames")
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
-    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, surface
+    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
 
 
 def _crossing(paired, front, check, boxes):
@@ -1376,7 +1396,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check(reason, None)
     try:
         (frames, fps, centers, coverage, change, drift, track, step, paired,
-         setting_pairs, surface) = _video(path, wants)
+         setting_pairs, measurements) = _video(path, wants)
     except (ValueError, RuntimeError, OSError, StopIteration):
         check("video_decode", False)
         return finish()
@@ -1387,8 +1407,11 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         evidence = "stepped roofs and distributed lit windows" if key == "skyline" else "three sloping peaks"
         if len(setting_pairs) >= 6:
             start, hits, size = _weakest_window(setting_pairs, fps, frames)
-            check(key, hits/size >= .8, {"startFrame": start, "matches": hits, "frames": size},
-                  evidence + " in >= 80% of each window")
+            observed = {"startFrame": start, "matches": hits, "frames": size}
+            if "covered_frames" in measurements:
+                observed["coveredPeakFramesInClip"] = measurements["covered_frames"]
+                evidence = "three peaks including at most one temporarily covered peak"
+            check(key, hits/size >= .8, observed, evidence + " in >= 80% of each window")
         else:
             check(key, None)
     if wants.get("weather") or wants.get("starfield"):
@@ -1410,7 +1433,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("pan"):
-        if (wants.get("ball") or wants.get("box")) and len(centers) != frames:
+        if (((wants.get("ball") or wants.get("box")) and len(centers) != frames)
+                or (wants.get("paths") and visible_pairs != frames)):
             check("camera_pan", None)
         else:
             check_pan(drift, wants["pan"], check)
@@ -1445,9 +1469,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
         if "finish" in wants:
-            _check_finish(surface["finish"], wants["finish"], fps, frames, check)
+            _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
         if "light_side" in wants:
-            contrast_samples = surface["light_side"]
+            contrast_samples = measurements["light_side"]
             side = wants["light_side"]
             sign = 1 if side == "right" else -1
             if visible and None not in contrast_samples:

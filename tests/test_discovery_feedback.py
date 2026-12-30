@@ -430,6 +430,24 @@ def test_joint_camera_pan_probe_keeps_timed_curve(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_joint_camera_pan_probe_keeps_both_paths(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball moves from (20%, 74%) to (80%, 74%), then at 1.5 seconds "
+              "a green cube moves from (80%, 20%) to (20%, 20%) in Private Vale. Camera pans left.")
+    bindings = [{"domain": "semantic", "target": "setting", "text": "Private Vale", "value": "mountain"}]
+    for reason in ("camera_pan", "waypoints_1", "waypoints_2"):
+        record(prompt, reason, bindings, duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == "paths" and fields["frame"] == 18 and "private" not in row["target"].lower()
+    assert fields["landscape"] == "mountain_range" and fields["pan"] == "left"
+    checks = {k: {"status": "pass"} for k in ("two_subjects", "waypoints_1", "waypoints_2", "camera_pan")}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 @pytest.mark.parametrize("setting", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan

@@ -104,9 +104,16 @@ def _group_target(wants, failed, duration):
     colors = wants[kind]
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
-    if not failed & _group_checks(kind, len(colors), wants.get("windows", ())):
+    required = _group_checks(kind, len(colors), wants.get("windows", ()))
+    pan = wants.get("pan") if kind == "paths" else None
+    if pan:
+        setting = "skyline" if wants.get("skyline") else "mountain_range"
+        required = required | {"camera_pan", setting}
+    if not failed & required:
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
+    if pan:
+        fields.update(pan=pan, landscape=setting)
     if any(wants.get("pair_boxes", ())):
         fields["boxes"] = wants["pair_boxes"]
     if kind == "tracks" and "beats" in wants:
@@ -176,6 +183,8 @@ def _targets(prompt, plan, report):
         pan = wants.get("pan")
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
+        if pan and wants.get("paths"):
+            continue  # Both routes and the camera share one group probe.
         if key in failed or (pan and failed & {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}):
             fields = {key: True}
             if pan:
@@ -467,7 +476,11 @@ def _probe_prompt(fields):
         link = "while" if fields["parallel"] else "then"
         if "frame" in fields:
             link += f" at {fields['frame'] / 24:.8f} seconds"
-        return f"A {first} {left} {a}, {link} a {second} {right} {b}."
+        prompt = f"A {first} {left} {a}, {link} a {second} {right} {b}"
+        if fields.get("pan"):
+            scene = "city" if fields["landscape"] == "skyline" else "mountain"
+            prompt += f" in a {scene} setting. Camera pans {fields['pan']}"
+        return prompt + "."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         return f"A {first} {left} passes {relation} a {second} {right}."
@@ -506,6 +519,8 @@ def _probe_hit(fields, result):
     if kind is None:
         return True
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()))
+    if kind == "paths" and fields.get("pan"):
+        required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
     if kind == "collision" and not fields["impact"]:

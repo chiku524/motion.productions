@@ -536,6 +536,43 @@ def test_camera_pan_does_not_change_vertical_travel(tmp_path):
     assert delta["screen"] == delta["relativeToScene"] < -.5
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("scene,link,side", [("mountain", "while", "left"),
+                                            ("city", "then at 0.75 seconds", "right")])
+def test_camera_pan_and_two_screen_paths(tmp_path, scene, link, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 24}}
+    prompt = ("A red cube curves from (20%, 78%) via (50%, 56%) to (80%, 78%), "
+              f"{link} a green ball moves from (80%, 18%) to (20%, 18%) in a {scene} setting. Camera pans {side}.")
+    gen = ProceduralVideoGenerator(config=cfg)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert len(shot.spec.scene_layers) == 2 and shot.spec.instance["directed_pan"]["screen_path"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "routes.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["two_subjects"]["observed"] == 48
+    other = "left" if side == "right" else "right"
+    for changed, key in [(prompt.replace(side, other), "camera_pan"),
+                         (prompt.replace("50%, 56%", "50%, 36%"), "waypoints_1"),
+                         (prompt.replace("20%, 18%", "35%, 18%"), "waypoints_2")]:
+        checks = verify_output(path, changed, 2)["checks"]
+        assert {k for k, v in checks.items() if v["status"] != "pass"} == {key}, checks
+        assert checks[key]["status"] == "fail"
+
+
+def test_covered_peak_needs_camera_alignment_and_obstruction():
+    from src.analysis.skyline import covered_peak
+
+    reference = [(.2, .3), (.5, .4), (.8, .35)]
+    current = [(.15, .3), (.75, .35)]
+    boxes = [(.4, .3, .1, .2)]
+    assert covered_peak(reference, current, .05, boxes)
+    assert not covered_peak(reference, current, -.05, boxes)
+    assert not covered_peak(reference, current[:1], .05, boxes)
+    assert not covered_peak(reference, current, .05, [(.4, .6, .1, .2)])
+    assert not covered_peak(reference[:2], current, .05, boxes)
+
+
 @pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark"])
 def test_independent_camera_pan_requires_progress(tmp_path, mode):
     y, x = np.indices((144, 320))

@@ -2,17 +2,17 @@
 import numpy as np
 
 
-def pan_offset(first, frame, first_box=None, box=None):
+def pan_offset(first, frame, first_boxes=(), boxes=()):
     """Estimate horizontal camera travel from two independent strips of scenery."""
-    offset = _strip_offset(first, frame, first_box, box)
-    if offset is None and first_box and box:
+    offset = _strip_offset(first, frame, first_boxes, boxes)
+    if offset is None and first_boxes and boxes:
         # Masking a subject leaves fewer landmarks. Retry with darker
         # facade profiles to reduce the influence of flickering windows.
-        offset = _strip_offset(first, frame, first_box, box, dark=True)
+        offset = _strip_offset(first, frame, first_boxes, boxes, dark=True)
     return offset
 
 
-def _strip_offset(first, frame, first_box, box, *, dark=False):
+def _strip_offset(first, frame, first_boxes, boxes, *, dark=False):
     width = frame.shape[1]
     if width < 120:
         return None
@@ -28,8 +28,7 @@ def _strip_offset(first, frame, first_box, box, *, dark=False):
         # fraction of a pixel cannot dominate its whole facade.
         padded = np.pad(profile, ((0, 0), (1, 1)), mode="edge")
         result = (padded[:, :-2] + profile + padded[:, 2:]) / 3
-        if bounds:
-            x, y, w, h = bounds
+        for x, y, w, h in bounds:
             top = 0
             for i, row in enumerate(rows):
                 if top < y+h+2 and top+len(row) > y-2:
@@ -37,12 +36,12 @@ def _strip_offset(first, frame, first_box, box, *, dark=False):
                 top += len(row)
         return result
 
-    original = profiles(first, first_box)
-    current = profiles(frame, box)
+    original = profiles(first, first_boxes)
+    current = profiles(frame, boxes)
     for left, right in ((margin, width//2), (width//2, width-margin)):
         ref = original[:, left:right]
         windows = np.lib.stride_tricks.sliding_window_view(current[:, left-margin:right+margin], right-left, axis=1)
-        if first_box or box:
+        if first_boxes or boxes:
             scores = _masked_scores(ref, windows)
         else:
             ref = ref - ref.mean(axis=1, keepdims=True)
@@ -94,6 +93,10 @@ def check_pan(offsets, direction, check):
 
 
 def mountain_range(frame):
+    return len(ridge_peaks(frame)) >= 3
+
+
+def ridge_peaks(frame):
     """Look for several distinct peaks with extended slopes on both sides."""
     step = max(1, (max(frame.shape[:2]) + 639) // 640)
     luma = frame[::step, ::step].mean(axis=2, dtype=np.float32)
@@ -104,14 +107,14 @@ def mountain_range(frame):
     edges[3*h//4:] = False
     valid = edges.any(axis=0)
     if valid.mean() < .7 or np.mean(luma[4*h//5:] < 120) < .75:
-        return False
+        return []
     ridge = edges.argmax(axis=0) + gap
     # Broad spans can cross several stepped roofs. Check for sustained
     # local slopes before counting peaks at different scales.
     rise = np.abs(np.diff(ridge))
     sloping = valid[1:] & valid[:-1] & (rise > 0) & (rise <= np.ceil(6*h/w))
     if sloping.mean() < .4:
-        return False
+        return []
     # Sample five steps down each flank. A single vertical wall or an
     # isolated bright line cannot stand in for either slope.
     # A foreground subject or the image boundary can obscure one flank
@@ -130,12 +133,26 @@ def mountain_range(frame):
             slope &= profile.min(axis=1) >= profile[:, 0] - .015*h
             flank[columns] |= slope
         peaks &= flank
-    last, count = -w, 0
+    last, found = -w, []
     for x in center[peaks]:
         if x - last >= .1*w:
-            count += 1
+            found.append((x/w, ridge[x]/h))
             last = x
-    return count >= 3
+    return found
+
+
+def covered_peak(reference, current, shift, boxes):
+    """Confirm a missing summit only when a tracked actor covers its projected position."""
+    if len(current) != 2 or len(reference) < 3:
+        return False
+    projected = [(x-shift, y) for x, y in reference]
+    if not all(any(abs(x-u) < .025 and abs(y-v) < .04 for x, y in projected) for u, v in current):
+        return False
+    for x, y in projected:
+        if all(abs(x-u) >= .1 for u, _ in current):
+            if any(left <= x <= left+w and top <= y <= top+h for left, top, w, h in boxes):
+                return True
+    return False
 
 
 def lit_skyline(frame):

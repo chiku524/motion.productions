@@ -48,7 +48,7 @@ Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpreta
 
 ## Directed landscape pans
 
-Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot with an optional ball or box following one move or percentage path. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
+Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. It supports one directional move or up to two percentage paths on separate subjects. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
 
 The verifier reads the direction from the prompt and locates two strips of the first frame in each subsequent decoded frame. It compares brightness profiles across eight horizontal bands and allows the scenery to shift up to 20% of the width in either direction. A rightward camera move shifts the scenery left. The strips must agree within 1.5% of the frame width or two sampled pixels, whichever is larger. Repeated patterns, weak matches and fewer than six frames can leave the check unsupported.
 
@@ -68,7 +68,11 @@ At 320×192 and seed 42, all eight combinations of two shapes, two settings and 
 
 For a [percentage path](COMPOSITION.md#percentage-paths), the verifier compares the observed subject center with the requested screen position at every frame. It measures the pan separately on the surrounding landscape. Regression tests change the requested arrival time and camera direction independently on the same file. Only the changed requirement fails.
 
-A two-second 1280×720 render used the mountain alias Alpine Divide. A red cube curved from (20%, 60%) through (48%, 30%) at 0.75 seconds to (80%, 65%). The camera moved right by 13.8% of frame width. The verifier tracked the cube in all 48 frames with a maximum normalized position error of 0.0033. The weakest mountain window matched 23 of 24 frames. Multiple actors and mixed actions during pans remain unsupported.
+A two-second 1280×720 render used the mountain alias Alpine Divide. A red cube curved from (20%, 60%) through (48%, 30%) at 0.75 seconds to (80%, 65%). The camera moved right by 13.8% of frame width. The verifier tracked the cube in all 48 frames with a maximum normalized position error of 0.0033. The weakest mountain window matched 23 of 24 frames.
+
+With two paths, the verifier excludes both tracked subjects from camera measurements. A missing subject leaves the camera check unsupported. In the [paired example](COMPOSITION.md#percentage-paths) at 1280×720, both subjects were visible for 48/48 frames. The maximum normalized errors were 0.0035 for the curved cube path and 0.0018 for the straight ball path. The measured leftward pan reached 13.8% of frame width. These tests cover simultaneous paths and a timed handoff. Two free directional moves, mixed actions and longer sequences during pans remain unsupported.
+
+During a paired mountain pan, a subject can briefly obscure a summit. When two visible peaks align with a frame from the previous half second, a third can count if its projected location falls inside a tracked subject's bounding box. The reference must contain three directly observed peaks outside the subject boxes. Inferred peaks cannot become references. The report counts these frames under `coveredPeakFramesInClip`. A 256×144 rightward pan with simultaneous paths improved from 11/24 to 20/24 matches in the weakest window, with nine inferred frames across the clip. A bounding box approximates the visible outline and can include background pixels.
 
 ### Small city shots
 
