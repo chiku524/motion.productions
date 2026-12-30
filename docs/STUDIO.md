@@ -7,6 +7,7 @@ Try these briefs.
 * “A red ball hits a blue ball with an impact sound. Fixed camera.”
 * “A matte red ball passes behind a polished blue cube. Light from the right.”
 * “A metallic green cube. Roughness 0.42. Warm light from the left.”
+* “A red cube moves right. Light from the left. Fixed camera.” The [box lighting check](OUTPUT_VERIFICATION.md#light-direction-on-a-box) compares the two visible faces after encoding.
 * “A red ball orbits a mirror white ball once clockwise. Fixed camera.”
 * “A red cube orbits a mirror white ball once clockwise. Fixed camera.”
 * “A red ball passes in front of a mirror white cube. Fixed camera.”

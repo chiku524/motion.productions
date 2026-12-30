@@ -69,6 +69,46 @@ def test_decoded_light_direction_across_second_boundary(config, tmp_path):
     assert checks["light_side"]["observed"]["matches"] == 16
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("width,height", [(320, 192), (256, 144)])
+def test_registry_cube_light_tracks_moving_faces(config, tmp_path, side, width, height):
+    config["output"].update(width=width, height=height)
+    config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt = f"A Deep Ocean Blue cube moves right. Light from the {side}. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "box.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["box_hue_shape"]["observed"] == 48
+    contrast = result["checks"]["light_side"]["observed"]["medianRightMinusLeft"]
+    assert contrast >= 12 if side == "right" else contrast <= -12
+    other = "left" if side == "right" else "right"
+    reversed_light = prompt.replace("from the " + side, "from the " + other)
+    checks = verify_output(path, reversed_light, 2, bindings=plan.bindings)["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {"light_side"}
+    assert checks["light_side"]["status"] == "fail"
+    swapped = verify_output(path, prompt.replace("cube", "ball"), 2, bindings=plan.bindings)
+    assert swapped["checks"]["ball_hue_shape"]["status"] == "fail"
+
+
+def test_box_light_requires_a_step_in_surface_color():
+    from src.analysis.verification import _box_light_contrast
+
+    image = np.zeros((48, 48, 3), dtype=np.int16)
+    rect = (0, 0, 48, 48)
+    image[..., 0] = np.linspace(80, 200, 48)
+    assert _box_light_contrast(image, rect) == 0
+    image[:, :12] = [150, 110, 110]
+    image[:, 12:] = [145, 20, 20]
+    assert _box_light_contrast(image, rect) > 12
+    assert _box_light_contrast(image[:, ::-1], rect) < -12
+    assert _box_light_contrast(image, (0, 0, 20, 20)) is None
+    image[:] = 100
+    assert _box_light_contrast(image, rect) == 0
+
+
 def test_flat_or_tiny_disk_has_no_light_evidence():
     from src.analysis.verification import _light_contrast
 

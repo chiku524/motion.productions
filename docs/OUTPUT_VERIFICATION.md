@@ -271,7 +271,17 @@ For a single saturated ball, `light_side` compares the brightest RGB channel at 
 
 In a two-second 1280×720 H.264 test, Bright Ember (240, 48, 18) moved right by 68.5% of frame width. The verifier tracked all 48 frames and measured a median difference of −33. The weakest window matched 24 of 24 frames. A separate regression reversed the sphere shading for frames 20–27 at 24 fps. Each aligned second still matched 20 frames, but the sliding window found only 16 of 24 and failed the clip.
 
-This measures visible shading. A painted gradient can mimic a light source. The check cannot establish light position in 3D, warmth, softness or material properties. Boxes and multiple subjects need separate surface measurements.
+This measures visible shading. A painted gradient can mimic a light source. The check cannot establish light position in 3D, warmth, softness or material properties.
+
+## Light direction on a box
+
+Try “A Deep Ocean Blue cube moves right. Light from the right. Fixed camera.” with Deep Ocean Blue bound to RGB (14, 70, 121). In a two-second 1280×720 H.264 clip at 24 fps, the cube traveled 68.6% of the frame width. The verifier tracked all 48 frames, measured a median right-minus-left difference of +17.216 and matched 24 of 24 frames in the weakest window.
+
+For one saturated box at least 24 sampled pixels wide and tall, the verifier compares two vertical strips about 8–16% inward from either edge, between 40% and 70% of the height. To reduce the effect of neutral reflections it raises each RGB channel to the power 2.2, subtracts the minimum from the maximum and takes the inverse power. This matters on dark blue faces where a bright reflection can reverse the apparent direction.
+
+The median difference between the strips must favor the requested side by at least 12 in 80% of frames in every [window](#continuity-across-window-boundaries). A step across about 12% of the width must account for at least 60% of the difference at a common position across rows. This rejects smooth gradients. The shape check also accepts compressed corners when the subject fills at least 78% of its bounding rectangle, at least 9% of its pixels fall outside the inscribed ellipse and one column within three pixels of either edge covers at least 70% of the height. The existing ellipse test still screens out tilted disks.
+
+All 16 two-second studio clips at 320×192 and 24 fps passed with seed 42. They combined red, green, Bright Ember and Deep Ocean Blue with stationary or rightward motion and left or right light. At 256×144 with seed 8, the initial tracker missed 12 and 16 frames on the moving Deep Ocean Blue cube under left and right lighting. After the shape adjustment, all 16 clips passed at this size. The weakest right-light window matched 21 of 24 frames. This check assumes two visible faces with a nearly vertical seam. Painted panels can mimic the effect. Multiple subjects, neutral colors, box finish and arbitrary orientations remain outside its scope.
 
 ## Sphere finish
 

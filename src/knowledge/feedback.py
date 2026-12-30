@@ -60,7 +60,7 @@ _GROUP_CHECKS = {
 }
 _GROUP_CHECKS["mirror_orbit"] = _GROUP_CHECKS["orbit"] | {"moving_reflection"}
 _STUDIO_PROBES = {"mirror_orbit", "face_pass"}
-_SPHERE_CHECKS = {"light_side", "finish"}
+_SURFACE_CHECKS = {"light_side", "finish"}
 
 
 def _group_checks(kind, count, windows=(), routes=()):
@@ -255,8 +255,10 @@ def _targets(prompt, plan, report):
             yield "semantic", json.dumps(["setting", weather])
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
-    surface = {k: wants[k] for k in _SPHERE_CHECKS if k in wants}
+    surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
     if studio and failed.intersection(surface) and "rgb" in wants:
+        if wants.get("box"):
+            surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
     group = _group_target(wants, failed, plan.duration)
     if group and (wants.get("mirror") or wants.get("face_pass")):
@@ -484,10 +486,11 @@ def _probe_prompt(fields):
             raise ValueError("Expected two or three mono layers")
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
-    if _SPHERE_CHECKS.intersection(fields):
+    if _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         light = f" Light from the {fields['light_side']}." if "light_side" in fields else ""
-        return f"A {finish}{fields['colors'][0]} ball.{light} Fixed camera."
+        shape = "cube" if fields.get("box") else "ball"
+        return f"A {finish}{fields['colors'][0]} {shape}.{light} Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
     if fields.get("skyline") or fields.get("mountain_range"):
@@ -583,10 +586,11 @@ def _probe_hit(fields, result):
             required.update(f"sound_layer_{i+1}" for i in range(len(fields["mono_mix"])))
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches)
                 and all(checks[k].get("expected", {}).get("frame") == fields["cut"] for k in switches))
-    surface = _SPHERE_CHECKS.intersection(fields)
+    surface = _SURFACE_CHECKS.intersection(fields)
     if surface:
+        shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         return all(checks.get(k, {}).get("status") == "pass"
-                   for k in surface | {"ball_hue_shape", "fixed_background"})
+                   for k in surface | {shape, "fixed_background"})
     for setting in ("starfield", "skyline", "mountain_range"):
         if fields.get(setting):
             camera = "camera_pan" if fields.get("pan") else "fixed_background"
@@ -636,7 +640,7 @@ def balanced_probe(cycle):
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
                    "render": {"engine": "procedural"}}
             mirror = fields.get("group") in _STUDIO_PROBES
-            surface = _SPHERE_CHECKS.intersection(fields)
+            surface = _SURFACE_CHECKS.intersection(fields)
             if mirror or surface:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
             pairing = next((k for k in ("mono_mix", "stereo", "sequence") if k in fields), None)

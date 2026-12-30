@@ -369,7 +369,7 @@ def _requirements(prompt, bindings):
         wants["ball"] = True
     elif take(r"box|cube|square|block"):
         wants["box"] = True
-    if wants.get("ball"):
+    if wants.get("ball") or wants.get("box"):
         light = take(r"light(?:ing)? from (?:the )?(left|right)")
         if light:
             wants["light_side"] = light[1]
@@ -469,6 +469,11 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     corners = np.mean(corner_pixels)
     outside = np.mean(dx*dx + dy*dy > .25)
     angular = corners >= .02 and outside >= .085
+    if not angular and outside >= .09 and fill >= .78 and min(width, height) >= 24:
+        # A tilted box may lose corners and one edge to chroma compression.
+        # Look for a long vertical edge within three pixels of the silhouette.
+        columns = np.bincount(x-left)
+        angular = max(columns[:4].max(), columns[-4:].max()) >= .70*height
     if core_box is not None:
         angular = core_box
     elif angular and outside < .14 and _ellipse_support(x, y):
@@ -819,6 +824,30 @@ def _background(frame, first, boxes):
     return float(np.abs(frame - first)[keep].mean())
 
 
+def _box_light_contrast(frame, box):
+    """Measure a brightness step between two visible faces of a box."""
+    left, top, width, height = box
+    if min(width, height) < 24:
+        return None
+    # Stay below the top face and away from the silhouette and floor.
+    rgb = frame[top+2*height//5:top+7*height//10, left:left+width].astype(np.float32)
+    # Approximate the diffuse component on a saturated dielectric.
+    # Neutral reflections add similar energy to all three linear channels.
+    crop = (rgb.max(axis=2)**2.2 - rgb.min(axis=2)**2.2)**(1/2.2)
+    margin = max(2, round(.08*width))
+    a = np.median(crop[:, margin:2*margin], axis=1)
+    b = np.median(crop[:, -2*margin:-margin], axis=1)
+    contrast = float(np.median(b-a))
+    # Require a common interior edge across rows. A smooth gradient can
+    # have equal end-to-end contrast without any change of face.
+    span = max(2, round(.12*width))
+    profile = crop[:, margin:-margin]
+    steps = profile[:, span:] - profile[:, :-span]
+    if np.max(np.median(np.sign(contrast)*steps, axis=0)) < .6*abs(contrast):
+        return 0.
+    return contrast
+
+
 def _light_contrast(frame, box):
     """Median right-minus-left brightness at mirrored points inside the disk."""
     left, top, width, height = box
@@ -944,7 +973,8 @@ def _video(path, wants):
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
             if "light_side" in measurements:
-                measurements["light_side"].append(_light_contrast(frame, box) if box else None)
+                contrast_fn = _box_light_contrast if wants.get("box") else _light_contrast
+                measurements["light_side"].append(contrast_fn(frame, box) if box else None)
             if "finish" in measurements:
                 measurements["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
@@ -1723,7 +1753,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                 start, matches, size = _weakest_window([sign*c >= 12 for c in contrast_samples], fps, frames)
                 check("light_side", matches >= .8*size,
                       {"startFrame": start, "matches": matches, "frames": size,
-                       "medianRightMinusLeft": float(np.median(contrast_samples))},
+                       "medianRightMinusLeft": round(float(np.median(contrast_samples)), 3)},
                       f"{side} brighter by >= 12 in >= 80% of each window")
             else:
                 check("light_side", None)
