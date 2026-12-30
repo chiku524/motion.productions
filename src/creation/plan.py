@@ -75,18 +75,25 @@ def _sound_sequence(prompt):
     cues = list(_SOUND.finditer(prompt))
     if len(cues) < 2:
         return None
-    if len(cues) == 2:
-        left = re.search(r"\bleft channel\s*:\s*$", prompt[:cues[0].start()], re.I)
-        right = prompt[cues[0].end():cues[1].start()]
-        if left and re.fullmatch(r"\s*,\s*right channel\s*:\s*", right, re.I):
-            return cues, None, left.start()
+    left = re.search(r"\bleft channel\s*:\s*$", prompt[:cues[0].start()], re.I)
+    if left and len(cues) % 2:
+        return None
     starts = [0.]
-    for current, following in zip(cues, cues[1:]):
-        timing = _HANDOFF.fullmatch(prompt[current.end():following.start()])
+    for i, (current, following) in enumerate(zip(cues, cues[1:])):
+        link = prompt[current.end():following.start()]
+        if left:
+            if i % 2 == 0:
+                if not re.fullmatch(r"\s*,\s*right channel\s*:\s*", link, re.I):
+                    return None
+                continue
+            link, found = re.subn(r"left channel\s*:\s*$", "", link, flags=re.I)
+            if not found:
+                return None
+        timing = _HANDOFF.fullmatch(link)
         if not timing:
             return None
         starts.append(float(timing[1]))
-    return cues, starts, cues[0].start()
+    return cues, starts, left.start() if left else cues[0].start(), bool(left)
 
 
 _FIXED = re.compile(
@@ -225,27 +232,28 @@ def _direct_audio(plan: ScenePlan) -> None:
     # Only explicit sound phrases select a named bed. Descriptive prose stays with the interpreter.
     sequence = _sound_sequence(plan.prompt)
     if sequence:
-        cues, starts, _ = sequence
-        stereo = starts is None
-        if stereo:
-            starts = [0., 0.]
-        elif len(cues) > 12 or any(a >= b for a, b in zip(starts, starts[1:] + [plan.duration])):
-            plan.warnings.append("Use up to 12 timed sounds with increasing start times inside the clip.")
+        cues, starts, _, stereo = sequence
+        if len(cues) > 12 or any(a >= b for a, b in zip(starts, starts[1:] + [plan.duration])):
+            plan.warnings.append("Use up to six stereo pairs with increasing start times inside the clip." if stereo else
+                                 "Use up to 12 timed sounds with increasing start times inside the clip.")
             return
         hits = [[h for h in plan.resolutions if h["domain"] == "sound" and h["confidence"]
                  and h["span"] == list(cue.span(1)) and h["recipe"].get("space") == "sound.L1"]
                 for cue in cues]
-        if (any(len(group) != 1 for group in hits)
-                or any(a[0]["key"] == b[0]["key"] for a, b in zip(hits, hits[1:]))):
-            plan.warnings.append("Stereo channels need two distinct sound.L1 cells." if stereo else
+        keys = [group[0]["key"] if len(group) == 1 else None for group in hits]
+        phases = list(zip(keys[::2], keys[1::2])) if stereo else keys
+        if (None in keys or (stereo and any(a == b for a, b in phases))
+                or any(a == b for a, b in zip(phases, phases[1:]))):
+            plan.warnings.append("Stereo channels need two distinct sound.L1 cells and a change at each cut." if stereo else
                                  "Each timed sound change must resolve to a different sound.L1 cell.")
             return
         spec.pure_sounds = []
         spec.sound_pairing = "stereo" if stereo else "sequence"
-        for i, (group, start) in enumerate(zip(hits, starts)):
+        for i, group in enumerate(hits):
+            start = starts[i//2 if stereo else i]
             hit = group[0]
             spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
-            channel = {"channel": ("left", "right")[i]} if stereo else {}
+            channel = {"channel": ("left", "right")[i % 2]} if stereo else {}
             plan.bindings.append({**hit, **channel, "startSeconds": start, "locked": True})
         return
     if len(list(_SOUND.finditer(plan.prompt))) > 1:
@@ -296,7 +304,7 @@ def compile_scene_plan(
         # Camera and soundtrack directions are controls, not additional visible objects.
         sequence = _sound_sequence(prompt)
         if sequence:
-            cues, _, start = sequence
+            cues, _, start, _ = sequence
             end = cues[-1].end()
             # The audio change must not create a new visual beat. Preserve registry offsets.
             motion_prompt = visual = prompt[:start] + " " * (end - start) + prompt[end:]

@@ -256,6 +256,42 @@ def test_stereo_registry_layers_are_simultaneous(config, tmp_path, fps):
             assert checks["sound_left"]["status"] == checks["sound_right"]["status"] == "pass", checks
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_timed_stereo_changes_are_independent(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound"),
+                                   dict(domain="sound", key="s2.07-3-0-1-0", name="Amber Ring")]
+    prompt = (STEREO[:-1] + ", then at 0.75s left channel: sound named Copper Tone, "
+              "right channel: sound named Glass Chime, then at 1.5s left channel: sound named Amber Ring, "
+              "right channel: sound named Glass Chime. A red cube moves up.")
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    sounds = [b for b in shot.preview()["bindings"] if b["domain"] == "sound"]
+    assert [b["startSeconds"] for b in sounds] == [0, 0, .75, .75, 1.5, 1.5]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "timed.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    altered = [dict(b, startSeconds=0, channel="left") for b in reversed(sounds)]
+    checks = verify_output(path, prompt, 2, bindings=altered)["checks"]
+    assert checks["sound_overlap_3"]["status"] == "pass"
+    assert checks["sound_left_switch_2"]["expected"]["frame"] == round(1.5 * fps)
+    assert "sound_right_switch_2" not in checks
+    delayed = tmp_path / "delay.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af",
+                    "adelay=125|0,atrim=duration=2", "-c:a", "aac", "-b:a", "192k", str(delayed)], check=True)
+    checks = verify_output(delayed, prompt, 2, bindings=altered)["checks"]
+    assert checks["sound_right_switch_1"]["status"] == "pass", checks
+    assert checks["sound_left_switch_1"]["status"] == checks["sound_left_switch_2"]["status"] == "fail"
+    short = verify_output(path, prompt.replace("0.75s", "0.05s"), 2, bindings=altered)
+    assert short["checks"]["sound_sequence"]["status"] == "unsupported"
+
+
 def test_invalid_stereo_has_no_partial_lock(config):
     config.pop("api_base")
     config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
@@ -263,6 +299,9 @@ def test_invalid_stereo_has_no_partial_lock(config):
         shot = plan.compile_scene_plan(STEREO.replace("Copper Tone", name), 2, config=config, seed=42)
         assert not any(b["domain"] == "sound" for b in shot.bindings)
         assert any("distinct sound.L1" in warning for warning in shot.warnings)
+    for other in (STEREO, STEREO.replace("Copper Tone", "Missing"), STEREO.split(",")[0]):
+        shot = plan.compile_scene_plan(STEREO[:-1] + ", then at 1s " + other, 2, config=config, seed=42)
+        assert not any(b["domain"] == "sound" for b in shot.bindings)
 
 
 def test_sound_sequence_limit_has_no_partial_bindings(config):

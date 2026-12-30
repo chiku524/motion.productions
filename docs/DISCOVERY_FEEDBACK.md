@@ -35,7 +35,7 @@ For successive named sounds, each failed phase targets its own cell in the exist
 
 The synthesizer and discovery extractor use rounded sample boundaries per frame. At 44.1 kHz and 24 fps the frame lengths vary between 1,837 and 1,838 samples. The survey distributes leftover frames among targets in order. In a one-second WAV with five targets and seed 42 the targets received 5, 5, 5, 5 and 4 frames. All 24 contained signal and 22 matched their intended cells. A decoded survey hit still needs a later production delivery to evaluate continuity after mixing and AAC encoding.
 
-For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a failed left or right check prioritizes the corresponding registry cell. An overlap failure alone gives no evidence about which individual cell needs work and creates no survey target.
+For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a failed left or right check prioritizes the corresponding registry cell in that phase. A timing or overlap failure alone gives no evidence about which individual cell needs work and creates no survey target.
 
 ## Percentage path probes
 

@@ -43,9 +43,13 @@ Video AI displays each requested start time, including the return. The productio
 
 > Left channel: sound named Glass Chime, right channel: sound named Copper Tone. A red ball moves right while a blue cube moves left.
 
-Use the left channel first, followed by a comma and the right channel. Choose two distinct named sound.L1 cells available in your registry. Both start at zero and play for the whole clip. The Python renderer synthesizes each channel separately and muxes them as stereo AAC. Video AI shows the channel assignments. The example names come from local test mappings.
+Use the left channel first, followed by a comma and the right channel. Choose two distinct named sound.L1 cells available in your registry. Both start at zero. The Python renderer synthesizes each channel separately and muxes them as stereo AAC. Video AI shows each channel and start time. The example names come from local test mappings.
 
-This syntax supports one cell per channel. Crossfades, timed stereo changes and mixing several named cells on one channel remain open.
+To change one or both sounds, repeat both channel assignments after each timed cut. Use up to six pairs and allow at least four video frames per pair. In this example both sounds swap sides at 0.75 seconds. Only the left changes at 1.5 seconds.
+
+> Left channel: sound named Glass Chime, right channel: sound named Copper Tone, then at 0.75s left channel: sound named Copper Tone, right channel: sound named Glass Chime, then at 1.5s left channel: sound named Amber Ring, right channel: sound named Glass Chime. A red cube moves up.
+
+An unchanged channel continues playing across the cut. Crossfades and mixing several named cells simultaneously on one channel remain open.
 
 ## Percentage paths
 

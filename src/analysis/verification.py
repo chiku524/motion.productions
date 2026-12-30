@@ -157,18 +157,26 @@ def _requirements(prompt, bindings):
         # A returning label can have multiple bindings. Only accept a
         # consistent recipe and never infer order or timing from the plan.
         cells = [aliases[label][0] for label in labels]
-        left = re.search(r"\bleft channel\s*:\s*$", text[:cues[0].start()]) if len(cues) == 2 else None
-        stereo = left and re.fullmatch(r"\s*,\s*right channel\s*:\s*", text[cues[0].end():cues[1].start()])
-        if (len(cues) == cue_count and (stereo or all(changes))
+        left = re.search(r"\bleft channel\s*:\s*$", text[:cues[0].start()]) if cues else None
+        if left:
+            links = [text[a.end():b.start()] for a, b in zip(cues, cues[1:])]
+            changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+left channel\s*:\s*", link)
+                       for link in links[1::2]]
+            pairs = list(zip(cells[::2], cells[1::2]))
+            valid = (len(cells) % 2 == 0 and all(a != b for a, b in pairs)
+                     and all(re.fullmatch(r"\s*,\s*right channel\s*:\s*", link) for link in links[::2])
+                     and all(a != b for a, b in zip(pairs, pairs[1:])))
+        else:
+            valid = all(a != b for a, b in zip(cells, cells[1:]))
+        if (len(cues) == cue_count and valid and all(changes)
                 and all(len(aliases[k]) <= labels.count(k) and all(v == aliases[k][0] for v in aliases[k])
-                        for k in set(labels))
-                and all(a != b for a, b in zip(cells, cells[1:]))):
-            if stereo:
-                wants["stereo"] = dict(zip(("left", "right"), cells))
+                        for k in set(labels))):
+            if left:
+                wants["stereo"] = [dict(left=a, right=b) for a, b in pairs]
             else:
                 wants["sound_cells"] = cells
-                wants["sound_times"] = [float(m[1]) for m in changes]
-            text = text[:left.start() if stereo else cues[0].start()] + " " + text[cues[-1].end():]
+            wants["sound_times"] = [float(m[1]) for m in changes]
+            text = text[:left.start() if left else cues[0].start()] + " " + text[cues[-1].end():]
         else:
             unsupported.append("sound_sequence")
     elif take(r"sound named|sound of|audio of"):
@@ -943,14 +951,21 @@ def _weakest_window(matches, fps, frames):
     return start, int(counts[end] - counts[start]), end - start
 
 
-def _sound_sequence(measured, fps, wants, check):
-    times = [0., *wants["sound_times"], len(measured) / fps]
+def _sound_edges(frames, fps, wants, check):
+    times = [0., *wants["sound_times"], frames / fps]
     if any(a >= b for a, b in zip(times, times[1:])):
         check("sound_sequence", None)
         return
     edges = [round(t * fps) for t in times]
-    if min(np.diff(edges)) < 4:
+    if len(edges) > 2 and min(np.diff(edges)) < 4:
         check("sound_sequence", None, edges, "at least four frames per sound")
+        return
+    return edges
+
+
+def _sound_sequence(measured, fps, wants, check):
+    edges = _sound_edges(len(measured), fps, wants, check)
+    if edges is None:
         return
     masks = []
     for i, (bins, start, end) in enumerate(zip(wants["sound_cells"], edges, edges[1:])):
@@ -967,19 +982,37 @@ def _sound_sequence(measured, fps, wants, check):
               [low, high], {"frame": cut, "tolerance": 1})
 
 
-def _stereo_cells(samples, fps, frames, cells, check):
+def _stereo_cells(samples, fps, frames, wants, check):
     """Score channel assignment and simultaneous five-bin matches on decoded PCM."""
+    edges = _sound_edges(frames, fps, wants, check)
+    if edges is None:
+        return
+    phases = wants["stereo"]
     joint = np.ones(frames, dtype=bool)
     for i, side in enumerate(("left", "right")):
         bins = _measured_bins(samples[:, i], fps, frames)
-        matches = (bins == [cells[side][key] for key in SOUND_V2_FIELDS]).all(axis=1)
-        _, hits, length = _weakest_window(matches, fps, frames)
-        check("sound_" + side, hits / length > .5, round(hits / length, 3),
-              "all five bins in > 50% of each window on this channel")
-        joint &= matches
-    start, hits, length = _weakest_window(joint, fps, frames)
-    check("sound_overlap", hits / length > .5, {"startFrame": start, "matches": hits, "frames": length},
-          "both requested cells in the same frames in > 50% of each window")
+        masks, cuts = [], []
+        for j, (cells, start, end) in enumerate(zip(phases, edges, edges[1:])):
+            matches = (bins == [cells[side][key] for key in SOUND_V2_FIELDS]).all(axis=1)
+            _, hits, length = _weakest_window(matches[start:end], fps, end-start)
+            suffix = f"_{j+1}" if len(phases) > 1 else ""
+            check("sound_" + side + suffix, hits / length > .5, round(hits / length, 3),
+                  "all five bins in > 50% of each window on this channel")
+            joint[start:end] &= matches[start:end]
+            if not j or phases[j-1][side] != cells[side]:
+                masks.append(matches)
+                cuts.append(j)
+        # Infer each side's changes independently so one accurate channel
+        # cannot hide an early or late switch on the other.
+        for j, (low, high) in zip(cuts[1:], _switch_ranges(np.asarray(masks))):
+            check(f"sound_{side}_switch_{j}", low >= edges[j]-1 and high <= edges[j]+1,
+                  [low, high], {"frame": edges[j], "tolerance": 1})
+    for j, (start, end) in enumerate(zip(edges, edges[1:])):
+        offset, hits, length = _weakest_window(joint[start:end], fps, end-start)
+        suffix = f"_{j+1}" if len(phases) > 1 else ""
+        check("sound_overlap" + suffix, hits / length > .5,
+              {"startFrame": start + offset, "matches": hits, "frames": length},
+              "both requested cells in the same frames in > 50% of each window")
 
 
 def _acoustics(samples, fps, frames, bins, check):
@@ -1166,7 +1199,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if "sound_cells" in wants:
         _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
     if "stereo" in wants:
-        _stereo_cells(samples, fps, frames, wants["stereo"], check)
+        _stereo_cells(samples, fps, frames, wants, check)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
         check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),

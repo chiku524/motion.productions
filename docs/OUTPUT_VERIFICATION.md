@@ -175,6 +175,10 @@ The verifier reads [channel assignments](COMPOSITION.md#simultaneous-stereo-soun
 
 A two-second 24 fps H.264/AAC clip with Glass Chime on the left and Copper Tone on the right matched both cells in all 48 frames. Muting the first 0.32 seconds on the left and the last 0.32 seconds on the right each second kept both channel scores at 66.7%. Only 8 of 24 frames matched together in the weakest window, correctly failing overlap. Tests at 24 and 30 fps also reject swapped assignments and a mono downmix. These measurements do not establish perceptual separation or identify individual sources within a mixed channel.
 
+For timed stereo pairs the verifier numbers the channel and overlap checks by phase. It searches for optimal transitions separately in each decoded channel, skipping cuts where that channel continues unchanged. The switch number identifies the requested boundary, starting at one. Every optimal switch position must be within one frame of the requested time.
+
+In the two-second 720p studio example at 24 fps, all 48 frames matched both cells. The measured left changes were at frames 18 and 36. The right changed once at frame 18. Delaying the left by 125 ms shifted its measured changes to frames 21 and 39. All three overlap checks still passed, but both left timing checks failed and the right timing check passed.
+
 ## Timed sound changes
 
 For [two to twelve consecutive sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested times from the brief. It uses bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. A repeated name must resolve consistently.
