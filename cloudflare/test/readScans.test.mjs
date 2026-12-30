@@ -109,10 +109,19 @@ describe("GET /api/jobs: cached, bounded, rate limited", () => {
     const bad = await h.measure(() => h.call("GET", "/api/jobs", undefined, ip));
     assert.equal(bad.result.status, 400);
     assert.equal(bad.statements, 0);
+    // Miniflare uses real UTC minute buckets. If this batch crosses a
+    // boundary, measure a fresh client in the new minute exactly once.
+    const minute = () => Math.floor(Date.now() / 60_000);
     let limited = null;
-    for (let i = 0; i < 140 && !limited; i++) {
-      const r = await h.call("GET", "/api/jobs?status=completed&limit=3", undefined, ip);
-      if (r.status === 429) limited = r;
+    for (const client of [ip, { "cf-connecting-ip": "198.51.100.6" }]) {
+      const start = minute();
+      for (let i = 0; i <= 120; i++) {
+        const r = await h.call("GET", "/api/jobs?status=completed&limit=3", undefined, client);
+        if (minute() !== start) break;
+        assert.equal(r.status, i < 120 ? 200 : 429, `request ${i + 1} in one minute`);
+        if (i === 120) limited = r;
+      }
+      if (limited) break;
     }
     assert.ok(limited, "429 after the per-minute cap");
     assert.ok(Number(limited.headers.get("retry-after")) >= 1);
