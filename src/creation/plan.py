@@ -76,8 +76,11 @@ def _sound_sequence(prompt):
     if len(cues) < 2:
         return None
     mix = re.search(r"\bmono mix\s*:\s*$", prompt[:cues[0].start()], re.I)
-    if mix and len(cues) == 2 and re.fullmatch(r"\s*,\s*plus\s+", prompt[cues[0].end():cues[1].start()], re.I):
-        return cues, [0.], mix.start(), "mono_mix"
+    if mix:
+        if all(re.fullmatch(r"\s*,\s*plus\s+", prompt[a.end():b.start()], re.I)
+               for a, b in zip(cues, cues[1:])):
+            return cues, [0.], mix.start(), "mono_mix"
+        return None
     left = re.search(r"\bleft channel\s*:\s*$", prompt[:cues[0].start()], re.I)
     if left and len(cues) % 2:
         return None
@@ -249,12 +252,14 @@ def _direct_audio(plan: ScenePlan) -> None:
             from ..audio.v2_synth import tonal_carrier
 
             cells = [group[0]["recipe"]["bins"] for group in hits if len(group) == 1]
-            if (len(cells) != 2 or any(tonal_carrier(c) is None for c in cells)
-                    or abs(cells[0]["band"] - cells[1]["band"]) < 2):
-                plan.warnings.append("Mono mix needs two audible tonal cells with compatible crossing rates "
+            bands = sorted(c["band"] for c in cells)
+            if (len(cells) != len(cues) or len(cells) not in (2, 3)
+                    or any(tonal_carrier(c) is None for c in cells)
+                    or any(b - a < 2 for a, b in zip(bands, bands[1:]))):
+                plan.warnings.append("Mono mix needs two or three audible tonal cells with compatible crossing rates "
                                      "in bands 2–6 at least two bands apart.")
                 return
-            starts = [0., 0.]
+            starts = [0.] * len(cells)
         phases = list(zip(keys[::2], keys[1::2])) if stereo else keys
         if (None in keys or (stereo and any(a == b for a, b in phases))
                 or any(a == b for a, b in zip(phases, phases[1:]))):
@@ -269,7 +274,7 @@ def _direct_audio(plan: ScenePlan) -> None:
             spec.pure_sounds.append({**sound_entry(hit), "startSeconds": start})
             channel = {"channel": ("left", "right")[i % 2]} if stereo else {}
             if pairing == "mono_mix":
-                channel = {"channel": "mono", "gain": .5}
+                channel = {"channel": "mono", "gain": 1 / len(cues)}
             plan.bindings.append({**hit, **channel, "startSeconds": start, "locked": True})
         return
     if len(list(_SOUND.finditer(plan.prompt))) > 1:

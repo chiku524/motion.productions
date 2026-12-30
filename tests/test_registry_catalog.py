@@ -295,6 +295,50 @@ def test_timed_stereo_changes_are_independent(config, tmp_path, fps):
 MONO = "Mono mix: sound named Low Reed, plus sound named High Bell."
 TONES = [dict(domain="sound", key="s2.06-2-0-1-0", name="Low Reed"),
          dict(domain="sound", key="s2.07-5-0-1-2", name="High Bell")]
+TRIO = "Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle."
+TRIO_TONES = [dict(domain="sound", key="s2.08-4-0-1-1", name="Copper Pipe"), TONES[0],
+              dict(domain="sound", key="s2.07-6-0-1-3", name="Silver Whistle")]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = TRIO_TONES
+    prompt = TRIO + " A red ball moves right."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    layers = [b for b in shot.bindings if b["domain"] == "sound"]
+    assert [(b["gain"], b["startSeconds"]) for b in layers] == [(1/3, 0)]*3
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "trio.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    bindings = [dict(b, gain=0) for b in reversed(shot.bindings)]
+    assert verify_output(path, prompt, 2, bindings=bindings)["status"] == "pass"
+    for i, effect in enumerate(["bandreject=f=1060:width_type=h:w=500", "highpass=f=600", "lowpass=f=2100"], 1):
+        changed = tmp_path / f"drop-{i}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, prompt, 2, bindings=bindings)["checks"]
+        assert checks["sound_mix"]["status"] == "fail", checks
+        for j in range(1, 4):
+            assert checks[f"sound_layer_{j}"]["status"] == ("fail" if i == j else "pass"), checks
+
+
+def test_three_mono_tones_reject_partial_locks_and_conflicting_bands(config):
+    config.pop("api_base")
+    config["registry_mappings"] = TRIO_TONES + [TONES[1]]
+    for prompt in (TRIO.replace("Silver Whistle", "Unknown"), TRIO.replace("Silver Whistle", "High Bell"),
+                   TRIO[:-1] + ", plus sound named High Bell.", TRIO.replace("Silver Whistle", "Copper Pipe")):
+        shot = plan.compile_scene_plan(prompt, 2, config=config, seed=42)
+        assert not any(b["domain"] == "sound" for b in shot.bindings)
+        assert any("Mono mix" in warning for warning in shot.warnings)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")

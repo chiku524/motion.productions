@@ -159,12 +159,15 @@ def _requirements(prompt, bindings):
         # consistent recipe and never infer order or timing from the plan.
         cells = [aliases[label][0] for label in labels]
         left = re.search(r"\bleft channel\s*:\s*$", text[:cues[0].start()]) if cues else None
-        mix = re.search(r"\bmono mix\s*:\s*$", text[:cues[0].start()]) if len(cues) == 2 else None
+        mix = re.search(r"\bmono mix\s*:\s*$", text[:cues[0].start()]) if cues else None
         if mix:
             changes = []
-            valid = (re.fullmatch(r"\s*,\s*plus\s+", text[cues[0].end():cues[1].start()])
+            valid = (len(cues) in (2, 3)
+                     and all(re.fullmatch(r"\s*,\s*plus\s+", text[a.end():b.start()])
+                             for a, b in zip(cues, cues[1:]))
                      and all(c["flat"] == 0 and c["amp"] > 0 and 2 <= c["band"] <= 6 for c in cells)
-                     and abs(cells[0]["band"] - cells[1]["band"]) >= 2)
+                     and all(abs(a["band"] - b["band"]) >= 2
+                             for i, a in enumerate(cells) for b in cells[:i]))
         elif left:
             links = [text[a.end():b.start()] for a, b in zip(cues, cues[1:])]
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+left channel\s*:\s*", link)
@@ -1108,7 +1111,7 @@ def _stereo_cells(samples, fps, frames, wants, check):
 
 
 def _mono_layers(path, samples, fps, frames, cells, check):
-    """Check two separated tonal bands in the actual mono delivery."""
+    """Check separated tonal bands in the actual mono delivery."""
     try:
         probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
                                 "stream=channels", "-of", "csv=p=0", str(path)],
@@ -1123,7 +1126,7 @@ def _mono_layers(path, samples, fps, frames, cells, check):
     if any((SOUND_V2_BAND_EDGES[c["band"]] - SOUND_V2_BAND_EDGES[c["band"]-1]) < 6 * fps for c in cells):
         check("sound_mix", None, fps, "at least six frequency bins per octave")
         return
-    matches = np.zeros((2, frames), dtype=bool)
+    matches = np.zeros((len(cells), frames), dtype=bool)
     for i in range(frames):
         chunk = samples[round(i*RATE/fps):round((i+1)*RATE/fps)]
         if not chunk.size:
@@ -1139,11 +1142,12 @@ def _mono_layers(path, samples, fps, frames, cells, check):
             # A bandpass alone would artificially suppress flatness.
             if selected.sum() < 6 or not power.any() or np.partition(power, -2)[-2:].sum() < .6 * power.sum():
                 continue
-            recovered = np.fft.irfft(isolated, n=chunk.size) * 2
+            recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
             m = measure_audio_frame(recovered, RATE)
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
-    for key, mask in zip(("sound_layer_1", "sound_layer_2", "sound_mix"), (*matches, matches.all(axis=0))):
+    keys = [f"sound_layer_{i+1}" for i in range(len(cells))]
+    for key, mask in zip([*keys, "sound_mix"], (*matches, matches.all(axis=0))):
         start, hits, size = _weakest_window(mask, fps, frames)
         check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size},
               "tonal band matches in > 50% of every window")

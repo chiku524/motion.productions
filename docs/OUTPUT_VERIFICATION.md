@@ -213,11 +213,13 @@ The mixer reads the encoded video's average frame rate for named sound synthesis
 
 ## Mono tone verification
 
-For a [two-tone mono mix](COMPOSITION.md#two-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires at least six frequency bins per band and 60% of band energy in the two strongest bins. It then reverses the fixed half gain and measures the five acoustic bins of the isolated signal. Each layer and both together must match in more than half the frames in every window.
+For a [two- or three-tone mono mix](COMPOSITION.md#two-or-three-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires at least six frequency bins per band and 60% of band energy in the two strongest bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
 
 The example tones matched together in all 48 frames of a 720p studio render at 24 fps and all 60 frames of a procedural render at 30 fps. Applying a 1 kHz high-pass filter to the studio clip reduced the lower tone to 0 of 24 matches in the weakest window while the higher tone retained 24. An 800 Hz low-pass filter reversed those scores. Both edits failed the joint check.
 
-This establishes evidence for two separated tonal bands. Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. The test cannot recover arbitrary mixed sources or establish perceived timbre.
+The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
+
+Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. The test cannot recover arbitrary mixed sources or establish perceived timbre.
 
 ## Stereo sound verification
 
