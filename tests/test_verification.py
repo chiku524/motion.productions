@@ -44,6 +44,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture == "broad":
+                frame[64:80] = (12, 12, 225)
             elif texture == "curves":
                 frame[(abs(y - 72 - 16*np.sin(x/18)) <= 2) | (abs(y - x + 48) <= 3)] = (12, 12, 225)
             else:
@@ -404,7 +406,7 @@ def test_component_merges_split_runs_and_bounds_fragmentation():
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad"])
 def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
     path = encode(tmp_path / "texture.mp4", texture=texture, box=box)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
@@ -417,12 +419,36 @@ def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
 
 
 @pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad"])
 def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible, texture):
     path = encode(tmp_path / "control.mp4", texture=texture, **options)
     checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
     assert checks["ball_hue_shape"]["status"] == "fail"
     assert checks["ball_hue_shape"]["observed"] == visible
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
+    from src.analysis.verification import _single_subject
+
+    y, x = np.indices((144, 256))
+    stripe = abs(y-72) <= 7
+    disk = (x-128)**2 + (y-72)**2 < 15**2
+    aligned = stripe | disk
+    shifted = stripe | (disk & (y < 72)) | (np.roll(disk, 12, axis=1) & (y > 72))
+    gap = aligned & ~((abs(x-128) < 13) & (abs(y-72) < 3))
+    hue = np.array([0., 0., 1.])
+    for pattern in (aligned, stripe, stripe | (disk & (y < 72)), shifted, gap):
+        frame = np.zeros((144, 256, 3), dtype=np.int16)
+        frame[pattern] = (12, 12, 225)
+        if vertical:
+            frame = frame.transpose(1, 0, 2)
+        point = _single_subject(frame, hue)
+        if pattern is aligned:
+            assert point[:2] == pytest.approx((.5, .5), abs=.01)
+        else:
+            assert point is None
+        assert _single_subject(frame, hue, box=True) is None
 
 
 def test_intersecting_bands_alone_never_create_a_subject():

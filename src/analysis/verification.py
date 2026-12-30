@@ -616,6 +616,58 @@ def _strip_texture(frame, x, y):
     return np.nonzero(mask)[::-1]
 
 
+def _band_subject(frame, x, y, box):
+    """Measure the visible ends of a silhouette straddling one broad stripe."""
+    h, w = frame.shape[:2]
+    for vertical, u, v, width, height in ((False, x, y, w, h), (True, y, x, h, w)):
+        counts = np.bincount(v, minlength=height)
+        band = np.flatnonzero(counts >= .85*width)
+        if not .06*height < len(band) <= .25*height or np.any(np.diff(band) != 1):
+            continue
+        first, last = np.flatnonzero(counts)[[0, -1]]
+        length = last-first+1
+        if min(band[0]-first, last-band[-1]) < max(4, .15*length):
+            continue
+        # Neither end may have gaps or split into several components.
+        rows = np.r_[first:band[0], band[-1]+1:last+1]
+        left, right = np.full(height, width), np.full(height, -1)
+        np.minimum.at(left, v, u)
+        np.maximum.at(right, v, u)
+        spans = right[rows]-left[rows]+1
+        if np.any(spans < 2) or np.any(counts[rows] < .95*spans):
+            continue
+        centers = (left[rows]+right[rows])/2
+        center = np.median(centers)
+        # A box has constant chord length. A disk narrows toward both
+        # ends. Fit both models without counting the stripe as evidence.
+        t = (rows-first+.5)/length
+        chord = 2*np.sqrt(t*(1-t))
+        diameter = np.dot(spans, chord)/np.dot(chord, chord)
+        side = np.mean(spans)
+        round_error = np.mean(abs(spans-diameter*chord))/diameter
+        square_error = np.mean(abs(spans-side))/side
+        if box:
+            if square_error > .08 or square_error + .06 > round_error:
+                continue
+            diameter = side
+        elif round_error > .11 or round_error + .06 > square_error:
+            continue
+        if not .68 <= diameter/length <= 1.45 or np.max(abs(centers-center)) > .1*diameter:
+            continue
+        start = round(center-(diameter-1)/2)
+        end = start + round(diameter)
+        if start < 0 or end > width:
+            continue
+        # The two ends must join through actual matching pixels.
+        bridge = (v >= band[0]) & (v <= band[-1]) & (abs(u-center) <= .25*diameter)
+        if np.any(np.bincount(v[bridge], minlength=height)[band] < .4*diameter):
+            continue
+        rect = (int(first), start, int(length), end-start) if vertical else (start, int(first), end-start, int(length))
+        a, b, bw, bh = rect
+        return ((a+(bw-1)/2)/w, (b+(bh-1)/2)/h, rect)
+    return None
+
+
 def _square_counts(mask, side):
     """Count matching pixels in each full square in linear time."""
     sums = np.pad(mask, ((1, 0), (1, 0))).cumsum(0, dtype=np.int32).cumsum(1, dtype=np.int32)
@@ -675,6 +727,10 @@ def _subject_patch(frame, pixels, *, box=False):
         if point or len(x) < 16:
             return point
     elif coverage >= .06:
+        if coverage <= .35:
+            point = _band_subject(frame, x, y, box)
+            if point:
+                return point
         strength = np.ptp(frame[y, x], axis=1)
         point = (_strong_subject(frame, x, y, strength, box)
                  or _brightness_subject(frame, x, y, strength, box))

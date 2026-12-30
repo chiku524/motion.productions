@@ -160,6 +160,16 @@ The verifier tests rows and columns where at least 85% of pixels match the reque
 
 In independent 256×144 H.264 clips, a blue ball and a blue box traveled across intersecting horizontal and vertical blue stripes four pixels wide. Both improved from zero to 48 of 48 detections. Measured travel was 54.9% and 54.7% of frame width respectively. Removing the subject for one frame failed continuity. The tests also rejected swapped shapes, a second similar ball and empty grids.
 
+### One broad stripe
+
+A ball or box can travel along a stripe of its own color. When the stripe spans more than 6% and at most 25% of the frame's width or height, the verifier compares the visible ends of the subject. Each end must extend beyond the stripe by at least four sampled pixels and 15% of the subject's length. The two ends must align, with matching pixels joining them through the stripe.
+
+For each exposed row, the verifier measures the width of the colored region. It compares a constant width for a box with the narrowing profile of an ellipse for a ball. A vertical stripe uses columns instead. The better fit must beat the other by at least six percentage points of normalized mean error. Neither model uses the planned position or path.
+
+Independent two-second H.264 fixtures at 24 fps moved a blue ball or box along a horizontal or vertical stripe. At 256×144 and 144×256, all eight combinations with 12- and 16-pixel stripes improved from zero detections to 48/48. With a 20-pixel stripe, too little of each end remained visible and all four clips still failed. At 1280×720 and 720×1280, four clips with an 80-pixel stripe and the local registry alias Harbor Blue passed with 55% measured travel. Swapping shapes failed in every case.
+
+Removing the ball from one frame of the 16-pixel horizontal test yielded 47 detections. A second similar ball yielded zero. Tests also reject an empty stripe, a single visible end, misaligned ends and a gap through the center. The check cannot establish identity through complete cover or distinguish two shapes that create the same visible outline.
+
 ### Thin curves and diagonals
 
 When simpler checks fail on a sparse hue mask, the verifier looks for fully matching squares about 7% of the shorter frame dimension across. It keeps a dominant connected group of square positions with a supported center. This removes thin lines even when they touch a subject of the same color. Restoring the union of the observed squares must retain 20–80% of matching pixels. The verifier checks shape before restoration because the corners of the squares can flatten a ball's outline. A box aligned with the image axes has more of its core along the diagonals than a disk does.
