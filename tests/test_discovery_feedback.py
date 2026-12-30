@@ -687,6 +687,20 @@ def test_paired_path_probe_retains_timing_and_omits_aliases(monkeypatch, link):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_mixed_pair_probe_keeps_direction_and_timed_curve(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball curves from (20%, 30%) via (50%, 13%) at 0.75s to (80%, 30%), "
+              "then at 1.5 seconds a green cube moves left.")
+    record(prompt, "direction_2", duration=4)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["frame"] == 18 and fields["routes"][0]["viaFrames"] == [9]
+    assert fields["routes"][1] == {"direction": "left"}
+    feedback.balanced_probe(8)
+    assert feedback.delivery_outcomes()[0]["probe"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_curve_probe_preserves_both_interpolation_modes(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball curves from (15%, 38%) via (55%, 15%) at 1.5s to (85%, 38%), "

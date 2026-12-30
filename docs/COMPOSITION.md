@@ -89,6 +89,18 @@ Use “while” for two simultaneous routes. In this two-second example the ball
 
 Replace “while” with “then at 0.75 seconds” to give the ball the first 0.75 seconds and the box the remaining 1.25 seconds. Keep the actors visually separated for [independent verification of both routes](OUTPUT_VERIFICATION.md#percentage-paths).
 
+## Combining a path with a direction
+
+Give one actor exact coordinates and let the other move left, right, up or down. Either actor can go first. For a two-second handoff, try the following prompt.
+
+> A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), then at 0.75 seconds a green cube moves left. Fixed camera.
+
+For simultaneous travel, use “while” and give the actors separate lanes.
+
+> A red ball moves right while a green cube moves from (80%, 72%) via (60%, 85%) to (20%, 72%). Fixed camera.
+
+[Decoded verification](OUTPUT_VERIFICATION.md#one-path-and-one-direction) checks both trajectories and their timing. Use distinct hues and keep both actors visible. Camera pans remain unsupported for this combination.
+
 ## Smooth paths
 
 Use “curves from” to pass smoothly through one to ten intermediate points. For example, try this two-second route.

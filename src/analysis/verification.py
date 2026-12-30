@@ -270,12 +270,13 @@ def _requirements(prompt, bindings):
             result["arrivals"] = arrivals
         return result
 
-    paths = re.search(rf"\b{first}\s+(?P<path1>{route}){link}{second}\s+(?P<path2>{route})", text)
-    if paths:
-        text = text[:paths.start()] + " " + text[paths.end():]
-    tracks = take(rf"{first}{move}(?P<dir1>left|right|up|down){link}{second}{move}(?P<dir2>left|right|up|down)")
-    pair = paths or tracks
+    def action(i):
+        return rf"(?:\s+(?P<path{i}>{route})|{move}(?P<dir{i}>left|right|up|down)\b)"
+
+    pair = re.search(rf"\b{first}{action(1)}{link}{second}{action(2)}", text)
+    paths = pair and (pair["path1"] or pair["path2"])
     if pair:
+        text = text[:pair.start()] + " " + text[pair.end():]
         colors = [terms[pair["hue1"]], terms[pair["hue2"]]]
         if not _distinct_hues(colors):
             unsupported.append("indistinct_subjects")
@@ -284,14 +285,18 @@ def _requirements(prompt, bindings):
             wants["parallel"] = bool(pair["parallel"])
             wants["boundary"] = float(pair["time"]) if pair["time"] else None
             if paths:
-                routes = [read_path(paths[key]) for key in ("path1", "path2")]
+                routes = [read_path(pair[f"path{i}"]) if pair[f"path{i}"] else {"direction": pair[f"dir{i}"]}
+                          for i in (1, 2)]
                 if all(routes):
                     wants.update(paths=colors, routes=routes)
+                    if "pan" in wants and any("direction" in r for r in routes):
+                        unsupported.append("camera_pan")
+                        del wants["pan"]
                 else:
                     unsupported.append("path_sequence")
             else:
                 wants["tracks"] = colors
-                wants["directions"] = [tracks["dir1"], tracks["dir2"]]
+                wants["directions"] = [pair["dir1"], pair["dir2"]]
     collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
                      rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
@@ -299,7 +304,7 @@ def _requirements(prompt, bindings):
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
-    if sum(bool(m) for m in (collision, tracks, paths, crossing, orbit, face_pass, wants.get("beats"))) > 1:
+    if sum(bool(m) for m in (collision, pair, crossing, orbit, face_pass, wants.get("beats"))) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
         wants.pop("paths", None)
@@ -1536,6 +1541,62 @@ def _check_path(key, route, centers, frames, fps, start, end, check):
         passed = passed and closer.mean() >= .8
         requirement += " and >= 80% of distinguishable samples closer to the curve"
     check(key, passed, evidence, requirement)
+    return expected
+
+
+def _paired_paths(wants, paired, frames, fps, duration, check):
+    """Check each path independently, including a direction-only partner."""
+    routes = wants["routes"]
+    positions = [[pair[i][:2] for pair, _ in paired if pair[i]] for i in range(2)]
+    mover = next((i for i, r in enumerate(routes) if "direction" in r), None)
+    expected = None
+    for i, (start, end) in enumerate(_path_intervals(wants, duration)):
+        if i == mover:
+            continue
+        key = f"waypoints_{i+1}"
+        if not 0 <= start < end <= duration:
+            check(key, None)
+            continue
+        expected = _check_path(key, routes[i], positions[i], frames, fps, start, end, check)
+    if mover is None:
+        return
+    direction = routes[mover]["direction"]
+    key = f"direction_{mover+1}"
+    if len(positions[mover]) != frames or frames < 6:
+        check(key, None)
+        check("motion_timing", None)
+        return
+    axis, sign = _TRAVEL[direction]
+    xy = np.asarray(positions[mover])
+    delta = xy[:, axis] - xy[0, axis]
+    progress = delta * sign
+    furthest = np.maximum.accumulate(progress)
+    check(key, progress[-1] >= .1 and np.max(furthest-progress) <= .025, round(float(delta[-1]), 3), direction)
+    if expected is None:
+        check("motion_timing", None)
+    elif wants["parallel"]:
+        # Credit only motion along the requested path, capped by the
+        # expected step so jitter during a hold cannot imply overlap.
+        steps = np.diff(expected, axis=0)
+        length = np.linalg.norm(steps, axis=1)
+        measured = np.diff(positions[1-mover], axis=0)
+        advance = (steps * measured).sum(axis=1) / np.maximum(length, 1e-9)
+        joint = np.minimum(np.diff(furthest), np.clip(advance, 0, length)).sum()
+        check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8%")
+    else:
+        cut = (duration/2 if wants["boundary"] is None else wants["boundary"]) * fps
+        if min(cut, duration*fps-cut) < 3:
+            check("motion_timing", None)
+            return
+        # The path check already covers its actor's waiting interval.
+        # Require the other actor to hold both coordinates until its turn.
+        anchor = xy[0] if mover else xy[-1]
+        moved = np.flatnonzero(abs(xy[:, axis]-anchor[axis]) > .01)
+        edge = int(moved[0] if mover else moved[-1]+1) if moved.size else None
+        waiting = xy[:int(np.floor(cut))+1] if mover else xy[int(np.ceil(cut)):]
+        drift = float(np.linalg.norm(waiting-anchor, axis=1).max())
+        check("motion_timing", edge is not None and abs(edge-cut) <= max(1.5, .025*frames) and drift <= .025,
+              {"frame": edge, "holdDrift": round(drift, 4)}, {"handoffFrame": round(cut, 2), "maxHoldDrift": .025})
 
 
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
@@ -1622,12 +1683,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _tracks(paired, frames, fps, duration, wants, check, drift)
     if wants.get("paths"):
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
-        for i, (start, end) in enumerate(_path_intervals(wants, duration)):
-            if not 0 <= start < end <= duration:
-                check(f"waypoints_{i+1}", None)
-                continue
-            positions = [pair[i][:2] for pair, _ in paired if pair[i]]
-            _check_path(f"waypoints_{i+1}", wants["routes"][i], positions, frames, fps, start, end, check)
+        _paired_paths(wants, paired, frames, fps, duration, check)
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits

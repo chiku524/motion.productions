@@ -63,8 +63,12 @@ _STUDIO_PROBES = {"mirror_orbit", "face_pass"}
 _SPHERE_CHECKS = {"light_side", "finish"}
 
 
-def _group_checks(kind, count, windows=()):
-    if kind == "tracks" and count > 2:
+def _group_checks(kind, count, windows=(), routes=()):
+    if kind == "paths" and any("direction" in r for r in routes):
+        required = {"two_subjects", "motion_timing"}
+        required.update(("direction_" if "direction" in r else "waypoints_") + str(i+1)
+                        for i, r in enumerate(routes))
+    elif kind == "tracks" and count > 2:
         required = {"group_visibility", "motion_timing"} | {f"direction_{i+1}" for i in range(count)}
     else:
         required = _GROUP_CHECKS[kind]
@@ -82,6 +86,8 @@ def _probe_color(rgb):
 def _probe_route(route, duration, start, end):
     from ..analysis.verification import _requested_times
 
+    if "direction" in route and "path" not in route:
+        return {"direction": route["direction"]}
     times = _requested_times(route, end, start)
     if times is None or duration <= 0:
         return None
@@ -105,7 +111,7 @@ def _group_target(wants, failed, duration):
     colors = wants[kind]
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
-    required = _group_checks(kind, len(colors), wants.get("windows", ()))
+    required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
     pan = wants.get("pan") if kind in ("tracks", "paths") else None
     if pan:
         setting = "skyline" if wants.get("skyline") else "mountain_range"
@@ -446,6 +452,8 @@ def semantic_result(probe, prompt, instruction):
 
 
 def _route_prompt(fields):
+    if "direction" in fields and "path" not in fields:
+        return "moves " + fields["direction"]
     points = [f"({x}%, {y}%)" for x, y in fields["path"]]
     for i, frame in enumerate(fields.get("viaFrames", []), 1):
         points[i] += f" at {frame / 24:.8f} seconds"
@@ -599,7 +607,7 @@ def _probe_hit(fields, result):
     kind = fields.get("group")
     if kind is None:
         return True
-    required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()))
+    required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
     if kind in ("tracks", "paths") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:

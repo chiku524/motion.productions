@@ -714,6 +714,50 @@ def test_vertical_pair_during_pan(tmp_path, scene, link):
         assert report["checks"]["mountain_range"]["observed"]["matches"] >= 20
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("parallel", [False, True])
+def test_percentage_path_with_directional_partner(tmp_path, engine, parallel):
+    cfg = {"generation_mode": "production", "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    if parallel:
+        prompt = "A red ball moves right while a green cube moves from (80%, 72%) via (60%, 85%) to (20%, 72%)."
+        move, waypoint, wrong = "direction_1", "waypoints_2", ("right", "left")
+    else:
+        prompt = ("A red ball curves from (20%, 30%) via (50%, 13%) to (80%, 30%), "
+                  "then at 0.75 seconds a green cube moves left.")
+        move, waypoint, wrong = "direction_2", "waypoints_1", ("left", "right")
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "mixed.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["two_subjects"]["observed"] == 48
+    for changed, key in [(prompt.replace(*wrong), move), (prompt.replace("80%", "45%"), waypoint),
+                         (prompt.replace("while", "then at 1 second") if parallel else
+                          prompt.replace("0.75", "1.25"), "motion_timing")]:
+        checks = verify_output(path, changed, 2)["checks"]
+        assert checks[key]["status"] == "fail", checks
+
+
+def test_mixed_parallel_travel_requires_real_overlap():
+    from src.analysis.verification import _paired_paths, _requirements
+
+    prompt = ("A red ball moves from (20%, 25%) via (80%, 25%) at 1s to (80%, 25%), "
+              "while a green cube moves left.")
+    wants, issues = _requirements(prompt, [])
+    assert not issues
+    # Both fulfill their spatial instructions. The cube starts only after
+    # the ball reaches its final position and holds for the second half.
+    paired = [([(.2 + .6*min(i/24, 1), .25), (.8 - .6*max(i/24-1, 0), .75)], None)
+              for i in range(48)]
+    checks = {}
+    _paired_paths(wants, paired, 48, 24, 2, lambda key, ok, *_: checks.update({key: bool(ok)}))
+    assert checks == {"waypoints_1": True, "direction_2": True, "motion_timing": False}
+    _, issues = _requirements(prompt + " City. Camera pans right.", [])
+    assert "camera_pan" in issues
+
+
 def test_covered_peak_needs_camera_alignment_and_obstruction():
     from src.analysis.skyline import covered_peak
 

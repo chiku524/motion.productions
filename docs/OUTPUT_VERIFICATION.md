@@ -213,6 +213,16 @@ A two-second 720p studio test tracked a Bright Ember cube and Deep Ocean Blue ba
 
 In a 720p studio test a Bright Ember ball moved down, a Deep Ocean Blue cube moved up, then the ball moved right and the cube moved left. Both appeared in all 48 frames. Maximum errors were 0.0005 and 0.0011. Rescoring the upward move as downward failed direction alone. Changing it to leftward also failed timing with 0.60 vertical drift. In a separate procedural clip the cube moved down while the ball moved up, with concurrent travel of 54.4% of frame height. Crossing tracks can obscure a subject and fail visibility.
 
+## One path and one direction
+
+For [mixed travel](COMPOSITION.md#combining-a-path-with-a-direction) the verifier checks both silhouettes in every frame. One actor must follow the requested percentage path, including any hold before or after it. The other must move at least 10% along the requested axis with at most 2.5% backward drift.
+
+For a handoff, the directional actor must stay within 0.025 of its waiting position. The measured start or stop must fall within 1.5 frames or 2.5% of clip length of the requested time, whichever is larger. For simultaneous travel the verifier projects the path actor's movement along each requested step and caps the result at that step's length. It sums the smaller of this progress and the partner's new forward progress per frame. The total must reach 0.08. A test where the second actor moved only during the first actor's hold passed both spatial checks and failed timing.
+
+All eight 320×192 H.264 tests passed with horizontal and vertical travel, both actor orders and both timing modes. A two-second 1280×720 studio render used local registry colors Bright Ember and Deep Ocean Blue. Both actors were visible in 48/48 frames. The curved ball's maximum normalized error was 0.0069. The cube moved left by 67.8% of frame width, starting at frame 19 for a requested handoff at frame 18. Controls changed the direction, a waypoint or the handoff time independently. Each failed its corresponding check.
+
+The balanced worker can retest the combination in its existing two-second slot, preserving shape, color, direction, curve and relative timing. This check covers two distinct subjects without a camera pan. Very short travel and overlapping silhouettes can prevent reliable measurement.
+
 ## Percentage paths
 
 For each colored ball or box, read the percentages and optional arrival times directly from the original prompt. Interpolate untimed arrivals between the surrounding times, including the start and end of the action. Compare the measured center in every decoded frame against the requested route. The largest Euclidean error must stay within 0.045 in normalized frame coordinates. The report identifies the worst frame. The verifier needs three frames per straight segment or six per curved segment. Invalid timing and multiple routes for the same actor are outside this check. Small timing changes can be indistinguishable within the position tolerance.
