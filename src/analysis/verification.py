@@ -427,6 +427,22 @@ def _hue_pixels(frame, hue):
     return x[support >= 5], y[support >= 5]
 
 
+def _ellipse_support(x, y):
+    """Check whether an apparently angular patch is a tilted, filled disk."""
+    if len(x) < 100:
+        return False
+    # Whiten the pixel coordinates. For a uniform ellipse, squared
+    # distances in this coordinate system are uniform from 0 to 4.
+    u, v = x - x.mean(), y - y.mean()
+    xx, yy, xy = np.mean(u*u), np.mean(v*v), np.mean(u*v)
+    det = xx*yy - xy*xy
+    if det <= 0:
+        return False
+    radius2 = (yy*u*u - 2*xy*u*v + xx*v*v) / det
+    center, edge, tail = np.percentile(radius2, [25, 95, 99])
+    return .85 <= center <= 1.15 and 3.6 <= edge <= 4 and tail <= 4.35
+
+
 def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     """Locate a compact colored silhouette and distinguish its projected shape."""
     x, y = pixels
@@ -452,6 +468,10 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     angular = corners >= .02 and outside >= .085
     if core_box is not None:
         angular = core_box
+    elif angular and outside < .14 and _ellipse_support(x, y):
+        # Uneven illumination can tilt the visible hue footprint. The
+        # axis-aligned bounding box alone then invents two corners.
+        angular = False
     if angular and filtered_bands:
         # A band tangent to a disk can truncate one side. Require corners
         # on opposite sides of both axes before calling the result a box.
@@ -638,10 +658,15 @@ def _thick_subject(frame, x, y, box):
 
 def _subject_patch(frame, pixels, *, box=False):
     x, y = pixels
-    point = _patch(frame, pixels, box=box)
-    if point or x.size < 16:
-        return point
+    if x.size < 16:
+        return None
     coverage = x.size / (frame.shape[0] * frame.shape[1])
+    # Remove detached flecks before estimating bounds. Even a plausible
+    # box can have an edge pulled sideways by unrelated window lights.
+    component = _dominant_component(x, y) if coverage < .06 else None
+    point = _patch(frame, component or pixels, box=box)
+    if point:
+        return point
     filtered = _strip_texture(frame, x, y) if coverage < .2 else None
     if filtered is not None:
         x, y = filtered
@@ -654,11 +679,23 @@ def _subject_patch(frame, pixels, *, box=False):
                  or _brightness_subject(frame, x, y, strength, box))
         if point or coverage >= .2:
             return point
-    component = _dominant_component(x, y)
-    if component is not None:
-        point = _patch(frame, component, box=box, filtered_bands=filtered is not None)
-        if point:
-            return point
+    if filtered is not None or coverage >= .06:
+        component = _dominant_component(x, y)
+        if component is not None:
+            point = _patch(frame, component, box=box, filtered_bands=filtered is not None)
+            if point:
+                return point
+    elif component is None and len(x) >= 100 and not box:
+        # Weak, similarly tinted lights can obscure a stronger disk. Require
+        # a compact, filled ellipse after removing low-chroma pixels.
+        strength = np.ptp(frame[y, x], axis=1)
+        strong = strength >= min(40, .34 * np.percentile(strength, 99))
+        if .35 <= strong.mean() <= .85:
+            disk = _dominant_component(x[strong], y[strong], allow_single=True)
+            if disk is not None and len(disk[0]) >= .35 * len(x) and _ellipse_support(*disk):
+                point = _patch(frame, disk)
+                if point:
+                    return point
     return _thick_subject(frame, x, y, box)
 
 

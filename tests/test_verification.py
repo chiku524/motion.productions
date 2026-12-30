@@ -291,6 +291,20 @@ def test_matching_background_in_two_tracks(tmp_path):
     assert verify_output(path, prompt.replace("cube", "ball"), 2)["status"] == "fail"
 
 
+def test_tilted_disk_support_rejects_boxes_and_rings():
+    from src.analysis.verification import _ellipse_support
+
+    y, x = np.indices((100, 100)) - 50
+    for angle in (0., .35, .76):
+        u = (x*np.cos(angle) + y*np.sin(angle))/20
+        v = (y*np.cos(angle) - x*np.sin(angle))/15
+        disk = u*u + v*v < 1
+        assert _ellipse_support(*np.nonzero(disk))
+        assert not _ellipse_support(*np.nonzero(disk & (u*u + v*v > .25)))
+        assert not _ellipse_support(*np.nonzero(np.maximum(abs(u), abs(v)) < 1))
+    assert not _ellipse_support(np.zeros(125), np.arange(125))
+
+
 def test_component_merges_split_runs_and_bounds_fragmentation():
     from src.analysis.verification import _dominant_component
 
@@ -456,6 +470,23 @@ def test_camera_pan_and_actor_have_separate_directions(tmp_path, setting, shape,
     wrong = verify_output(path, prompt.replace("moves right", "moves left"), 2)
     assert wrong["checks"]["direction"]["status"] == "fail"
     assert wrong["checks"]["camera_pan"]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("seed,shape,side", [(8, "ball", "left"), (8, "cube", "left"),
+                                            (16, "ball", "right"), (24, "ball", "left")])
+def test_low_resolution_city_pan_rejects_false_corners(tmp_path, seed, shape, side):
+    cfg = {"generation_mode": "production", "feedback_probe": True, "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 24}}
+    prompt = f"A red {shape} moves right in a city setting. Camera pans {side}."
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=seed)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "small.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert .66 < report["checks"]["direction"]["observed"]["relativeToScene"] < .71
+    wrong = "ball" if shape == "cube" else "cube"
+    assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
 
 
 @pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark"])

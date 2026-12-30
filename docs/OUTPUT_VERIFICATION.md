@@ -62,7 +62,15 @@ The verifier masks the detected subject in both the first frame and the current 
 
 In a two-second 1280×720 test using the setting alias “Alpine Divide”, the red ball moved right by 82.2% of screen width during a 13.8% left pan. The measured travel relative to the mountains was 68.4%. An independent test held the ball fixed against the mountains. It moved left on screen during a right pan, but its measured travel relative to the terrain was below 1%. The camera check passed and the requested leftward subject motion failed.
 
-At 320×192 and seed 42, all eight combinations of two shapes, two settings and two pan directions passed for rightward travel. At 256×144 and seed 8, seven passed. The red ball in a leftward city pan lost one of 48 detections. Low resolution, similar background colors and occlusion remain limitations. Multiple actors, vertical moves and paths during pans remain unsupported.
+At 320×192 and seed 42, all eight combinations of two shapes, two settings and two pan directions passed for rightward travel. Multiple actors, vertical moves and paths during pans remain unsupported.
+
+### Small city shots
+
+In a 256×144 leftward city pan at seed 8, shading made the red ball's visible color patch resemble a tilted ellipse. Two apparent corners caused the verifier to lose one frame. For borderline silhouettes it now measures how pixels spread around their center after accounting for the tilt and elongation. A filled ellipse has a predictable distribution of squared distances. Tests also check rotated rectangles and hollow rings.
+
+For sparse masks, the verifier separates detached lights before estimating the subject bounds. If dim flecks obscure a disk, a second check requires a dominant region with a filled elliptical profile among the stronger pixels. When the two background strips cannot establish camera travel with the foreground masked, the verifier retries with the 35th brightness percentile in each band to reduce the influence of bright windows. The same correlation and agreement thresholds apply.
+
+The ball now tracks in 48/48 frames. The box's measured travel relative to the city changed from 64.5% to 68.8% of frame width as stray lights stopped extending its bounding box. All 16 city clips passed across seeds 8, 16, 24 and 42, both shapes and both pan directions with red subjects moving right. These results cover a small fixture set. Weak foreground contrast, large occlusions and repeated facades can still defeat tracking.
 
 ## Mountain ranges
 

@@ -4,6 +4,15 @@ import numpy as np
 
 def pan_offset(first, frame, first_box=None, box=None):
     """Estimate horizontal camera travel from two independent strips of scenery."""
+    offset = _strip_offset(first, frame, first_box, box)
+    if offset is None and first_box and box:
+        # Masking a subject leaves fewer landmarks. Retry with darker
+        # facade profiles to reduce the influence of flickering windows.
+        offset = _strip_offset(first, frame, first_box, box, dark=True)
+    return offset
+
+
+def _strip_offset(first, frame, first_box, box, *, dark=False):
     width = frame.shape[1]
     if width < 120:
         return None
@@ -13,7 +22,8 @@ def pan_offset(first, frame, first_box=None, box=None):
     # in the new frame, allowing for exposure changes between frames.
     def profiles(image, bounds):
         rows = np.array_split(image, 8, axis=0)
-        profile = np.stack([row.mean(axis=(0, 2)) for row in rows])
+        profile = np.stack([np.percentile(row.mean(axis=2), 35, axis=0) if dark
+                            else row.mean(axis=(0, 2)) for row in rows])
         # Average over adjacent columns so a window light shifting by a
         # fraction of a pixel cannot dominate its whole facade.
         padded = np.pad(profile, ((0, 0), (1, 1)), mode="edge")
