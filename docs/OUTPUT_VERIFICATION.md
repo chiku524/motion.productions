@@ -212,16 +212,22 @@ The estimated center can move as a box edge enters a stripe. Measured travel for
 
 For a diamond grid matching the subject hue, the verifier counts pixels along lines of constant x + y and x − y. It skips corner diagonals shorter than 16 pixels or a quarter of the shorter frame dimension, whichever is larger. On each axis it looks for two to eight stripes made of lines with at least 80% hue coverage. Together they must occupy more than 6% and at most 25% of eligible lines, with gaps of at least six lines. The verifier excludes those stripes, three neighboring lines on either side and the short corner diagonals. The remaining pixels must support the same disk or rectangle fit as for an upright grid.
 
-We tested independent two-second H.264 clips at 24 fps with a Harbor Blue ball or cube moving right at 256×144 or down at 144×256. Each stripe repeated every 64 diagonal lines. With diagonal detection disabled, none of 24 clips yielded a single detection. With it enabled, 20 clips passed with all 48 detections.
+We tested independent two-second H.264 clips at 24 fps with a Harbor Blue ball or cube moving right at 256×144 or down at 144×256. Each stripe repeated every 64 diagonal lines. With diagonal detection disabled, none of 24 clips yielded a single detection. The initial three-line margin recovered 20 clips. The table shows the results before and after the second measurement described below.
 
-| Matching lines per stripe | Grid offset in lines | Clips passing out of four |
-| --- | --- | --- |
-| 8, 10 or 12 | 0 | 4 for each width |
-| 14 | 0 | 1 |
-| 12 | 16 | 4 |
-| 12 | 32 | 3 |
+| Matching lines per stripe | Grid offset in lines | Initial passes | With edge detail |
+| --- | --- | --- | --- |
+| 8, 10 or 12 | 0 | 4/4 each | 4/4 each |
+| 14 | 0 | 1/4 | 4/4 |
+| 12 | 16 | 4/4 | 4/4 |
+| 12 | 32 | 3/4 | 4/4 |
 
-The four failures had 46 or 47 detections. Scaling the unshifted 12-line fixtures fivefold before encoding at 1280×720 or 720×1280 gave four passes with 55.1% to 55.3% travel. All 28 swapped-shape requests failed. In the small unshifted 12-line fixtures, removing the requested object for one frame yielded 47 detections. Adding a second ball yielded zero in all four cases. The method assumes 45-degree stripes and cannot reliably distinguish objects concealed by wide stripes or near the excluded corners.
+#### Diagonal edge detail
+
+The four initial failures had 46 or 47 detections. Excluding three neighboring lines sometimes hid the part of a circle that separated it from a rectangle. When neither shape fits and at least 100 matching pixels remain exposed, the verifier tries a one-line margin. It keeps every observation from the first pass. In the two newly exposed lines it includes background pixels and matching pixels with RGB spread at least 65% of the median spread of the hue mask. This filters faint color fringes around compressed stripes. Both passes require the same advantage of eight percentage points over the competing shape.
+
+All 24 clips now pass with 48 detections. Scaling the unshifted 12- and 14-line fixtures and the 12-line fixtures with offset 32 fivefold before encoding at 1280×720 or 720×1280 gave another 12 passes with 55.1% to 55.3% travel. All 36 swapped-shape requests failed. In the small unshifted 12- and 14-line fixtures, removing the requested object for one frame yielded 47 detections. Adding a second ball yielded zero in all eight cases.
+
+The method assumes 45-degree stripes. Additional small 14-line fixtures shifted in steps of eight from 8 to 56 passed in 20 of 28 cases. The other eight yielded 45 to 47 detections. All four unshifted 16-line fixtures yielded zero. All 32 swapped-shape requests failed. Thick stripes and the excluded corners still limit visibility.
 
 ### Thin curves and diagonals
 

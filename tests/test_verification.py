@@ -34,7 +34,7 @@ def test_weakest_window_matches_direct_scan():
 
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
-           contrast=None, box=False, partner=False, texture=False):
+           contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0):
     frames = []
     vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond")
     y, x = np.indices((144, 256))
@@ -46,7 +46,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
             elif texture in ("diamond", "vertical_diamond"):
-                frame[((x+y) % 64 < 12) | ((x-y) % 64 < 12)] = (12, 12, 225)
+                grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
+                frame[grid] = (12, 12, 225)
             elif texture in ("grid", "vertical_grid"):
                 half = 5 if texture == "vertical_grid" else 4
                 frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
@@ -544,8 +545,9 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
 
 @pytest.mark.parametrize("box", [False, True])
 @pytest.mark.parametrize("texture,direction", [("diamond", "right"), ("vertical_diamond", "down")])
-def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction):
-    path = encode(tmp_path / "diamond.mp4", texture=texture, box=box)
+@pytest.mark.parametrize("width,shift", [(12, 0), (14, 0), (12, 32)])
+def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width, shift):
+    path = encode(tmp_path / "diamond.mp4", texture=texture, box=box, grid_width=width, grid_shift=shift)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
     prompt = f"A blue {shape} moves {direction}. Fixed camera."
     result = verify_output(path, prompt, 2)

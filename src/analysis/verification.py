@@ -723,11 +723,28 @@ def _diagonal_grid(frame, x, y, box):
         edges = np.flatnonzero(np.diff(np.r_[False, lines, False]))
         if not 4 <= len(edges) <= 16 or np.any(np.diff(edges)[1::2] < 6):
             return None
-        # Leave a small margin for mixed pixels at compressed edges.
-        bands.append(~reliable | (np.convolve(lines, np.ones(7, dtype=int), "same") > 0))
+        bands.append(lines)
     yy, xx = np.ogrid[:h, :w]
-    visible = ~(bands[0][xx+yy] | bands[1][xx-yy+h-1])
-    return _visible_shape(visible, x, y, box)
+
+    def exposed(margin):
+        kernel = np.ones(2*margin+1, dtype=int)
+        first, second = [reliable & (np.convolve(lines, kernel, "same") == 0) for lines in bands]
+        return first[xx+yy] & second[xx-yy+h-1]
+
+    visible = exposed(3)
+    point = _visible_shape(visible, x, y, box)
+    if point or visible[y, x].sum() < 100:
+        return point
+    if _visible_shape(visible, x, y, not box):
+        return None
+
+    # A broad stripe can leave too little arc to distinguish the shapes.
+    # Recover two lines of edge detail, skipping weak compression fringes.
+    # Keep every original observation, including contradictory pixels.
+    strength = np.ptp(frame[y, x], axis=1)
+    near = exposed(1)
+    near[y, x] &= strength >= .65*np.median(strength)
+    return _visible_shape(visible | near, x, y, box)
 
 
 def _visible_shape(visible, x, y, box):
