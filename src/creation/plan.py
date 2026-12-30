@@ -252,12 +252,12 @@ def _direct_audio(plan: ScenePlan) -> None:
             from ..audio.v2_synth import tonal_carrier
 
             cells = [group[0]["recipe"]["bins"] for group in hits if len(group) == 1]
-            bands = sorted(c["band"] for c in cells)
+            regions = {(c["band"], c["zcr"]) for c in cells}
             if (len(cells) != len(cues) or len(cells) not in (2, 3)
                     or any(tonal_carrier(c) is None for c in cells)
-                    or any(b - a < 2 for a, b in zip(bands, bands[1:]))):
+                    or len(regions) != len(cells)):
                 plan.warnings.append("Mono mix needs two or three audible tonal cells with compatible crossing rates "
-                                     "in bands 2–6 at least two bands apart.")
+                                     "in bands 2–6 and distinct band and crossing-rate combinations.")
                 return
             starts = [0.] * len(cells)
         phases = list(zip(keys[::2], keys[1::2])) if stereo else keys

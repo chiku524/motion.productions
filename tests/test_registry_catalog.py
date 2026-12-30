@@ -298,11 +298,14 @@ TONES = [dict(domain="sound", key="s2.06-2-0-1-0", name="Low Reed"),
 TRIO = "Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle."
 TRIO_TONES = [dict(domain="sound", key="s2.08-4-0-1-1", name="Copper Pipe"), TONES[0],
               dict(domain="sound", key="s2.07-6-0-1-3", name="Silver Whistle")]
+NEAR_TONES = [TRIO_TONES[0], dict(TONES[0], key="s2.06-3-0-1-1"),
+              dict(TRIO_TONES[2], key="s2.07-4-0-1-2")]
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("fps", [24, 30])
-def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps):
+@pytest.mark.parametrize("shared_octave", [False, True])
+def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_octave):
     from src.analysis.verification import verify_output
     from src.pipeline import generate_full_video
     from src.procedural.generator import ProceduralVideoGenerator
@@ -310,7 +313,7 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps):
     config.pop("api_base")
     config["output"].update(width=256, height=144, fps=fps)
     config["render"] = {"engine": "procedural"}
-    config["registry_mappings"] = TRIO_TONES
+    config["registry_mappings"] = NEAR_TONES if shared_octave else TRIO_TONES
     prompt = TRIO + " A red ball moves right."
     gen = ProceduralVideoGenerator(config=config)
     shot = gen.prepare(prompt, 2, seed=42)
@@ -321,7 +324,10 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps):
     assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
     bindings = [dict(b, gain=0) for b in reversed(shot.bindings)]
     assert verify_output(path, prompt, 2, bindings=bindings)["status"] == "pass"
-    for i, effect in enumerate(["bandreject=f=1060:width_type=h:w=500", "highpass=f=600", "lowpass=f=2100"], 1):
+    effects = ["bandreject=f=1060:width_type=h:w=500", "highpass=f=600", "lowpass=f=2100"]
+    if shared_octave:
+        effects = [f"bandreject=f={freq}:width_type=h:w=180" for freq in (1060, 624, 1464)]
+    for i, effect in enumerate(effects, 1):
         changed = tmp_path / f"drop-{i}.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
                         "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
@@ -331,10 +337,29 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps):
             assert checks[f"sound_layer_{j}"]["status"] == ("fail" if i == j else "pass"), checks
 
 
+def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
+    from copy import deepcopy
+    from src.analysis.verification import _requirements, _tone_intervals
+
+    config.pop("api_base")
+    config["registry_mappings"] = NEAR_TONES
+    shot = plan.compile_scene_plan(TRIO, 2, config=config, seed=42)
+    wants, _ = _requirements(TRIO, shot.bindings[::-1])
+    assert list(_tone_intervals(wants["mono_mix"])) == [(800, 1323), (400, 800), (1323, 1600)]
+    # A different amplitude alone cannot separate two layers.
+    changed = deepcopy(shot.bindings)
+    whistle = next(b for b in changed if b["text"].lower() == "silver whistle")
+    whistle["recipe"]["bins"]["zcr"] = 1
+    invalid, issues = _requirements(TRIO, changed)
+    assert "mono_mix" not in invalid and "sound_sequence" in issues
+
+
 def test_three_mono_tones_reject_partial_locks_and_conflicting_bands(config):
     config.pop("api_base")
     config["registry_mappings"] = TRIO_TONES + [TONES[1]]
-    for prompt in (TRIO.replace("Silver Whistle", "Unknown"), TRIO.replace("Silver Whistle", "High Bell"),
+    adjacent = plan.compile_scene_plan(TRIO.replace("Silver Whistle", "High Bell"), 2, config=config, seed=42)
+    assert adjacent.spec.sound_pairing == "mono_mix"
+    for prompt in (TRIO.replace("Silver Whistle", "Unknown"),
                    TRIO[:-1] + ", plus sound named High Bell.", TRIO.replace("Silver Whistle", "Copper Pipe")):
         shot = plan.compile_scene_plan(prompt, 2, config=config, seed=42)
         assert not any(b["domain"] == "sound" for b in shot.bindings)
@@ -372,8 +397,8 @@ def test_mono_layers_require_both_bands_in_same_frames(config, tmp_path, fps):
             assert checks["sound_layer_2" if key.endswith("1") else "sound_layer_1"]["status"] == "pass"
 
 
-@pytest.mark.parametrize("key", ["s2.06-3-0-1-1", "s2.06-5-1-1-2", "s2.06-5-0-1-0"])
-def test_mono_mix_rejects_adjacent_noisy_and_incompatible_cells(config, key):
+@pytest.mark.parametrize("key", ["s2.07-2-0-1-0", "s2.06-5-1-1-2", "s2.06-5-0-1-0"])
+def test_mono_mix_rejects_indistinct_noisy_and_incompatible_cells(config, key):
     config.pop("api_base")
     config["registry_mappings"] = [TONES[0], dict(TONES[1], key=key)]
     shot = plan.compile_scene_plan(MONO, 2, config=config, seed=42)

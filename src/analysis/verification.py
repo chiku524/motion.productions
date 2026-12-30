@@ -13,7 +13,7 @@ import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
-from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, sound_v2_bins
+from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import lit_skyline
 from .starfield import persistent_stars, star_centers
@@ -166,8 +166,7 @@ def _requirements(prompt, bindings):
                      and all(re.fullmatch(r"\s*,\s*plus\s+", text[a.end():b.start()])
                              for a, b in zip(cues, cues[1:]))
                      and all(c["flat"] == 0 and c["amp"] > 0 and 2 <= c["band"] <= 6 for c in cells)
-                     and all(abs(a["band"] - b["band"]) >= 2
-                             for i, a in enumerate(cells) for b in cells[:i]))
+                     and len({(c["band"], c["zcr"]) for c in cells}) == len(cells))
         elif left:
             links = [text[a.end():b.start()] for a, b in zip(cues, cues[1:])]
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+left channel\s*:\s*", link)
@@ -1110,8 +1109,22 @@ def _stereo_cells(samples, fps, frames, wants, check):
               "both requested cells in the same frames in > 50% of each window")
 
 
+def _tone_intervals(cells):
+    """Split shared octaves by the crossing-rate bounds of a pure tone."""
+    edges = (0., *SOUND_V2_ZCR_EDGES, 1.)
+    for cell in cells:
+        band, zcr = cell["band"], cell["zcr"]
+        low, high = SOUND_V2_BAND_EDGES[band-1:band+1]
+        if sum(c["band"] == band for c in cells) > 1:
+            # Two zero crossings per period. Derive the limits from the
+            # requested cells without using the synthesizer's carriers.
+            low = max(low, edges[zcr] * RATE / 2)
+            high = min(high, edges[zcr+1] * RATE / 2)
+        yield low, high
+
+
 def _mono_layers(path, samples, fps, frames, cells, check):
-    """Check separated tonal bands in the actual mono delivery."""
+    """Check distinct tonal intervals in the actual mono delivery."""
     try:
         probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
                                 "stream=channels", "-of", "csv=p=0", str(path)],
@@ -1123,8 +1136,9 @@ def _mono_layers(path, samples, fps, frames, cells, check):
     check("mono_channels", channels == 1, channels, 1)
     if channels != 1:
         return
-    if any((SOUND_V2_BAND_EDGES[c["band"]] - SOUND_V2_BAND_EDGES[c["band"]-1]) < 6 * fps for c in cells):
-        check("sound_mix", None, fps, "at least six frequency bins per octave")
+    intervals = list(_tone_intervals(cells))
+    if any(high - low < 6 * fps for low, high in intervals):
+        check("sound_mix", None, fps, "at least six frequency bins per tone interval")
         return
     matches = np.zeros((len(cells), frames), dtype=bool)
     for i in range(frames):
@@ -1133,8 +1147,7 @@ def _mono_layers(path, samples, fps, frames, cells, check):
             continue
         spectrum = np.fft.rfft(chunk)
         frequencies = np.fft.rfftfreq(chunk.size, 1/RATE)
-        for j, cell in enumerate(cells):
-            low, high = SOUND_V2_BAND_EDGES[cell["band"]-1:cell["band"]+1]
+        for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
             isolated = np.where(selected, spectrum, 0)
             power = np.abs(isolated)**2

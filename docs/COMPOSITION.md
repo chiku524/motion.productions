@@ -55,13 +55,15 @@ An unchanged channel continues playing across the cut. Crossfades remain open.
 
 > Mono mix: sound named Low Reed, plus sound named High Bell. A red ball moves right.
 
-The example uses local mappings Low Reed (`s2.06-2-0-1-0`) and High Bell (`s2.07-5-0-1-2`). To play three tones simultaneously, use bands 2, 4 and 6 in any order.
+The example uses local mappings Low Reed (`s2.06-2-0-1-0`) and High Bell (`s2.07-5-0-1-2`). The mixer also supports three tones in any order.
 
 > Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle. A glossy red ball moves right. Light from the left. Fixed camera.
 
 This example adds Copper Pipe (`s2.08-4-0-1-1`) and Silver Whistle (`s2.07-6-0-1-3`) to Low Reed. The Python renderer averages the samples before rounding to 16-bit PCM. Each tone plays for the full clip at half gain for a pair or one-third gain for a trio. The renderer chooses a whole number of cycles per frame to limit spectral leakage.
 
-Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6 with at least one intervening band. The frequency interval compatible with the tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. Use 24 or 30 fps for [decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification). This syntax does not support timed changes or broadband sounds.
+Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Each combination of band and zero-crossing rate bin must be unique. Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
+
+The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. Use 24 or 30 fps for [decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification). This syntax does not support timed changes or broadband sounds.
 
 ## Percentage paths
 
