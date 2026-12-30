@@ -348,6 +348,59 @@ def test_same_chroma_rejects_hollow_ring_and_stripe():
             assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
 
 
+def test_city_skyline_replays_seed_and_reports_studio_fallback():
+    from src.creation.plan import compile_scene_plan
+    from src.procedural.renderer import render_frame
+    from src.analysis.skyline import lit_skyline
+
+    shot = compile_scene_plan("A city skyline. Fixed camera.", 1, config={"render": {"engine": "photoreal"}}, seed=42)
+    assert shot.spec.setting == "city" and not shot.spec.scene_layers
+    assert shot.spec.render_engine == "enhanced"
+    assert any("studio cannot" in warning for warning in shot.warnings)
+    first, repeat, other = [render_frame(shot.spec, 0, 256, 144, seed=s) for s in (42, 42, 7)]
+    assert lit_skyline(first) and lit_skyline(other)
+    assert np.array_equal(first, repeat) and not np.array_equal(first, other)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("domain", ["semantic", "interpretation"])
+def test_decoded_city_alias_preserves_motion(tmp_path, domain):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24},
+           "registry_mappings": [dict(domain=domain, target="setting", key="evening district",
+                                      name="Evening District", value="city")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = "A red ball moves right in Evening District. Fixed camera."
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "city.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["skyline"]["observed"]["matches"] == 24
+    assert verify_output(path, "Space.", 2)["status"] == "fail"
+    assert verify_output(path, "City and snow.", 2)["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("mode", ["city", "flat", "unlit", "dropout"])
+def test_skyline_requires_roof_steps_and_lights_throughout(tmp_path, mode):
+    frame = np.full((144, 256, 3), 168, dtype=np.uint8)
+    for x, roof in enumerate([54, 88, 44, 60, 80, 40, 62, 75]):
+        top = 62 if mode == "flat" else roof
+        left = x * 32
+        frame[top:, left:left+32] = 30
+        if mode != "unlit":
+            frame[top+5::7, left+4:left+32:7] = 250
+    frames = np.repeat(frame[None], 48, axis=0)
+    if mode == "dropout":
+        frames[19:29] = 0
+    path = tmp_path / "facades.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "256x144", "-framerate", "24", "-i", "-", "-f", "lavfi", "-i",
+                    "anullsrc=r=44100:cl=mono", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(path)], input=frames.tobytes(), check=True)
+    result = verify_output(path, "City.", 2)
+    assert result["checks"]["skyline"]["status"] == ("pass" if mode == "city" else "fail"), result
+
+
 @pytest.mark.parametrize("prompt", ["Outer space.", "A starfield.", "Space."])
 def test_starfield_has_no_spurious_foreground_and_replays_seed(prompt):
     from src.creation.plan import compile_scene_plan

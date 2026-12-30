@@ -52,7 +52,7 @@ BUILTIN_LINGUISTIC: dict[str, dict[str, str]] = {
         "forest": "forest", "city": "city", "ocean": "ocean", "night": "night",
         "day": "day", "urban": "city", "nature": "forest", "indoors": "interior",
         "beach": "beach", "desert": "desert", "rain": "rain", "snow": "snow", "sunset": "golden_hour",
-        "space": "space", "starfield": "space", "outer space": "space",
+        "space": "space", "starfield": "space", "outer space": "space", "city skyline": "city",
     },
     # Tone and style synonyms (improve resolution for lighting/spec refinement)
     "tone": {

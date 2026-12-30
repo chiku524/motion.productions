@@ -56,6 +56,14 @@ At least 65% of the larger peak count must match within one grid pixel. A fixed 
 
 In a two-second 512×288 render with the local interpretation alias Deep Orbit, all 47 comparisons passed. The red ball appeared in all 48 frames and moved right by 67.7% of the frame width. A 720p outer space clip passed all 23 comparisons. All 33 local non-space clips scored zero when rescored for stars. Independent H.264 fixtures rejected a blank sky, lights confined to one corner, randomized flicker and a missing second half.
 
+## Lit city skyline
+
+Try “A red ball moves right in the city. Fixed camera.” The blended Python renderer projects two rows of towers against a dusk sky. The seed controls widths, roof heights, setbacks and lit windows. The city setting also accepts “city skyline” and semantic or interpretation aliases. A photoreal request for this setting uses the enhanced procedural fallback and reports the limitation in the plan.
+
+The verifier looks for bright-to-dark transitions across at least 55% of sampled columns, at least four near-horizontal roof sections at three or more heights, and small bright windows distributed below the roofline. It needs at least six frames and a minimum dimension of 120 pixels. At least 80% of frames in every [window](#continuity-across-window-boundaries) must qualify. This check targets a lit skyline. Daylight streets, dark skylines, heavy foreground coverage and strong camera rotation can fail. Similar stepped silhouettes with point lights can pass.
+
+In a two-second 512×288 clip with the local interpretation alias Evening District, all 48 frames showed the skyline and the red ball moved right by 67.5% of frame width. A 720p enhanced fallback passed all 24 frames. None of 51 other local clips passed when rescored for a city. Independent H.264 tests reject a flat roofline, an unlit silhouette and ten missing frames across the one-second boundary.
+
 ## Subject contrast
 
 Color words immediately before a primitive subject control its layer. They no longer select a palette for the whole scene. In rain and snow the renderer preserves the directed subject's opacity to limit background tint. If a broad patch of scenery defeats the single-ball detector, it looks for a smaller disk whose median chroma exceeds that of nearby matching scenery by a factor of 1.6. The original shape and size checks still apply.
@@ -159,7 +167,7 @@ A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The fron
 
 ## Continuity across window boundaries
 
-For named sounds, precipitation and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.
+For named sounds, precipitation, skylines and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.
 
 In a 24 fps H.264 clip, blanking frames 18–29 left 70.8% and 73.9% of the two original starfield comparison groups intact. The sliding check failed with 11 of 24 comparisons passing. Brief interruptions can still pass if each window meets the threshold.
 

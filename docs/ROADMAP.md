@@ -18,11 +18,13 @@ Video generation software that can utilize any aspect within the movie industry 
 | --- | --- | --- |
 | P2.1–2.2 | [Four-registry resolution and descriptive names](REGISTRY_LOOKUP.md) | Scale the cold index and expand language coverage. |
 | P2.3 | [Decoded output verification](OUTPUT_VERIFICATION.md) including [two separated tones in mono](OUTPUT_VERIFICATION.md#mono-tone-verification), timed sequences of up to 12 named sounds or [six stereo pairs](OUTPUT_VERIFICATION.md#stereo-sound-verification), ball and box paths, registry-colored groups, brightness contrast, scattered texture, narrow bands and [sliding continuity checks](OUTPUT_VERIFICATION.md#continuity-across-window-boundaries) for sound, precipitation and starfields | Handle irregular connected clutter, overlapping frequency ranges, broadband mixes and settings with more complex geometry. |
-| P2.4 | [Desktop discovery priorities, weather, starfield and group probes, and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
+| P2.4 | [Desktop discovery priorities, weather, starfield, skyline and group probes, and later delivery outcomes](DISCOVERY_FEEDBACK.md) | Evaluate repeated deliveries from the desktop and expand probes as new measurable relationships become available. |
 | P3 | [Directed groups](COMPOSITION.md) with independent sound and motion timing, interactions, quoted subject names, orbits, verified percentage paths and [sequential and simultaneous travel by up to six named subjects](OUTPUT_VERIFICATION.md#returning-subjects) | General actors, complex occlusions, mixed action sequences and interactions involving more than two subjects. |
 | P4 | [Analytic studio](STUDIO.md) with one-bounce reflections of spheres and rotated boxes on smooth spheres | Reflective box faces, detailed geometry, environments, broader light transport, character motion and general photoreal video. |
 
 Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.
+
+The [lit city skyline](OUTPUT_VERIFICATION.md#lit-city-skyline) is a procedural setting with independent geometry and lighting checks. The studio still needs three-dimensional environments.
 
 ---
 

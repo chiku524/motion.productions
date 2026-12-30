@@ -158,6 +158,42 @@ def _apply_weather_overlay(
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def _city_background(xx, yy, seed):
+    """Project two rows of seeded towers and lit floors in world coordinates."""
+    # Bound temporary arrays at high resolutions. Each strip addresses the
+    # same world coordinates and replays the same architecture.
+    if xx.size > 300_000:
+        sky = np.empty((*xx.shape, 3), dtype=np.float32)
+        rows = max(1, 300_000 // xx.shape[1])
+        for start in range(0, len(xx), rows):
+            block = slice(start, start+rows)
+            sky[block] = _city_background(xx[block], yy[block], seed)
+        return sky
+    rng = np.random.default_rng([int(seed) % 2**32, 0xC17F])
+    dusk = np.clip(yy * 1.85, 0, 1)[..., None]
+    sky = np.array([68, 80, 117], np.float32) + dusk * np.array([171, 102, 34], np.float32)
+    for count, base, shade in ((21, .26, 64), (12, .44, 24)):
+        position = xx * count + rng.random()
+        slot = np.floor(position).astype(np.int32)
+        u = position - slot
+        index = slot % 128
+        width = rng.uniform(.74, .99, 128).astype(np.float32)[index]
+        roof = rng.uniform(base, base+.32, 128).astype(np.float32)[index]
+        face = np.abs(u-.5) < width/2
+        crown = (np.abs(u-.5) < .2) & (rng.random(128)[index] < .5)
+        building = face & (yy >= roof - .036 * crown)
+        wall = shade + rng.uniform(-9, 9, 128).astype(np.float32)[index] - 13 * (u > .76)
+        wall += 10 * np.exp(-6*np.abs(yy-roof))
+        floors = (yy-roof) * (2.55 * count)
+        column = u * 6
+        lights = rng.random((128, 64, 6)) < .38
+        lit = lights[index, np.floor(floors).astype(int) % 64, column.astype(int) % 6]
+        pane = lit & (floors > 0) & (floors % 1 < .47) & (column % 1 < .5) & (np.abs(u-.5) < width/2-.065)
+        for k, (tint, glow) in enumerate(zip((0, 5, 13), (239, 204, 157))):
+            sky[..., k] = np.where(building, np.where(pane, glow, wall+tint), sky[..., k])
+    return sky
+
+
 def _space_background(xx, yy, seed, zoom, pan_x, pan_y, rotate):
     """Project a seeded field of warm and cool point sources behind the scene."""
     height, width = xx.shape
@@ -1249,7 +1285,10 @@ def render_frame(
         xx, yy = _apply_camera_transform(xx, yy, f_zoom, f_pan_x, f_pan_y, f_rot)
 
     space = setting == "space" and creation_mode == "blended"
-    if space:
+    city = setting == "city" and creation_mode == "blended"
+    if city:
+        background = _city_background(xx, yy, seed)
+    elif space:
         background = _space_background(xx, yy, seed, zoom, pan_x, pan_y, rotate)
     elif creation_mode == "pure_per_frame" and pure_colors:
         ml = float(getattr(spec, "motion_level", None) or 1.0)
@@ -1287,7 +1326,7 @@ def render_frame(
         if setting:
             r, g, b = _apply_setting_backdrop(r, g, b, yy, str(setting), intensity, instance=instance)
 
-    if not space:
+    if not (space or city):
         r, g, b = _apply_background_texture(r, g, b, xx, yy, texture, intensity)
         background = np.stack([r, g, b], axis=-1).astype(np.float32)
 
@@ -1301,8 +1340,8 @@ def render_frame(
     if render_engine in ("enhanced", "photoreal", "realistic"):
         film_look = True
         depth_parallax = True
-    if space:
-        # A distant starfield has negligible parallax and no atmospheric planes.
+    if space or city:
+        # Distant geometry already follows the world-to-screen transform.
         depth_parallax = False
 
     script_beats_early = getattr(spec, "script_beats", None)
@@ -1527,10 +1566,10 @@ def render_frame(
                 focus=focus,
                 pan_dx=float(px2 - pan_x),
                 pan_dy=float(py2 - pan_y),
-                enable_haze=not space,
-                enable_dof=not space,
-                enable_grain=not space,
-                enable_ca=not space,
+                enable_haze=not (space or city),
+                enable_dof=not (space or city),
+                enable_grain=not (space or city),
+                enable_ca=not (space or city),
             )
         except ImportError:
             pass

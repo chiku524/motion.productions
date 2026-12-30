@@ -514,6 +514,7 @@ KEYWORD_TO_SETTING: dict[str, str] = {
     "mountain": "mountain",
     "space": "space",
     "starfield": "space",
+    "city skyline": "city",
     "outer space": "space",
     "studio": "studio",
     "indoor": "interior",
