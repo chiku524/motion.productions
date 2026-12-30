@@ -14,7 +14,7 @@ import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
-from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_ZCR_EDGES, sound_v2_bins
+from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
 from .starfield import persistent_stars, star_centers
@@ -42,10 +42,12 @@ def _color_terms(text, bindings):
     for binding in bindings:
         if binding.get("domain") != "color":
             continue
-        name = binding.get("name", "").lower()
+        name = (binding.get("name") or "").lower()
         rgb = binding.get("rgb")
-        if name and name not in COLORS and name in text and rgb and len(rgb) == 3:
-            aliases.setdefault(name, set()).add(tuple(rgb))
+        if name and name not in COLORS and name in text:
+            valid = (isinstance(rgb, (list, tuple)) and len(rgb) == 3
+                     and all(type(c) in (int, float) and 0 <= c <= 255 for c in rgb))
+            aliases.setdefault(name, set()).add(tuple(rgb) if valid else None)
     names = sorted(aliases, key=len, reverse=True)
     issues = set()
     patterns = [r"#[a-f0-9]{6}", r"rgb(?:\s+\d{1,3}){3}", *map(re.escape, names)]
@@ -61,6 +63,9 @@ def _color_terms(text, bindings):
             rgb = tuple(map(int, label.split()[1:]))
         else:
             choices = aliases[label]
+            if None in choices:
+                issues.add("invalid_rgb")
+                return "invalidcolor"
             if len(choices) != 1:
                 issues.add("ambiguous_color")
                 return "ambiguouscolor"
@@ -144,16 +149,32 @@ def _requirements(prompt, bindings):
 
     cue = r"(?:sound named|sound of|audio of)\s+"
     cue_count = len(re.findall(r"\b" + cue, text))
-    if cue_count > 1:
+    cues = []
+    if cue_count:
         aliases = {}
         for binding in bindings:
             recipe = binding.get("recipe") or {}
-            label = (binding.get("text") or "").lower()
-            if label and binding.get("domain") == "sound" and recipe.get("space") == "sound.L1":
-                aliases.setdefault(label, []).append(recipe["bins"])
-        names = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-        cues = list(re.finditer(rf"\b{cue}({names})(?!\w)", text)) if names and cue_count <= 12 else []
-        labels = [m[1] for m in cues]
+            label = (binding.get("text") or "").strip().lower()
+            if (label and binding.get("domain") == "sound" and isinstance(recipe, dict)
+                    and recipe.get("space") == "sound.L1"):
+                bins = recipe.get("bins")
+                if not isinstance(bins, dict) or not all(
+                    type(bins.get(k)) is int and 0 <= bins[k] < size
+                    for k, size in zip(SOUND_V2_FIELDS, SOUND_V2_RADICES)
+                ):
+                    bins = None
+                aliases.setdefault(label, []).append(bins)
+        # Read the complete name from the brief before looking up its bins.
+        # A rejected cue must not leak visual instructions into the scene.
+        pattern = rf"\b{cue}((?:[^,;!?.]|\.(?=\w))+)"
+        cues = list(re.finditer(pattern, text))
+        labels = [m[1].strip() for m in cues]
+        if (len(cues) != cue_count or cue_count > 12
+                or any(k not in aliases or None in aliases[k] for k in labels)):
+            unsupported.append("sound_sequence" if cue_count > 1 else "named_sound")
+            text = re.sub(pattern, " ", text)
+            cues = []
+    if cue_count > 1 and cues:
         changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+(?:with (?:the )?)?",
                                 text[a.end():b.start()]) for a, b in zip(cues, cues[1:])]
         # A returning label can have multiple bindings. Only accept a
@@ -178,7 +199,7 @@ def _requirements(prompt, bindings):
                      and all(a != b for a, b in zip(pairs, pairs[1:])))
         else:
             valid = all(a != b for a, b in zip(cells, cells[1:]))
-        if (len(cues) == cue_count and valid and all(changes)
+        if (valid and all(changes)
                 and all(len(aliases[k]) <= labels.count(k) and all(v == aliases[k][0] for v in aliases[k])
                         for k in set(labels))):
             if mix:
@@ -188,16 +209,16 @@ def _requirements(prompt, bindings):
             else:
                 wants["sound_cells"] = cells
             wants["sound_times"] = [float(m[1]) for m in changes]
-            text = text[:(mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
         else:
             unsupported.append("sound_sequence")
-    elif take(r"sound named|sound of|audio of"):
-        sound = next((b for b in bindings if b["domain"] == "sound" and b.get("recipe")), None)
-        if sound and sound["recipe"].get("space") == "sound.L1" and sound["text"].lower() in text:
-            wants["acoustics"] = sound["recipe"]["bins"]
-            text = text.replace(sound["text"].lower(), " ", 1)
+        text = text[:(mix or left or cues[0]).start()] + " " + text[cues[-1].end():]
+    elif cue_count == 1 and cues:
+        choices = aliases[labels[0]]
+        if len(choices) == 1:
+            wants["acoustics"] = choices[0]
         else:
-            unsupported.append("named_sound")
+            unsupported.append("ambiguous_sound")
+        text = text[:cues[0].start()] + " " + text[cues[0].end():]
     text, terms, issues = _color_terms(text, bindings)
     if issues:
         # Never treat the only remaining recognizable color as the missing actor.
@@ -217,17 +238,21 @@ def _requirements(prompt, bindings):
     settings = {"rain": "rain", "snow": "snow", "space": "space", "outer space": "space", "starfield": "space"}
     settings.update({"city": "city", "city skyline": "city"})
     settings.update(dict.fromkeys(("mountain", "mountains", "mountain range"), "mountain"))
+    conflicts = set()
     for binding in bindings:
         if binding.get("domain") in ("semantic", "interpretation") and binding.get("target") == "setting":
             label = binding.get("text", "").lower()
             if label and binding.get("value") in ("rain", "snow", "space", "city", "mountain"):
-                settings.setdefault(label, binding["value"])
+                if settings.setdefault(label, binding["value"]) != binding["value"]:
+                    conflicts.add(label)
     choices = "|".join(map(re.escape, sorted(settings, key=len, reverse=True)))
     if not re.search(r"\b(?:no|without|avoid|sound|audio|sounds|music)\b", text):
         setting = take(rf"(?:in (?:(?:a|the) )?)?({choices})(?: setting)?")
         if setting:
             if re.search(rf"\b(?:{choices})\b", text):
                 unsupported.append("multiple_settings")
+            elif setting[1] in conflicts:
+                unsupported.append("ambiguous_setting")
             elif settings[setting[1]] == "space":
                 wants["starfield"] = True
             elif settings[setting[1]] == "city":

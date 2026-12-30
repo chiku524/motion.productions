@@ -164,6 +164,24 @@ def test_registry_pair_follows_prompt_roles_across_color_formats(config, tmp_pat
     assert verify_output(path, numeric.replace("121", "999"), 2)["status"] == "unsupported"
 
 
+def test_invalid_alias_values_cannot_become_motion_or_color_targets():
+    from src.analysis.verification import _requirements
+
+    prompt = "Sound named Red Ball."
+    valid = dict(domain="sound", text="Red Ball", recipe=keyspace.sound_v2_cell_summary(KEY))
+    assert _requirements(prompt, [valid])[0] == {"acoustics": valid["recipe"]["bins"]}
+    for bins in (None, {}, dict(valid["recipe"]["bins"], band=8), dict(valid["recipe"]["bins"], amp=True)):
+        bad = dict(valid, recipe={"space": "sound.L1", "bins": bins})
+        wants, issues = _requirements(prompt, [bad])
+        assert "named_sound" in issues and not wants
+    wants, issues = _requirements(prompt, [valid, valid])
+    assert "ambiguous_sound" in issues and not wants
+    for rgb in (None, [0, 0], [0, 1, 300], [[0], 1, 2]):
+        wants, issues = _requirements("A Deep Ocean Blue cube moves right.",
+                                       [dict(domain="color", name="Deep Ocean Blue", rgb=rgb)])
+        assert "invalid_rgb" in issues and not wants
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
 def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     from src.pipeline import generate_full_video
@@ -187,6 +205,23 @@ def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     peak = np.argmax(np.abs(np.fft.rfft(pcm))) * 44100 / len(pcm)
     assert 800 <= peak < 1600
     assert generator.last_verification["checks"]["sound_cell"]["status"] == "pass"
+
+    from src.analysis.verification import verify_output
+
+    bindings = generator.last_plan.bindings
+    sound = next(b for b in bindings if b["domain"] == "sound")
+    conflict = dict(sound, recipe=keyspace.sound_v2_cell_summary(SECOND["key"]))
+    for ordered in ([conflict, *bindings], [*bindings, conflict]):
+        result = verify_output(path, prompt, 1, bindings=ordered)
+        assert result["status"] == "unsupported", result
+        assert "sound_cell" not in result["checks"]
+    # An unrelated sound binding must neither select nor displace the named cell.
+    unrelated = dict(conflict, text="Copper Tone")
+    result = verify_output(path, prompt, 1, bindings=[unrelated, *bindings])
+    assert result["status"] == "pass", result
+    for suffix in (" Red", " and", "s"):
+        wrong = prompt.replace("Glass Chime", "Glass Chime" + suffix)
+        assert "sound_cell" not in verify_output(path, wrong, 1, bindings=bindings)["checks"]
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")

@@ -338,6 +338,17 @@ def test_mono_probe_requires_independent_evidence_for_all_layers():
         assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
 
 
+def test_conflicting_aliases_cannot_queue_arbitrary_cells():
+    bindings = [{"domain": "sound", "text": "Glass Chime",
+                 "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(n))}
+                for n in (2015, 43)]
+    record("Sound named Glass Chime.", "sound_cell", bindings)
+    record("Winter Veil.", "falling_snow", [
+        dict(domain="semantic", target="setting", text="Winter Veil", value="snow"),
+        dict(domain="interpretation", target="setting", text="Winter Veil", value="rain")])
+    assert not feedback.priorities()
+
+
 def test_returning_sound_failure_queues_only_the_returned_cell():
     labels = [("First", 2015), ("Second", 43), ("First", 2015)]
     bindings = [{"domain": "sound", "text": name,

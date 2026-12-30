@@ -375,6 +375,13 @@ def test_setting_alias_requires_decoded_falling_motion(tmp_path, domain, label, 
     key = "falling_" + weather
     assert gen.last_verification["checks"][key]["status"] == "pass"
     assert verify_output(path, other, 1)["checks"]["falling_" + other]["status"] == "fail"
+    rival = "semantic" if domain == "interpretation" else "interpretation"
+    alias = dict(domain=rival, target="setting", text=label, value=other)
+    for bindings in ([alias, *plan.bindings], [*plan.bindings, alias]):
+        result = verify_output(path, prompt, 1, bindings=bindings)
+        assert result["status"] == "unsupported", result
+        assert "ambiguous_setting" in result["checks"] and key not in result["checks"]
+    assert verify_output(path, prompt, 1, bindings=[dict(alias, value=weather), *plan.bindings])["status"] == "pass"
     assert verify_output(path, "Rain and snow.", 1)["status"] == "unsupported"
     partial = tmp_path / "partial.mp4"
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-vf",

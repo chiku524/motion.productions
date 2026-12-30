@@ -198,7 +198,7 @@ def _targets(prompt, plan, report):
     wants, _ = _requirements(prompt, plan.bindings)
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
-    if failed & {"sound_cell", "sound_window"}:
+    if "acoustics" in wants and failed & {"sound_cell", "sound_window"}:
         bins = wants["acoustics"]
         yield "sound", str(_sound_ordinal(bins))
     yield from _switch_targets(wants, plan.duration, checks, failed)

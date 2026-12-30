@@ -1,12 +1,20 @@
 # Independent output verification
 
-Production Python renders decode the final muxed MP4 after sound and video assembly. The verifier reads the original brief and duration, using registry bindings only to translate named colors and sound cells into numeric targets. It never uses planned keyframes, scheduled contacts, declared evidence tiers or renderer scores as measurements. Discovery renders skip this step. A report does not promote registry evidence or block delivery.
+Production Python renders decode the final muxed MP4 after sound and video assembly. The verifier reads the original brief and duration, using registry bindings to translate named colors, sound cells and setting phrases into testable targets. It never uses planned keyframes, scheduled contacts, declared evidence tiers or renderer scores as measurements. Discovery renders skip this step. A report does not promote registry evidence or block delivery.
 
 ## Reading a result
 
 The Video AI lab shows checks with each procedural download. Open the measurements for the observations and thresholds. The renderer returns a bounded JSON header named `X-Motion-Verification`. The Worker forwards it only for the matching plan ID. The web job bridge and CLI log JSON and the Python generator keeps `last_verification` in memory. Node recipe renders do not have this verifier.
 
 A failure takes precedence over unsupported checks. Any unsupported check prevents a pass, including unrecognized prompt content. A verifier exception returns an error report. Missing video or audio is a failure, even for a silent request. Long clips over 60 seconds are unsupported. Reports include no raw prompt text.
+
+## Registry alias checks
+
+The verifier resolves each explicit sound name against its complete cue, regardless of binding order. End the cue with a comma, semicolon, sentence punctuation or the end of the prompt. A single cue needs one matching sound.L1 binding with all five integer bins in range. Repeated cues may reuse a consistent mapping. A duplicate binding for a single cue yields `ambiguous_sound`. A missing or malformed cell leaves the cue unsupported. Words in that cue cannot supply a subject or color.
+
+Named color aliases need three numeric channels between 0 and 255. A malformed value yields `invalid_rgb`, even when the alias ends in a familiar color like Blue. For supported settings, semantic and interpretation bindings for the same phrase may agree. If they disagree, `ambiguous_setting` replaces the setting measurement. These checks cannot validate the underlying registry entry or identify a missing alias without a binding.
+
+A one-second MP4 with Deep Ocean Blue and Glass Chime still passed with an unrelated Copper Tone binding listed first. Assigning a second cell to Glass Chime returned unsupported in both orders. Two 24-frame weather clips passed with agreeing aliases for Winter Veil and Cloud Burst. Conflicting rain and snow mappings returned unsupported in all four orderings. A separate replay of 70 previously passing local clips yielded 69 passes and one previously observed named-sound window failure.
 
 ## Measuring existing files
 
