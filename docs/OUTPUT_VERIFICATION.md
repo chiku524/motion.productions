@@ -501,7 +501,7 @@ The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle t
 
 Checking only the requested tones missed a continuous extra 3600 Hz tone, a shorter burst and broadband noise. The new `sound_band_coverage` check compares energy inside the requested intervals with the total decoded energy before filtering. Silent frames count as zero coverage. At least 90% of the energy must lie inside those intervals in at least 80% of frames in every window. The report shows the weakest window and its median energy fraction.
 
-The `sound_mix` score counts frames where the requested layers match together and reach 90% coverage. Each layer retains its own score. An isolated coverage failure does not identify a faulty registry cell, so it cannot prioritize a cell for discovery.
+The `sound_mix` score counts frames where the requested layers match together, reach 90% coverage and pass [tone isolation](#competing-tones-inside-an-interval). Each layer retains its own score. An isolated coverage failure does not identify a faulty registry cell, so it cannot prioritize a cell for discovery.
 
 In a two-second 320×192 AAC test at 24 fps, all three requested layers still matched in every frame after each edit. The edits added energy without attenuating the original audio.
 
@@ -515,7 +515,19 @@ In a two-second 320×192 AAC test at 24 fps, all three requested layers still ma
 
 The longer burst left 20/24 good frames in each fixed second. A sliding window caught all eight affected frames together. Rescoring seven earlier local mixes yielded six passes, including a 60 fps trio. One older 30 fps duet failed both individual layers and had a median coverage of 58.98%.
 
-This check tolerates brief interference and small amounts of extra energy. It cannot distinguish unwanted sounds inside a requested interval. Broad attacks or strong harmonics can also move energy outside the intervals.
+Band coverage tolerates brief interference and small amounts of extra energy. Broad attacks or strong harmonics can move energy outside the intervals.
+
+### Competing tones inside an interval
+
+A second tone can fall inside an allowed band while leaving all five measured registry bins unchanged. For example, adding an 840 Hz sine at peak amplitude 0.020 to a trio with a requested 800–1323 Hz interval previously passed all 48 frames at 24 fps. The verifier now applies a Hann window to each frame of decoded audio and finds local maxima across the whole power spectrum before assigning them to intervals. A peak at least three frequency bins away from the strongest peak in its interval and at least 12% as powerful counts as interference. This uses the decoded peaks independently of the synthesis frequencies. The `sound_tone_isolation` check requires at least 80% clean frames in each window. Silence still fails the separate coverage check.
+
+| Added 840 Hz signal | Weakest isolation window | Joint matches | Result |
+| --- | --- | --- | --- |
+| Continuous | 0/24 | 0/24 | Fail |
+| 0.83 to 1.17 seconds | 16/24 | 16/24 | Fail |
+| 0.95 to 1.075 seconds | 21/24 | 21/24 | Pass |
+
+Band coverage stayed at 24/24. All 24 clean two-second AAC trios passed across four attack bins, shared and distinct octaves and 24, 30 and 60 fps. The weakest isolation result was 58/60. At amplitude 0.020, adding 840, 1200 or 1260 Hz across those three frame rates to the shared-octave example with attack bin 1 failed eight of nine deliveries. Before this check all nine passed. At 60 fps the 1200 Hz tone was too close to the main peak. All nine additions at 0.012 passed. The check cannot reliably separate close or quiet tones, identify the source of a peak or establish the number of instruments.
 
 ### Shared octaves
 

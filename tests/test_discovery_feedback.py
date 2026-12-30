@@ -299,7 +299,7 @@ def test_mono_layer_failure_selects_only_its_cell():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("count,failed", [(2, "sound_mix"), (3, "sound_band_coverage")])
+@pytest.mark.parametrize("count,failed", [(2, "sound_mix"), (3, "sound_band_coverage"), (3, "sound_tone_isolation")])
 def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     names = ("Secret Chime", "Private Reed", "Quiet Whistle")[:count]
@@ -331,7 +331,7 @@ def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch
 def test_mono_probe_requires_independent_evidence_for_all_layers():
     fields = {"mono_mix": [123, 456]}
     checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "video_frames",
-              "sound_band_coverage", "sound_layer_1", "sound_layer_2", "sound_mix")}
+              "sound_band_coverage", "sound_tone_isolation", "sound_layer_1", "sound_layer_2", "sound_mix")}
     assert feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     for missing in checks:
         partial = {k: v for k, v in checks.items() if k != missing}

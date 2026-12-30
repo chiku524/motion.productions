@@ -77,7 +77,7 @@ For [timed channel handoffs](OUTPUT_VERIFICATION.md#timed-channel-handoffs), a f
 
 The balanced worker can revisit a combination when all individual layers passed but the decoded mix failed. This uses the existing two-second slot every eighth iteration. The sound worker continues surveying individual cells independently.
 
-* For mono, a failed joint match or [excess energy outside the requested bands](OUTPUT_VERIFICATION.md#unrequested-energy-in-mono-mixes) queues two or three numeric sound cell IDs in sorted order. Reordering the same tones increases demand for the same target.
+* For mono, a failed joint match, [excess energy outside the requested bands](OUTPUT_VERIFICATION.md#unrequested-energy-in-mono-mixes) or [competing peaks within a band](OUTPUT_VERIFICATION.md#competing-tones-inside-an-interval) queues two or three numeric sound cell IDs in sorted order. Reordering the same tones increases demand for the same target. The probe requires both band coverage and tone isolation to pass, even when each individual layer matches.
 * For stereo, failed overlap with two passing channels queues the left and right cell IDs in channel order. In timed sequences the probe isolates the affected pair. A missed switch alone does not trigger it.
 * Missing layer results cannot establish a joint failure. The probe uses temporary local names and a solid blue frame. It checks the resolved keys before rendering. A hit requires a passing delivery with the requested channel count, frame count, audio duration, all layer scores and joint evidence. Mono also requires passing band coverage.
 

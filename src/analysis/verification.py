@@ -1791,6 +1791,25 @@ def _tonal(power):
     return power.size >= 2 and power.any() and np.partition(power, -2)[-2:].sum() >= .6 * power.sum()
 
 
+def _competing_tone(chunk, frequencies, intervals):
+    """Detect separated spectral peaks inside a single requested tone interval."""
+    power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
+    # Find peaks before splitting into intervals. A neighboring carrier's
+    # skirt at a band boundary is not itself a second peak.
+    peaks = np.flatnonzero((power[1:-1] > power[:-2]) & (power[1:-1] >= power[2:])) + 1
+    hz = frequencies[peaks]
+    for low, high in intervals:
+        region = peaks[(hz >= low) & (hz < high)]
+        if region.size < 2:
+            continue
+        main = region[np.argmax(power[region])]
+        # Adjacent bins can describe a single off-bin tone or its envelope.
+        other = region[abs(region-main) >= 3]
+        if np.any(power[other] >= .12*power[main]):
+            return True
+    return False
+
+
 def _mono_layers(path, samples, fps, frames, cells, check):
     """Check distinct tonal intervals in the actual mono delivery."""
     try:
@@ -1807,6 +1826,7 @@ def _mono_layers(path, samples, fps, frames, cells, check):
         return
     matches = np.zeros((len(cells), frames), dtype=bool)
     coverage = np.zeros(frames)
+    isolated_tones = np.zeros(frames, dtype=bool)
     for i in range(frames):
         chunk = samples[round(i*RATE/fps):round((i+1)*RATE/fps)]
         if not chunk.size:
@@ -1819,6 +1839,7 @@ def _mono_layers(path, samples, fps, frames, cells, check):
         total = chunk.size * np.dot(chunk, chunk)
         if not total:
             continue
+        isolated_tones[i] = not _competing_tone(chunk, frequencies, intervals)
         context = None
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
@@ -1854,12 +1875,16 @@ def _mono_layers(path, samples, fps, frames, cells, check):
           "requested intervals carry >= 90% of energy in >= 80% of each window")
     keys = [f"sound_layer_{i+1}" for i in range(len(cells))]
     spans = [2 if high - low < 6 * fps else 1 for low, high in intervals]
-    joint = matches.all(axis=0) & explained
+    start, hits, size = _weakest_window(isolated_tones, fps, frames)
+    check("sound_tone_isolation", hits >= .8 * size,
+          {"startFrame": start, "matches": hits, "frames": size},
+          "no competing peaks inside requested intervals in >= 80% of each window")
+    joint = matches.all(axis=0) & explained & isolated_tones
     for key, mask, span in zip([*keys, "sound_mix"], (*matches, joint), [*spans, max(spans)]):
         start, hits, size = _weakest_window(mask, fps, frames)
         check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size,
                                      "tonalityFrames": span},
-              ("all tones and >= 90% energy coverage" if key == "sound_mix" else "tonal band matches")
+              ("isolated tones and >= 90% energy coverage" if key == "sound_mix" else "tonal band matches")
               + " in > 50% of every window")
 
 

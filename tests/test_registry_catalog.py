@@ -410,6 +410,13 @@ def test_mono_mix_rejects_unrequested_energy_between_windows(config, tmp_path):
     clean = gen.last_verification["checks"]["sound_band_coverage"]["observed"]
     assert clean["matches"] == 24 and clean["medianFraction"] > .99
 
+    def edited_report(name, extra):
+        changed = tmp_path / f"{name}.mp4"
+        effect = f"aeval=exprs='val(0)+{extra}',aformat=channel_layouts=mono"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        return verify_output(changed, prompt, 2, bindings=shot.bindings)
+
     tone = "0.025*sin(2*PI*3600*t)"
     for name, extra, coverage, mix in [
         ("tone", tone, "fail", "fail"),
@@ -419,15 +426,35 @@ def test_mono_mix_rejects_unrequested_energy_between_windows(config, tmp_path):
         ("burst", tone + "*between(t,0.83,1.17)", "fail", "pass"),
         ("brief", tone + "*between(t,0.95,1.075)", "pass", "pass"),
     ]:
-        changed = tmp_path / f"{name}.mp4"
-        effect = f"aeval=exprs='val(0)+{extra}',aformat=channel_layouts=mono"
-        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
-                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
-        report = verify_output(changed, prompt, 2, bindings=shot.bindings)
+        report = edited_report(name, extra)
         checks = report["checks"]
         assert all(checks[f"sound_layer_{i}"]["status"] == "pass" for i in (1, 2, 3)), checks
         assert checks["sound_mix"]["status"] == mix, checks
         assert checks["sound_band_coverage"]["status"] == report["status"] == coverage, checks
+
+    for name, gate, expected, joint in [
+        ("steady", "", "fail", "fail"),
+        ("across", "*between(t,0.83,1.17)", "fail", "pass"),
+        ("short", "*between(t,0.95,1.075)", "pass", "pass"),
+    ]:
+        report = edited_report(f"in-band-{name}", f"0.020*sin(2*PI*840*t){gate}")
+        checks = report["checks"]
+        assert all(checks[f"sound_layer_{i}"]["status"] == "pass" for i in (1, 2, 3)), checks
+        assert checks["sound_band_coverage"]["status"] == "pass"
+        assert checks["sound_mix"]["status"] == joint
+        assert report["status"] == checks["sound_tone_isolation"]["status"] == expected
+
+
+def test_tone_isolation_distinguishes_off_bin_leakage_and_neighboring_layers():
+    from src.analysis.verification import _competing_tone
+
+    t = np.arange(1470) / 44100
+    hz = np.fft.rfftfreq(t.size, 1/44100)
+    intervals = [(800, 1323), (1323, 1600)]
+    signal = np.sin(2*np.pi*1065*t) + np.sin(2*np.pi*1350*t)
+    assert not _competing_tone(signal, hz, intervals)
+    assert _competing_tone(signal + .6*np.sin(2*np.pi*900*t), hz, intervals)
+    assert _competing_tone(signal + .6*np.sin(2*np.pi*1530*t), hz, intervals)
 
 
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
