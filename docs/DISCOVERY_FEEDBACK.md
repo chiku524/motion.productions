@@ -66,7 +66,9 @@ The worker builds a new test from those parameters. For custom registry colors i
 
 ### Light direction probes
 
-A failed [light direction check](OUTPUT_VERIFICATION.md#light-direction-on-a-sphere) in the analytic studio puts the ball color and requested side into the existing balanced queue. The probe isolates lighting with a stationary ball and a fixed camera at 256×144. It requires the studio backend and passing shape, light direction and background checks. A local two-second test with Bright Ember measured −31 for left lighting and +34 for right lighting. Motion and material details remain outside this probe.
+A failed [light direction](OUTPUT_VERIFICATION.md#light-direction-on-a-sphere) or [sphere finish](OUTPUT_VERIFICATION.md#sphere-finish) check in the analytic studio puts the ball color and requested surface controls into the existing balanced queue. One probe tests both when both appear in the prompt. It uses a stationary ball and fixed camera at 256×144. A hit requires the studio backend, passing shape and background checks, and a pass for each requested surface control.
+
+A local two-second test with Bright Ember measured −31 for left lighting and +34 for right lighting. With right lighting, median highlight lift measured 7 for matte, 78.62 for glossy and 80.08 for polished. The probe omits motion and numeric material settings.
 
 ### Mirror probes
 

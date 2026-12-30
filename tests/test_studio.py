@@ -77,6 +77,42 @@ def test_flat_or_tiny_disk_has_no_light_evidence():
     assert _light_contrast(uniform, (0, 0, 12, 12)) is None
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("finish,wrong", [("matte", "glossy"), ("polished", "matte"), ("glossy", "matte")])
+def test_encoded_surface_finish_is_independent_of_plan(config, tmp_path, finish, wrong):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = f"A {finish} Bright Ember ball moves right. Light from the left. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "finish.mp4")
+    report = generator.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["finish"]["observed"]["matches"] == 24
+    checks = verify_output(path, prompt.replace(finish, wrong), 2, bindings=plan.bindings)["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {"finish"}
+    assert checks["finish"]["status"] == "fail"
+
+
+def test_flat_surface_and_isolated_glint_do_not_establish_finish():
+    from src.analysis.verification import _surface_sample, _check_finish
+
+    frame = np.full((32, 32, 3), (200, 50, 30), dtype=np.uint8)
+    frame[16, 16] = 255
+    sample = _surface_sample(frame, (0, 0, 32, 32))
+    assert sample == (0, 0)
+    assert _surface_sample(frame, (0, 0, 12, 12)) is None
+    results = []
+
+    def check(name, result, *args):
+        results.append(result)
+
+    for finish in ("matte", "glossy"):
+        _check_finish([sample]*48, finish, 24, 48, check)
+        _check_finish([None]*48, finish, 24, 48, check)
+    _check_finish([(6, 80)]*20 + [(80, 80)]*8 + [(6, 80)]*20, "matte", 24, 48, check)
+    assert results == [False, None, False, None, False]
+
+
 def test_named_colors_materials_and_motion(config):
     config["registry_mappings"] = [{"domain": "color", "key": "berry", "name": "Rose Mist",
                                     "r": 208, "g": 45, "b": 93}]

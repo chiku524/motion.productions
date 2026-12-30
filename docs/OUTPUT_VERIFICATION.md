@@ -153,6 +153,20 @@ In a two-second 1280×720 H.264 test, Bright Ember (240, 48, 18) moved right by 
 
 This measures visible shading. A painted gradient can mimic a light source. The check cannot establish light position in 3D, warmth, softness or material properties. Boxes and multiple subjects need separate surface measurements.
 
+## Sphere finish
+
+“A glossy Bright Ember ball moves right. Light from the left. Fixed camera.”
+
+The `finish` check samples the inner 78% of the tracked diameter on a single saturated sphere. At each pixel it takes the weakest RGB channel to detect bright neutral reflections. Highlight lift is the difference between the 99th and 75th percentiles of these values. For shading, it measures the spread from the 10th to the 90th percentile of the brightest channel.
+
+* Matte requires highlight lift of 20 or less. Glossy and polished both require at least 40.
+* Both require shading of at least 24 on a 0–255 scale. A flat disk with a single bright pixel fails.
+* At least 80% of frames in every [window](#continuity-across-window-boundaries) must meet both thresholds. Missing tracks or diameters under 16 sampled pixels leave the check unsupported.
+
+Two 1280×720 H.264 clips used the same Bright Ember color, motion and left light over 48 frames. Median highlight lift was 77.99 for glossy and 7.00 for matte. Median shading was 95.9 and 98.0 respectively. Each weakest window matched 24 of 24 frames. The regression suite swaps finish requests on the same files and requires the finish check alone to fail.
+
+These thresholds describe appearance under studio lighting. Painted reflections can mimic gloss. The check cannot distinguish polished from glossy, measure numeric roughness or identify a physical material. Neutral subjects, colored lights, multiple actors and boxes need further work.
+
 ## Orbital motion
 
 Track both distinct hues and requested silhouettes in every decoded frame. Measure the angle of the moving subject around the stationary subject using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.

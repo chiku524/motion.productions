@@ -362,6 +362,10 @@ def _requirements(prompt, bindings):
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
+    if wants.get("ball"):
+        finish = take(r"matte|glossy|polished")
+        if finish:
+            wants["finish"] = finish[0]
     subject = "ball" in wants or "box" in wants
     if "rgb" in wants and not subject and "solid" not in wants:
         unsupported.append("color_target")
@@ -636,13 +640,42 @@ def _light_contrast(frame, box):
     return float(np.median(np.subtract(crop[:, ::-1][:, inner], crop[:, inner], dtype=np.int16)))
 
 
+def _surface_sample(frame, box):
+    """Measure broad shading and bright neutral highlights inside a colored disk."""
+    left, top, width, height = box
+    if min(width, height) < 16:
+        return None
+    y, x = np.ogrid[:height, :width]
+    core = ((x+.5)/width-.5)**2 + ((y+.5)/height-.5)**2 < .39**2
+    pixels = frame[top:top+height, left:left+width][core]
+    # A white glint lifts even the weakest channel. Compare percentiles
+    # instead of letting a single bright codec artifact decide the finish.
+    lift = np.ptp(np.percentile(pixels.min(axis=1), [75, 99]))
+    shading = np.ptp(np.percentile(pixels.max(axis=1), [10, 90]))
+    return float(lift), float(shading)
+
+
+def _check_finish(samples, finish, fps, frames, check):
+    if None in samples:
+        check("finish", None)
+        return
+    matte = finish == "matte"
+    matches = [shade >= 24 and (lift <= 20 if matte else lift >= 40) for lift, shade in samples]
+    start, hits, size = _weakest_window(matches, fps, frames)
+    lift, shade = np.median(samples, axis=0)
+    check("finish", hits >= .8*size,
+          {"startFrame": start, "matches": hits, "frames": size,
+           "medianHighlightLift": round(float(lift), 2), "medianShading": round(float(shade), 2)},
+          f"{finish} highlight lift {'<= 20' if matte else '>= 40'} and shading >= 24 in >= 80% of each window")
+
+
 def _video(path, wants):
     reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
-    contrast_samples = []
+    surface = {key: [] for key in ("light_side", "finish") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -682,8 +715,10 @@ def _video(path, wants):
                 coverage = min(coverage, float(np.all(abs(frame - rgb) <= 8, axis=2).mean()))
             point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
             box = point[2] if point else None
-            if wants.get("light_side"):
-                contrast_samples.append(_light_contrast(frame, box) if box else None)
+            if "light_side" in surface:
+                surface["light_side"].append(_light_contrast(frame, box) if box else None)
+            if "finish" in surface:
+                surface["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
@@ -749,7 +784,7 @@ def _video(path, wants):
         raise ValueError("no frames")
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
-    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, contrast_samples
+    return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, surface
 
 
 def _crossing(paired, front, check, boxes):
@@ -1219,7 +1254,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check(reason, None)
     try:
         (frames, fps, centers, coverage, change, drift, track, step, paired,
-         setting_pairs, contrast_samples) = _video(path, wants)
+         setting_pairs, surface) = _video(path, wants)
     except (ValueError, RuntimeError, OSError, StopIteration):
         check("video_decode", False)
         return finish()
@@ -1280,7 +1315,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+        if "finish" in wants:
+            _check_finish(surface["finish"], wants["finish"], fps, frames, check)
         if "light_side" in wants:
+            contrast_samples = surface["light_side"]
             side = wants["light_side"]
             sign = 1 if side == "right" else -1
             if visible and None not in contrast_samples:

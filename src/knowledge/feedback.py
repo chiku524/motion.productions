@@ -59,6 +59,7 @@ _GROUP_CHECKS = {
 }
 _GROUP_CHECKS["mirror_orbit"] = _GROUP_CHECKS["orbit"] | {"moving_reflection"}
 _STUDIO_PROBES = {"mirror_orbit", "face_pass"}
+_SPHERE_CHECKS = {"light_side", "finish"}
 
 
 def _group_checks(kind, count, windows=()):
@@ -182,9 +183,9 @@ def _targets(prompt, plan, report):
             yield "semantic", json.dumps(["setting", weather])
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
-    if studio and "light_side" in failed and "light_side" in wants and "rgb" in wants:
-        yield "balanced", json.dumps({"light_side": wants["light_side"],
-                                      "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
+    surface = {k: wants[k] for k in _SPHERE_CHECKS if k in wants}
+    if studio and failed.intersection(surface) and "rgb" in wants:
+        yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
     group = _group_target(wants, failed, plan.duration)
     if group and (wants.get("mirror") or wants.get("face_pass")):
         if not studio or not studio.get("reflectors"):
@@ -387,8 +388,10 @@ def _route_prompt(fields):
 
 
 def _probe_prompt(fields):
-    if "light_side" in fields:
-        return f"A {fields['colors'][0]} ball. Light from the {fields['light_side']}. Fixed camera."
+    if _SPHERE_CHECKS.intersection(fields):
+        finish = fields["finish"] + " " if "finish" in fields else ""
+        light = f" Light from the {fields['light_side']}." if "light_side" in fields else ""
+        return f"A {finish}{fields['colors'][0]} ball.{light} Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
     if fields.get("skyline"):
@@ -456,9 +459,10 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
-    if "light_side" in fields:
+    surface = _SPHERE_CHECKS.intersection(fields)
+    if surface:
         return all(checks.get(k, {}).get("status") == "pass"
-                   for k in ("ball_hue_shape", "light_side", "fixed_background"))
+                   for k in surface | {"ball_hue_shape", "fixed_background"})
     for setting in ("starfield", "skyline"):
         if fields.get(setting):
             return all(checks.get(k, {}).get("status") == "pass" for k in (setting, "fixed_background"))
@@ -501,7 +505,8 @@ def balanced_probe(cycle):
                    "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
                    "render": {"engine": "procedural"}}
             mirror = fields.get("group") in _STUDIO_PROBES
-            if mirror or "light_side" in fields:
+            surface = _SPHERE_CHECKS.intersection(fields)
+            if mirror or surface:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
             for color in fields.get("colors", []):
                 if color.startswith("#"):
@@ -511,7 +516,7 @@ def balanced_probe(cycle):
             generator = ProceduralVideoGenerator(config=cfg)
             plan = generator.prepare(prompt, 2, seed=cycle)
             studio = plan.spec.instance.get("studio") or {}
-            if (mirror and not studio.get("reflectors")) or ("light_side" in fields and not studio):
+            if (mirror and not studio.get("reflectors")) or (surface and not studio):
                 finish("balanced", target, False)
                 return
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")

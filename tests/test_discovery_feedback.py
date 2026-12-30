@@ -332,6 +332,27 @@ def test_light_probe_requires_studio_and_direction(monkeypatch):
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("light", ["", " Light from the right."])
+def test_finish_probe_keeps_light_and_discards_alias(monkeypatch, light):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A glossy Private Ember ball." + light
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+    plan = compile_scene_plan(prompt, 2, config=cfg)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"finish": {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields == {"finish": "glossy", "colors": ["#f03012"], **({"light_side": "right"} if light else {})}
+    checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side")}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+
+
 def test_mirror_probe_skips_fallback_and_rough_surface():
     from src.creation.plan import compile_scene_plan
 
