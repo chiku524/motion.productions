@@ -1057,6 +1057,11 @@ def _shadow_width(frame, box, side, *, angular=False):
     left, top, width, height = box
     inner, outer = (.05, .18) if angular else (.14, .26)
     near, far = max(2, round(inner*height)), round(outer*height)
+    # A small box can leave only five columns in the profile. Give the
+    # median a wider floor sample to resist individual compression blocks.
+    if angular:
+        available = left if side == "right" else frame.shape[1]-left-width
+        far = max(far, min(near+8, round(.25*height), available))
     a, b = (left-far, left-near) if side == "right" else (left+width+near, left+width+far)
     start, stop = top+round(.42*height), top+round(1.55*height)
     if height < 20 or a < 0 or b > frame.shape[1] or stop > frame.shape[0]:

@@ -132,15 +132,18 @@ def test_shadow_softness_tracks_moving_subject(config, tmp_path, shape, modifier
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
-@pytest.mark.parametrize("shape,light", [("cube", "Warm hard light from the right"),
-                                          ("cube", "Hard cool light from the left"),
-                                          ("ball", "Hard cool light from the right")])
-def test_small_dark_subjects_under_combined_lighting(config, tmp_path, shape, light):
+@pytest.mark.parametrize("shape,light,seed", [
+    ("cube", "Warm hard light from the right", 8),
+    ("cube", "Hard cool light from the left", 8),
+    ("ball", "Hard cool light from the right", 8),
+    ("cube", "Cool soft light from the right", 42),
+])
+def test_small_dark_subjects_under_combined_lighting(config, tmp_path, shape, light, seed):
     config["output"].update(width=256, height=144)
     config["registry_mappings"] = [dict(domain="color", key="c434", name="Deep Ocean Blue", r=14, g=70, b=121)]
     prompt = f"A Deep Ocean Blue {shape} moves right. {light}. Fixed camera."
     generator = ProceduralVideoGenerator(config=config)
-    plan = generator.prepare(prompt, 2, seed=8)
+    plan = generator.prepare(prompt, 2, seed=seed)
     path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "small.mp4")
     result = generator.last_verification
     assert result["status"] == "pass", result
@@ -148,6 +151,27 @@ def test_small_dark_subjects_under_combined_lighting(config, tmp_path, shape, li
     assert result["checks"][key]["observed"] == 48
     wrong = prompt.replace(shape, "ball" if shape == "cube" else "cube")
     assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_small_box_shadow_resists_three_corrupted_columns(side):
+    from src.analysis.verification import _shadow_width
+
+    y = np.arange(144)[:, None, None]
+    image = np.full((144, 256, 3), 135., dtype=float)
+    box = (108, 52, 40, 40)
+    dip = 50*np.exp(-((y-90)/6)**2)
+    damaged = slice(150, 153) if side == "left" else slice(103, 106)
+    image[:, damaged] -= dip
+    assert _shadow_width(image, box, side, angular=True) == 0
+    image[:] = 135.-dip
+    image[:, damaged] = 135.
+    assert .23 < _shadow_width(image, box, side, angular=True) < .27
+    # Retain the original seven-pixel reach if the extra floor is clipped.
+    edge = 209 if side == "left" else 7
+    assert .23 < _shadow_width(image, (edge, 52, 40, 40), side, angular=True) < .27
+    clipped = 210 if side == "left" else 6
+    assert _shadow_width(image, (clipped, 52, 40, 40), side, angular=True) is None
 
 
 def test_shadow_needs_an_isolated_dip_opposite_the_light():
