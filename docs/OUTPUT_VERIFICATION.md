@@ -527,7 +527,15 @@ A second tone can fall inside an allowed band while leaving all five measured re
 | 0.83 to 1.17 seconds | 16/24 | 16/24 | Fail |
 | 0.95 to 1.075 seconds | 21/24 | 21/24 | Pass |
 
-Band coverage stayed at 24/24. All 24 clean two-second AAC trios passed across four attack bins, shared and distinct octaves and 24, 30 and 60 fps. The weakest isolation result was 58/60. At amplitude 0.020, adding 840, 1200 or 1260 Hz across those three frame rates to the shared-octave example with attack bin 1 failed eight of nine deliveries. Before this check all nine passed. At 60 fps the 1200 Hz tone was too close to the main peak. All nine additions at 0.012 passed. The check cannot reliably separate close or quiet tones, identify the source of a peak or establish the number of instruments.
+Band coverage stayed at 24/24. All 24 clean two-second AAC trios passed across four attack bins, shared and distinct octaves and 24, 30 and 60 fps. The weakest isolation result was 58/60. The original single-frame test caught eight of nine additions of 840, 1200 or 1260 Hz at amplitude 0.020 across those three frame rates in the shared-octave example with attack bin 1. At 60 fps the 1200 Hz tone lay only two frequency bins from the main peak.
+
+#### Closely spaced peaks
+
+When a single frame shows no competing tone, the verifier checks the current and next frame together, using the preceding frame at the end of a clip. A second peak four or five bins away in this longer Hann spectrum must reach 12% of the main peak's power. Both peaks must also map to bins in the same requested interval in the current frame. Each mapped bin must contain at least 8% of that interval's strongest unwindowed bin power in this frame. This keeps a strong peak in an adjacent frame from counting on its own.
+
+We added 840, 960, 1140, 1200 and 1260 Hz separately at peak amplitude 0.020 to two-second AAC trios at 24, 30, 48, 50 and 60 fps. Single-frame isolation caught 18 of the 25 edits. Adding the paired measurement caught 23, including all nine original edits. At 60 fps the 1200 Hz addition dropped from 60/60 to 0/60 clean frames in the weakest window while the affected cell and band coverage both retained 60/60.
+
+All 40 clean trios passed across these five rates, four attack bins and two octave layouts. The lowest isolation score was 43/48 for the shared octave with attack bin 3. The 1140 Hz addition still passed at 48 and 60 fps. All 25 quieter edits at amplitude 0.012 passed. The check cannot reliably separate arbitrarily close or quiet tones, identify a peak's source or establish the number of instruments.
 
 ### Shared octaves
 
@@ -537,7 +545,7 @@ A 24 fps AAC test mixed both intervals with the adjacent 400–800 Hz band. All 
 
 #### Narrow intervals at higher frame rates
 
-At 60 fps the 277 Hz upper interval spans fewer than six frequency bins in one frame. The verifier now checks energy concentration again over the current and next frame, using the preceding frame at the end. It requires at least six bins across that pair. Isolation and all five acoustic measurements still use only the current frame. The report's `tonalityFrames` gives the span for each layer and the longest span for the mix. If two frames cannot provide the required resolution, verification remains unsupported. A change between adjacent frames can reduce concentration and cost a match.
+At 60 fps the 277 Hz upper interval spans fewer than six frequency bins in one frame. The verifier now checks energy concentration again over the current and next frame, using the preceding frame at the end. It requires at least six bins across that pair. The bandpass and all five acoustic measurements still use only the current frame. [Competing peak detection](#closely-spaced-peaks) has its own two-frame check. The report's `tonalityFrames` gives the span for each layer and the longest span for the mix. If two frames cannot provide the required resolution, verification remains unsupported. A change between adjacent frames can reduce concentration and cost a match.
 
 Two-second 320×192 H.264/AAC renders of Copper Pipe, Low Reed and Silver Whistle matched jointly in all 96, 100 and 120 frames at 48, 50 and 60 fps respectively. At 60 fps only Silver Whistle needed the second frame. Repeating the three notch edits individually reduced the targeted layer and mix to 0/60 each time while the untouched layers retained 60/60. Silencing alternating frames in decoded audio left exactly 30/60 for every layer and failed the strict majority check. A single 60 fps frame and a 120 fps analysis of the same narrow interval remained unsupported.
 

@@ -1791,7 +1791,7 @@ def _tonal(power):
     return power.size >= 2 and power.any() and np.partition(power, -2)[-2:].sum() >= .6 * power.sum()
 
 
-def _competing_tone(chunk, frequencies, intervals):
+def _competing_tone(chunk, frequencies, intervals, *, local=None):
     """Detect separated spectral peaks inside a single requested tone interval."""
     power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
     # Find peaks before splitting into intervals. A neighboring carrier's
@@ -1804,9 +1804,25 @@ def _competing_tone(chunk, frequencies, intervals):
             continue
         main = region[np.argmax(power[region])]
         # Adjacent bins can describe a single off-bin tone or its envelope.
-        other = region[abs(region-main) >= 3]
-        if np.any(power[other] >= .12*power[main]):
-            return True
+        separation = abs(region-main)
+        if local is None:
+            other = region[separation >= 3]
+            if np.any(power[other] >= .12*power[main]):
+                return True
+        else:
+            # A two-frame spectrum can separate peaks two to three local
+            # bins apart. Require evidence in this frame as well, so a
+            # competing tone in the next frame cannot contaminate this one.
+            other = region[(separation >= 4) & (separation < 6)]
+            local_hz, local_power = local
+            for peak in other[power[other] >= .12*power[main]]:
+                indices = np.rint(frequencies[[main, peak]] / local_hz[1]).astype(int)
+                inside = (local_hz >= low) & (local_hz < high)
+                if np.any(indices >= local_hz.size) or not inside[indices].all():
+                    continue
+                strongest = local_power[inside].max()
+                if strongest and np.all(local_power[indices] >= .08*strongest):
+                    return True
     return False
 
 
@@ -1841,18 +1857,26 @@ def _mono_layers(path, samples, fps, frames, cells, check):
             continue
         isolated_tones[i] = not _competing_tone(chunk, frequencies, intervals)
         context = None
+        pair_hz = None
+        if frames >= 2 and chunk.size >= 2:
+            start = min(i, frames-2)
+            pair = samples[round(start*RATE/fps):round((start+2)*RATE/fps)]
+            if pair.size > chunk.size:
+                pair_hz = np.fft.rfftfreq(pair.size, 1/RATE)
+                if isolated_tones[i] and _competing_tone(pair, pair_hz, intervals, local=(frequencies, power)):
+                    isolated_tones[i] = False
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
             band_power = power[selected]
             coverage[i] += 2 * band_power.sum() / total
             if high - low < 6 * fps:
                 # Check concentration on two adjacent frames at higher
-                # frequency resolution. Keep isolation and every acoustic
-                # measurement local so adjacent audio cannot fill a gap.
+                # frequency resolution. Keep layer measurements local so
+                # adjacent audio cannot fill a gap.
                 if context is None:
-                    start = min(i, frames-2)
-                    pair = samples[round(start*RATE/fps):round((start+2)*RATE/fps)]
-                    context = np.fft.rfftfreq(pair.size, 1/RATE), np.abs(np.fft.rfft(pair))**2
+                    if pair_hz is None:
+                        continue
+                    context = pair_hz, np.abs(np.fft.rfft(pair))**2
                 hz, energy = context
                 band = energy[(hz >= low) & (hz < high)]
                 if band.size < 6 or not _tonal(band):

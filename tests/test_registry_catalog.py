@@ -365,6 +365,16 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_o
 
         checks = gen.last_verification["checks"]
         assert [checks[f"sound_layer_{i}"]["observed"]["tonalityFrames"] for i in (1, 2, 3)] == [1, 1, 2]
+        # At 60 fps the extra tone sits only two frame bins from the
+        # requested carrier. It leaves both the registry cell and octave intact.
+        changed = tmp_path / "nearby.mp4"
+        effect = "aeval=exprs='val(0)+0.020*sin(2*PI*1200*t)',aformat=channel_layouts=mono"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, prompt, 2, bindings=bindings)["checks"]
+        assert checks["sound_layer_1"]["status"] == checks["sound_band_coverage"]["status"] == "pass"
+        assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
+
         cells = _requirements(prompt, bindings)[0]["mono_mix"]
         audio = _audio(path)[0][:2*RATE].copy()
         # Silence every second frame. A two-frame bandpass could leak
@@ -455,6 +465,23 @@ def test_tone_isolation_distinguishes_off_bin_leakage_and_neighboring_layers():
     assert not _competing_tone(signal, hz, intervals)
     assert _competing_tone(signal + .6*np.sin(2*np.pi*900*t), hz, intervals)
     assert _competing_tone(signal + .6*np.sin(2*np.pi*1530*t), hz, intervals)
+
+
+@pytest.mark.parametrize("size", [735, 736])
+def test_close_tones_require_evidence_in_current_frame(size):
+    from src.analysis.verification import _competing_tone
+
+    t = np.arange(2*size) / size
+    hz = np.fft.rfftfreq(t.size, 1/44100)
+    local_hz = np.fft.rfftfreq(size, 1/44100)
+    intervals = [(800, 1323)]
+    clean = np.sin(2*np.pi*18*t)
+    extra = .6*np.sin(2*np.pi*20*t)
+    mixed = clean + extra
+    assert not _competing_tone(mixed[:size], local_hz, intervals)
+    for current, expected in [(clean, False), (extra, False), (mixed, True)]:
+        local = local_hz, np.abs(np.fft.rfft(current[:size]))**2
+        assert _competing_tone(mixed, hz, intervals, local=local) is expected
 
 
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
