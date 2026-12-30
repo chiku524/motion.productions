@@ -417,10 +417,15 @@ def compile_scene_plan(
                                   "locked": True, "span": list(fixed.span())})
         pans = list(_PAN.finditer(motion_prompt))
         if pans:
+            actions = spec.instance.get("actions") or []
+            simple_move = (len(spec.scene_layers or []) == 1 and len(actions) == 1
+                           and actions[0].get("verb") == "move" and actions[0].get("direction") in ("left", "right")
+                           and spec.scene_layers[0]["kind"] in ("circle", "rect"))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
-            elif spec.setting not in ("city", "mountain") or spec.scene_layers or spec.creation_mode != "blended":
-                plan.warnings.append("Directed pans currently require a city or mountain setting without actors.")
+            elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
+                  or (spec.scene_layers and not simple_move)):
+                plan.warnings.append("Directed pans support city or mountain shots with at most one horizontal move.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()

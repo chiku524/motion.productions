@@ -395,10 +395,13 @@ def _requirements(prompt, bindings):
     if "indistinct_subjects" in unsupported or "path_sequence" in unsupported:
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
-    if "pan" in wants and any(k in wants for k in (
-            "ball", "box", "orbit", "tracks", "paths", "crossing", "collision", "face_pass")):
-        wants.pop("pan")
-        unsupported.append("camera_pan")
+    if "pan" in wants:
+        group = any(k in wants for k in ("orbit", "tracks", "paths", "crossing", "collision", "face_pass"))
+        simple_move = (wants.get("direction") in ("left", "right") and "rgb" in wants
+                       and "path" not in wants and "bounce" not in wants)
+        if group or (subject and not simple_move):
+            wants.pop("pan")
+            unsupported.append("camera_pan")
     return wants, unsupported
 
 
@@ -842,7 +845,7 @@ def _video(path, wants):
                 if wants.get("camera"):
                     drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
                 elif wants.get("pan"):
-                    drift.append(pan_offset(first, frame))
+                    drift.append(pan_offset(first, frame, first_box, box))
             previous = frame
             frames += 1
     finally:
@@ -1370,7 +1373,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("stillness", change < 1 if frames > 1 else None, round(change, 3), "max adjacent mean < 1")
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("pan"):
-        check_pan(drift, wants["pan"], check)
+        if (wants.get("ball") or wants.get("box")) and len(centers) != frames:
+            check("camera_pan", None)
+        else:
+            check_pan(drift, wants["pan"], check)
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames
@@ -1422,7 +1428,17 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         if "direction" in wants:
             axis, sign = _TRAVEL[wants["direction"]]
             delta = centers[-1][axis] - centers[0][axis] if visible else 0
-            check("direction", sign * delta >= .10 if visible else None, round(delta, 3), wants["direction"])
+            if "pan" in wants:
+                # A static landmark moves across the screen when the camera
+                # pans. Only displacement relative to the scenery counts.
+                if visible and drift and None not in drift:
+                    travel = delta + drift[-1]
+                    check("direction", sign * travel >= .10,
+                          {"screen": round(delta, 3), "relativeToScene": round(travel, 3)}, wants["direction"])
+                else:
+                    check("direction", None)
+            else:
+                check("direction", sign * delta >= .10 if visible else None, round(delta, 3), wants["direction"])
         if "bounce" in wants:
             count = wants["bounce"]
             check("bounces", (len(hits) == count if count else bool(hits)) if visible else None,

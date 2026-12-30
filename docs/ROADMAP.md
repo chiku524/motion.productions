@@ -24,7 +24,7 @@ Video generation software that can utilize any aspect within the movie industry 
 
 Keep the local Core 4 running under the free Compose profile. The procedural render server handles directed production. The Worker manages the edge API and storage.
 
-The [lit city skyline](OUTPUT_VERIFICATION.md#lit-city-skyline) and [mountain range](OUTPUT_VERIFICATION.md#mountain-ranges) have procedural backgrounds, decoded geometry checks and desktop discovery probes. [Directed landscape pans](OUTPUT_VERIFICATION.md#directed-landscape-pans) support left and right travel without foreground actors. The studio still needs three-dimensional environments.
+The [lit city skyline](OUTPUT_VERIFICATION.md#lit-city-skyline) and [mountain range](OUTPUT_VERIFICATION.md#mountain-ranges) have procedural backgrounds, decoded geometry checks and desktop discovery probes. [Directed landscape pans](OUTPUT_VERIFICATION.md#directed-landscape-pans) support left and right travel with one horizontally moving ball or box. The studio still needs three-dimensional environments.
 
 ---
 

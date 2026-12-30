@@ -438,7 +438,27 @@ def test_decoded_camera_pan(tmp_path, setting, side):
     assert fixed["checks"]["fixed_background"]["status"] == "fail"
 
 
-@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal"])
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("setting,shape,side", [("city", "cube", "right"), ("mountain", "ball", "left")])
+def test_camera_pan_and_actor_have_separate_directions(tmp_path, setting, shape, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    prompt = f"A red {shape} moves right in a {setting} setting. Camera pans {side}."
+    gen = ProceduralVideoGenerator(config=cfg)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.camera_motion == "pan" and len(shot.spec.scene_layers) == 1
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "actor-pan.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    observed = report["checks"]["direction"]["observed"]
+    assert .63 < observed["relativeToScene"] < .73
+    assert (observed["screen"] > observed["relativeToScene"]) == (side == "left")
+    wrong = verify_output(path, prompt.replace("moves right", "moves left"), 2)
+    assert wrong["checks"]["direction"]["status"] == "fail"
+    assert wrong["checks"]["camera_pan"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark"])
 def test_independent_camera_pan_requires_progress(tmp_path, mode):
     y, x = np.indices((144, 320))
     ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
@@ -453,10 +473,19 @@ def test_independent_camera_pan_requires_progress(tmp_path, mode):
         offsets = np.repeat([0, 12, 24, 36], 12)
     elif mode == "reversal":
         offsets[20:25] -= 11
+    prompt = "Mountains. Camera pans right."
+    if mode == "landmark":
+        # The ball travels left on screen solely because the camera pans.
+        frame[(x-152)**2 + (y-97)**2 < 13**2] = (230, 10, 10)
+        prompt = "A red ball moves left in a mountain setting. Camera pans right."
     frames = np.stack([frame[:, i:i+256] for i in offsets])
-    result = _verify_landscape(tmp_path, frames, "Mountains. Camera pans right.")
+    result = _verify_landscape(tmp_path, frames, prompt)
     assert result["checks"]["mountain_range"]["status"] == "pass"
-    assert result["checks"]["camera_pan"]["status"] == ("pass" if mode == "pan" else "fail"), result
+    assert result["checks"]["camera_pan"]["status"] == ("pass" if mode in ("pan", "landmark") else "fail"), result
+    if mode == "landmark":
+        motion = result["checks"]["direction"]
+        assert motion["status"] == "fail" and motion["observed"]["screen"] < -.1
+        assert abs(motion["observed"]["relativeToScene"]) < .01
 
 
 def test_flat_background_cannot_establish_camera_pan():

@@ -48,13 +48,21 @@ Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpreta
 
 ## Directed landscape pans
 
-Try “City. Camera pans right.” or “Mountain range. Pan the camera to the left.” The planner locks the pan direction for a single blended shot without foreground actors. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
+Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot with an optional ball or box moving horizontally. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.
 
 The verifier reads the direction from the prompt and locates two strips of the first frame in each subsequent decoded frame. It compares brightness profiles across eight horizontal bands and allows the scenery to shift up to 20% of the width in either direction. A rightward camera move shifts the scenery left. The strips must agree within 1.5% of the frame width or two sampled pixels, whichever is larger. Repeated patterns, weak matches and fewer than six frames can leave the check unsupported.
 
 The report gives progress in the requested direction at thirds of the clip, the largest backward excursion and the largest forward step. A pass requires at least 8% net travel, at least 1.5% in each third and at most 2% backtracking. A single forward jump may cover at most 2.5% of frame width or three times the average step, whichever is larger. A moving background can mimic camera movement. These measurements do not establish physical camera position or depth.
 
 A two-second 1280×720 H.264 clip used the interpretation alias “Evening District” for city. The rightward pan reached 4.7%, 9.1% and 13.8% of frame width, with no measured backtracking. Its weakest skyline window matched 24/24 frames. Independent mountain fixtures reject stationary footage, a single jump, a sequence of large steps and a brief reversal.
+
+### Measuring subject travel during a pan
+
+The verifier masks the detected subject in both the first frame and the current frame. For each possible shift it compares only the landscape samples visible in both views. At least half of each strip must remain usable. A lost track leaves the camera check unsupported. The direction check measures horizontal displacement relative to the landscape by adding signed camera travel to the displacement on screen. A subject must move at least 10% of frame width in the requested direction relative to its surroundings.
+
+In a two-second 1280×720 test using the setting alias “Alpine Divide”, the red ball moved right by 82.2% of screen width during a 13.8% left pan. The measured travel relative to the mountains was 68.4%. An independent test held the ball fixed against the mountains. It moved left on screen during a right pan, but its measured travel relative to the terrain was below 1%. The camera check passed and the requested leftward subject motion failed.
+
+At 320×192 and seed 42, all eight combinations of two shapes, two settings and two pan directions passed for rightward travel. At 256×144 and seed 8, seven passed. The red ball in a leftward city pan lost one of 48 detections. Low resolution, similar background colors and occlusion remain limitations. Multiple actors, vertical moves and paths during pans remain unsupported.
 
 ## Mountain ranges
 

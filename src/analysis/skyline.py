@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def pan_offset(first, frame):
+def pan_offset(first, frame, first_box=None, box=None):
     """Estimate horizontal camera travel from two independent strips of scenery."""
     width = frame.shape[1]
     if width < 120:
@@ -11,25 +11,36 @@ def pan_offset(first, frame):
     offsets = []
     # The scenery moves opposite the camera. Locate each original strip
     # in the new frame, allowing for exposure changes between frames.
-    def profiles(image):
+    def profiles(image, bounds):
         rows = np.array_split(image, 8, axis=0)
         profile = np.stack([row.mean(axis=(0, 2)) for row in rows])
         # Average over adjacent columns so a window light shifting by a
         # fraction of a pixel cannot dominate its whole facade.
         padded = np.pad(profile, ((0, 0), (1, 1)), mode="edge")
-        return (padded[:, :-2] + profile + padded[:, 2:]) / 3
+        result = (padded[:, :-2] + profile + padded[:, 2:]) / 3
+        if bounds:
+            x, y, w, h = bounds
+            top = 0
+            for i, row in enumerate(rows):
+                if top < y+h+2 and top+len(row) > y-2:
+                    result[i, max(0, x-3):x+w+3] = np.nan
+                top += len(row)
+        return result
 
-    original = profiles(first)
-    current = profiles(frame)
+    original = profiles(first, first_box)
+    current = profiles(frame, box)
     for left, right in ((margin, width//2), (width//2, width-margin)):
         ref = original[:, left:right]
-        ref = ref - ref.mean(axis=1, keepdims=True)
-        if ref.std() < 5:
-            return None
         windows = np.lib.stride_tricks.sliding_window_view(current[:, left-margin:right+margin], right-left, axis=1)
-        windows = windows - windows.mean(axis=2, keepdims=True)
-        norm = np.linalg.norm(windows, axis=(0, 2)) * np.linalg.norm(ref)
-        scores = (windows * ref[:, None]).sum(axis=(0, 2)) / np.maximum(norm, 1.)
+        if first_box or box:
+            scores = _masked_scores(ref, windows)
+        else:
+            ref = ref - ref.mean(axis=1, keepdims=True)
+            if ref.std() < 5:
+                return None
+            windows = windows - windows.mean(axis=2, keepdims=True)
+            norm = np.linalg.norm(windows, axis=(0, 2)) * np.linalg.norm(ref)
+            scores = (windows * ref[:, None]).sum(axis=(0, 2)) / np.maximum(norm, 1.)
         best = int(scores.argmax())
         far = np.abs(np.arange(len(scores)) - best) > .04*width
         if scores[best] < .7 or scores[best] - scores[far].max() < .05:
@@ -38,6 +49,23 @@ def pan_offset(first, frame):
     if abs(offsets[0] - offsets[1]) > max(2, .015*width):
         return None
     return sum(offsets) / (2*width)
+
+
+def _masked_scores(ref, windows):
+    """At each candidate shift compare only scenery visible in both frames."""
+    shared = np.isfinite(ref[:, None]) & np.isfinite(windows)
+    count = np.maximum(1, shared.sum(axis=2, keepdims=True))
+
+    def centered(values):
+        valid = np.where(shared, values, 0.)
+        return np.where(shared, valid - valid.sum(axis=2, keepdims=True)/count, 0.)
+
+    a, b = centered(ref[:, None]), centered(windows)
+    support = shared.sum(axis=(0, 2))
+    energy = np.sum(a*a, axis=(0, 2))
+    norm = np.sqrt(energy * np.sum(b*b, axis=(0, 2)))
+    scores = (a*b).sum(axis=(0, 2)) / np.maximum(norm, 1.)
+    return np.where((support >= ref.size/2) & (energy >= 25*support), scores, -1.)
 
 
 def check_pan(offsets, direction, check):

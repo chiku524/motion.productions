@@ -401,6 +401,19 @@ def test_camera_pan_probe_retains_side_without_alias(monkeypatch):
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    record("A red ball moves right in a mountain setting. Camera pans left.", "direction")
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields == dict(mountain_range=True, pan="left", travel="right", colors=["red"], box=False)
+    checks = {k: {"status": "pass"} for k in ("mountain_range", "camera_pan")}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 @pytest.mark.parametrize("setting", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan

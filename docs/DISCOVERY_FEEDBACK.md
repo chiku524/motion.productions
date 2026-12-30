@@ -35,7 +35,7 @@ A missed [lit skyline](OUTPUT_VERIFICATION.md#lit-city-skyline) queues a city se
 
 A missed [mountain range](OUTPUT_VERIFICATION.md#mountain-ranges) uses those same slots. The interpretation worker checks the mountain primitive and the balanced worker renders “Mountain range. Fixed camera.” Both the peak profile and background must pass on the decoded clip. The original delivery remains pending until the same request is measured again.
 
-When a city or mountain shot requests a [directed pan](OUTPUT_VERIFICATION.md#directed-landscape-pans), the balanced probe retains the requested side. It requires the decoded landscape and camera travel to pass together. A failed pan alone queues only the render probe. The language probe still requires evidence of a setting failure.
+When a city or mountain shot requests a [directed pan](OUTPUT_VERIFICATION.md#directed-landscape-pans), the balanced probe retains the requested side. For one horizontally moving ball or box it keeps the shape, color and direction in the same probe. The landscape, camera travel and any requested subject motion relative to the scenery must pass together. A failed pan alone queues only the render probe. The language probe still requires evidence of a setting failure.
 
 ## Sound survey timing
 

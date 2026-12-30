@@ -174,8 +174,14 @@ def _targets(prompt, plan, report):
         if not wants.get(key):
             continue
         pan = wants.get("pan")
-        if key in failed or (pan and "camera_pan" in failed):
-            yield "balanced", json.dumps({key: True, **({"pan": pan} if pan else {})})
+        if key in failed or (pan and failed & {"camera_pan", "direction", "ball_hue_shape", "box_hue_shape"}):
+            fields = {key: True}
+            if pan:
+                fields["pan"] = pan
+                if "direction" in wants and "rgb" in wants:
+                    fields.update(travel=wants["direction"], colors=[_probe_color(wants["rgb"])],
+                                  box=bool(wants.get("box")))
+            yield "balanced", json.dumps(fields, sort_keys=True)
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
     weather = wants.get("weather")
@@ -203,14 +209,14 @@ def _targets(prompt, plan, report):
             if wants.get("box"):
                 fields["box"] = True
             yield "balanced", json.dumps(fields, sort_keys=True)
-    elif ("direction" in wants and "bounce" not in wants and "path" not in wants
+    elif ("direction" in wants and "pan" not in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
           and failed & {"direction", "ball_hue_shape", "box_hue_shape"}):
         yield "balanced", json.dumps({
             "travel": wants["direction"], "colors": [_probe_color(wants["rgb"])],
             "box": bool(wants.get("box")),
         }, sort_keys=True)
-    elif failed & temporal and wants.get("ball"):
+    elif failed & temporal and wants.get("ball") and not wants.get("pan"):
         # Only constrained fields are stored; no raw brief, user identifiers or media.
         yield "balanced", json.dumps({
             "direction": wants.get("direction", "right"), "count": wants.get("bounce") or 2,
@@ -401,6 +407,9 @@ def _probe_prompt(fields):
     if fields.get("skyline") or fields.get("mountain_range"):
         scene = "City" if fields.get("skyline") else "Mountain range"
         camera = f"Camera pans {fields['pan']}" if fields.get("pan") else "Fixed camera"
+        if "travel" in fields:
+            shape = "cube" if fields["box"] else "ball"
+            scene = f"A {fields['colors'][0]} {shape} moves {fields['travel']} in a {scene.lower()} setting"
         return f"{scene}. {camera}."
     if "travel" in fields:
         shape = "box" if fields["box"] else "ball"
@@ -472,7 +481,10 @@ def _probe_hit(fields, result):
     for setting in ("starfield", "skyline", "mountain_range"):
         if fields.get(setting):
             camera = "camera_pan" if fields.get("pan") else "fixed_background"
-            return all(checks.get(k, {}).get("status") == "pass" for k in (setting, camera))
+            required = {setting, camera}
+            if "travel" in fields:
+                required.update(("direction", "box_hue_shape" if fields["box"] else "ball_hue_shape"))
+            return all(checks.get(k, {}).get("status") == "pass" for k in required)
     if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         motion = "waypoints" if "path" in fields else "direction"
