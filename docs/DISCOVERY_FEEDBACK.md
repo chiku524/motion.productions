@@ -47,6 +47,22 @@ For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a fai
 
 For [mono mixes](OUTPUT_VERIFICATION.md#mono-tone-verification), a failed layer directs the sound survey to that layer's cell in prompt order. A failed joint check alone leaves the survey unchanged. The isolated survey cannot establish that all tones survive mixing together.
 
+## Sound transition probes
+
+When decoded sound cells match on both sides of a missed switch, the balanced worker can test the transition in its existing two-second slot. For stereo, both channels and their overlap must pass in each adjacent phase. A missed switch on either channel queues the same ordered pair of phases. Failed cell checks still go to the sound survey.
+
+Each target contains only the ordered cell IDs and a cut frame. For adjacent phases of lengths A and B, the worker rounds 48 × A / (A + B) to the nearest frame. It skips cuts leaving fewer than four frames on either side. The probe uses temporary names for each distinct cell, including a sound that continues on one channel while the other changes. A hit requires passing decoded evidence for both phases, the correct cut target and a measured switch within one frame for every changing channel. Stereo also requires two delivered channels and overlap in each phase.
+
+In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each affected switch three frames late. The individual sounds still passed.
+
+| Edited delivery | Requested frame | Measured frame | Measured frame in the isolated 48-frame probe |
+| --- | --- | --- | --- |
+| Mono sequence | 18 | 21 | 18 |
+| Stereo swap with delayed left channel | 18 | 21 left, 18 right | 24 on both sides |
+| Next stereo transition with the right channel held | 36 | 39 left | 29 left |
+
+The stereo phases lasted 18, 18 and 12 frames. The two probes preserved the 18:18 and 18:12 proportions and ran in separate slots at cycles 8 and 16. Each remained pending for delivery evaluation until the original unedited clip was rescored. These experiments test scheduling and decoding locally. They cannot establish whether the original timing issue recurs at a different frame rate or across a longer sequence.
+
 ## Joint audio probes
 
 The balanced worker can revisit a combination when all individual layers passed but the decoded mix failed. This uses the existing two-second slot every eighth iteration. The sound worker continues surveying individual cells independently.
