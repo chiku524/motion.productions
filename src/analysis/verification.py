@@ -15,7 +15,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
-from .skyline import lit_skyline
+from .skyline import lit_skyline, mountain_range
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
 
@@ -215,10 +215,11 @@ def _requirements(prompt, bindings):
         wants["still"] = True
     settings = {"rain": "rain", "snow": "snow", "space": "space", "outer space": "space", "starfield": "space"}
     settings.update({"city": "city", "city skyline": "city"})
+    settings.update(dict.fromkeys(("mountain", "mountains", "mountain range"), "mountain"))
     for binding in bindings:
         if binding.get("domain") in ("semantic", "interpretation") and binding.get("target") == "setting":
             label = binding.get("text", "").lower()
-            if label and binding.get("value") in ("rain", "snow", "space", "city"):
+            if label and binding.get("value") in ("rain", "snow", "space", "city", "mountain"):
                 settings.setdefault(label, binding["value"])
     choices = "|".join(map(re.escape, sorted(settings, key=len, reverse=True)))
     if not re.search(r"\b(?:no|without|avoid|sound|audio|sounds|music)\b", text):
@@ -230,6 +231,8 @@ def _requirements(prompt, bindings):
                 wants["starfield"] = True
             elif settings[setting[1]] == "city":
                 wants["skyline"] = True
+            elif settings[setting[1]] == "mountain":
+                wants["mountain_range"] = True
             else:
                 wants["weather"] = settings[setting[1]]
     first = rf"(?P<hue1>{palette})\s+(?P<shape1>{_SHAPE})"
@@ -754,6 +757,8 @@ def _video(path, wants):
                 previous_marks = marks
             elif wants.get("skyline") and min(h, w) >= 120:
                 setting_pairs.append(lit_skyline(native))
+            elif wants.get("mountain_range") and min(h, w) >= 120:
+                setting_pairs.append(mountain_range(native))
             elif wants.get("starfield") and min(h, w) >= 120:
                 marks = star_centers(native)
                 if frames:
@@ -1325,13 +1330,15 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         return finish()
     report.update(frames=frames, fps=fps, pixelStride=step)
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
-    if wants.get("skyline"):
+    if wants.get("skyline") or wants.get("mountain_range"):
+        key = "skyline" if wants.get("skyline") else "mountain_range"
+        evidence = "stepped roofs and distributed lit windows" if key == "skyline" else "three sloping peaks"
         if len(setting_pairs) >= 6:
             start, hits, size = _weakest_window(setting_pairs, fps, frames)
-            check("skyline", hits/size >= .8, {"startFrame": start, "matches": hits, "frames": size},
-                  "stepped roofs and distributed lit windows in >= 80% of each window")
+            check(key, hits/size >= .8, {"startFrame": start, "matches": hits, "frames": size},
+                  evidence + " in >= 80% of each window")
         else:
-            check("skyline", None)
+            check(key, None)
     if wants.get("weather") or wants.get("starfield"):
         stars = wants.get("starfield")
         key = "starfield" if stars else "falling_" + wants["weather"]

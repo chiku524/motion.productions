@@ -46,6 +46,16 @@ The detector samples a central crop up to 480×320 at native resolution. It find
 
 Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
 
+## Mountain ranges
+
+Try “A red ball moves right in a mountain setting. Fixed camera.” In blended scenes the Python renderer creates three seeded layers of ridges and foothills. It accepts “mountain”, “mountains”, “mountain range” and semantic or interpretation aliases that resolve to the mountain setting. A studio request falls back to enhanced procedural rendering and records a warning.
+
+The verifier measures the first strong drop from bright sky to dark land across at least 70% of image columns. It requires dark ground across at least 75% of the bottom fifth and three peaks separated by at least 10% of the image width. Each side of each peak must descend by at least 9% of image height over five horizontal steps, with visible descent on at least three steps. At least 80% of frames in every window must pass. Fewer than six frames or a dimension below 120 pixels leaves the check unsupported.
+
+In a 1280×720 H.264 test, the local interpretation alias “Alpine Divide” resolved to mountain. The weakest window matched 24/24 frames. The red ball traveled right by 68.5% of frame width and remained visible in all 48 frames. An independent fixture with eight missing frames across the one-second boundary failed at 16/24. A single summit and a thin outline also failed.
+
+Across 20 seeds at each of 256×144, 320×192 and 512×288, all 60 unencoded mountain frames passed. None of the 120 city and space controls passed. Angular patterns can imitate the silhouette and large foreground subjects can obscure it. The check cannot establish terrain depth, geological realism or geographic identity.
+
 ## Space settings
 
 Try “A red ball moves right in space. Fixed camera.” The production Python renderer uses a seeded field of point lights for blended scenes with the space setting. Star positions follow the camera transform. The renderer omits atmospheric haze, synthetic depth planes, defocus, grain and chromatic aberration in this setting. Pure color fields and solid frames keep their own rendering paths.
@@ -207,7 +217,7 @@ This check assumes an isolated left-to-right pass, comparable object sizes, a st
 
 ## Continuity across window boundaries
 
-For named sounds, precipitation, skylines and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.
+For named sounds, precipitation, skylines, mountain ranges and starfields, the verifier scores both the original roughly one-second groups and a sliding window starting at every possible frame. The sliding window covers one second rounded to the nearest whole number of frames or comparisons. Shorter clips and sound phases use the available samples. The weakest score determines the result. A sound window never crosses an intentional change of cell.
 
 In a 24 fps H.264 clip, blanking frames 18–29 left 70.8% and 73.9% of the two original starfield comparison groups intact. The sliding check failed with 11 of 24 comparisons passing. Brief interruptions can still pass if each window meets the threshold.
 

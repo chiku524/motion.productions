@@ -158,6 +158,37 @@ def _apply_weather_overlay(
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def _mountain_background(xx, yy, seed):
+    """Layer seeded rocky ridges, atmospheric haze and shaded foothills."""
+    if xx.size > 300_000:
+        out = np.empty((*xx.shape, 3), dtype=np.float32)
+        rows = max(1, 300_000 // xx.shape[1])
+        for start in range(0, len(xx), rows):
+            block = slice(start, start+rows)
+            out[block] = _mountain_background(xx[block], yy[block], seed)
+        return out
+    rng = np.random.default_rng([int(seed) % 2**32, 0xA1FE])
+    haze = np.clip(yy * 1.75, 0, 1)[..., None]
+    sky = np.array([129, 169, 197], np.float32) + haze * np.array([121, 50, -7], np.float32)
+    for count, base, relief, shade in ((5, .23, .33, 87), (4, .51, .23, 57), (3, .72, .16, 28)):
+        position = xx * count + rng.random()
+        slot = np.floor(position).astype(np.int32)
+        u = position - slot
+        summit = rng.uniform(.38, .62, 64)[slot % 64]
+        height = rng.uniform(.74, 1, 64)[slot % 64] * relief
+        slope = np.minimum(u/summit, (1-u)/(1-summit))
+        edge = base + relief - height*slope
+        phase = rng.uniform(0, 2*np.pi)
+        edge += .012*np.sin(26*position + phase) + .005*np.sin(78*position + phase)
+        depth = yy - edge
+        crease = u - summit + .13*np.sin(13*depth + phase)*depth
+        folds = np.sin(62*position + 24*depth + phase) + .5*np.sin(147*position - 32*yy)
+        rock = shade + 20*(crease < 0) + 6*folds + 17*np.clip(depth, 0, .5)
+        for k, tint in enumerate((-9, 1, 12)):
+            sky[..., k] = np.where(depth >= 0, rock + tint, sky[..., k])
+    return sky
+
+
 def _city_background(xx, yy, seed):
     """Project two rows of seeded towers and lit floors in world coordinates."""
     # Bound temporary arrays at high resolutions. Each strip addresses the
@@ -1286,7 +1317,11 @@ def render_frame(
 
     space = setting == "space" and creation_mode == "blended"
     city = setting == "city" and creation_mode == "blended"
-    if city:
+    mountain = setting == "mountain" and creation_mode == "blended"
+    landscape = space or city or mountain
+    if mountain:
+        background = _mountain_background(xx, yy, seed)
+    elif city:
         background = _city_background(xx, yy, seed)
     elif space:
         background = _space_background(xx, yy, seed, zoom, pan_x, pan_y, rotate)
@@ -1326,7 +1361,7 @@ def render_frame(
         if setting:
             r, g, b = _apply_setting_backdrop(r, g, b, yy, str(setting), intensity, instance=instance)
 
-    if not (space or city):
+    if not landscape:
         r, g, b = _apply_background_texture(r, g, b, xx, yy, texture, intensity)
         background = np.stack([r, g, b], axis=-1).astype(np.float32)
 
@@ -1340,7 +1375,7 @@ def render_frame(
     if render_engine in ("enhanced", "photoreal", "realistic"):
         film_look = True
         depth_parallax = True
-    if space or city:
+    if landscape:
         # Distant geometry already follows the world-to-screen transform.
         depth_parallax = False
 
@@ -1566,10 +1601,10 @@ def render_frame(
                 focus=focus,
                 pan_dx=float(px2 - pan_x),
                 pan_dy=float(py2 - pan_y),
-                enable_haze=not (space or city),
-                enable_dof=not (space or city),
-                enable_grain=not (space or city),
-                enable_ca=not (space or city),
+                enable_haze=not landscape,
+                enable_dof=not landscape,
+                enable_grain=not landscape,
+                enable_ca=not landscape,
             )
         except ImportError:
             pass

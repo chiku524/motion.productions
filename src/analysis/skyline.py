@@ -1,5 +1,38 @@
-"""Look for a stepped roofline above facades with distributed lights."""
+"""Measure rooflines and mountain silhouettes independently of the renderer."""
 import numpy as np
+
+
+def mountain_range(frame):
+    """Look for several distinct peaks with extended slopes on both sides."""
+    step = max(1, (max(frame.shape[:2]) + 639) // 640)
+    luma = frame[::step, ::step].mean(axis=2, dtype=np.float32)
+    h, w = luma.shape
+    gap = max(2, h//55)
+    edges = (luma[:-gap] > 135) & (luma[:-gap] - luma[gap:] > 45)
+    edges[:h//10] = False
+    edges[3*h//4:] = False
+    valid = edges.any(axis=0)
+    if valid.mean() < .7 or np.mean(luma[4*h//5:] < 120) < .75:
+        return False
+    ridge = edges.argmax(axis=0) + gap
+    # Sample five steps down each flank. A single vertical wall or an
+    # isolated bright line cannot stand in for either slope.
+    stride = max(1, round(w/80))
+    center = np.arange(5*stride, w-5*stride)
+    peaks = valid[center].copy()
+    for sign in (-1, 1):
+        indices = center[:, None] + sign*stride*np.arange(6)
+        profile = ridge[indices]
+        peaks &= valid[indices].all(axis=1)
+        peaks &= profile[:, -1] - profile[:, 0] >= .09*h
+        peaks &= (np.diff(profile, axis=1) >= .01*h).sum(axis=1) >= 3
+        peaks &= profile.min(axis=1) >= profile[:, 0] - .015*h
+    last, count = -w, 0
+    for x in center[peaks]:
+        if x - last >= .1*w:
+            count += 1
+            last = x
+    return count >= 3
 
 
 def lit_skyline(frame):

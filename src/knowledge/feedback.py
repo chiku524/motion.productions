@@ -170,7 +170,7 @@ def _targets(prompt, plan, report):
     for i, bins in enumerate(wants.get("sound_cells", [])):
         if f"sound_phase_{i+1}" in failed:
             yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
-    for key, setting in (("starfield", "space"), ("skyline", "city")):
+    for key, setting in (("starfield", "space"), ("skyline", "city"), ("mountain_range", "mountain")):
         if key in failed and wants.get(key):
             yield "balanced", json.dumps({key: True})
             yield "semantic", json.dumps(["setting", setting])
@@ -396,6 +396,8 @@ def _probe_prompt(fields):
         return "Space. Fixed camera."
     if fields.get("skyline"):
         return "City. Fixed camera."
+    if fields.get("mountain_range"):
+        return "Mountain range. Fixed camera."
     if "travel" in fields:
         shape = "box" if fields["box"] else "ball"
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
@@ -463,7 +465,7 @@ def _probe_hit(fields, result):
     if surface:
         return all(checks.get(k, {}).get("status") == "pass"
                    for k in surface | {"ball_hue_shape", "fixed_background"})
-    for setting in ("starfield", "skyline"):
+    for setting in ("starfield", "skyline", "mountain_range"):
         if fields.get(setting):
             return all(checks.get(k, {}).get("status") == "pass" for k in (setting, "fixed_background"))
     if "path" in fields or "travel" in fields:
@@ -523,7 +525,8 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            motion = next((k for k in ("path", "travel", "starfield", "skyline") if k in fields), "bounce")
+            motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
+                           if k in fields), "bounce")
             kind = fields.get("group") or fields.get("weather") or motion
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:

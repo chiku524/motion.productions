@@ -365,6 +365,21 @@ def test_same_chroma_rejects_hollow_ring_and_stripe():
             assert _single_subject(frame, np.array([0., 0., 1.]), box=box) is None
 
 
+@pytest.mark.parametrize("subject", ["mountain range", "mountains", "mountain"])
+def test_mountain_seed_and_studio_fallback(subject):
+    from src.creation.plan import compile_scene_plan
+    from src.procedural.renderer import render_frame
+    from src.analysis.skyline import mountain_range, lit_skyline
+
+    shot = compile_scene_plan(f"A {subject}. Fixed camera.", 1, config={"render": {"engine": "photoreal"}}, seed=42)
+    assert shot.spec.setting == "mountain" and not shot.spec.scene_layers
+    assert shot.spec.render_engine == "enhanced"
+    first, repeat, other = [render_frame(shot.spec, 0, 256, 144, seed=s) for s in (42, 42, 7)]
+    assert mountain_range(first) and mountain_range(other)
+    assert not lit_skyline(first)
+    assert np.array_equal(first, repeat) and not np.array_equal(first, other)
+
+
 def test_city_skyline_replays_seed_and_reports_studio_fallback():
     from src.creation.plan import compile_scene_plan
     from src.procedural.renderer import render_frame
@@ -381,20 +396,44 @@ def test_city_skyline_replays_seed_and_reports_studio_fallback():
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("domain", ["semantic", "interpretation"])
-def test_decoded_city_alias_preserves_motion(tmp_path, domain):
+@pytest.mark.parametrize("setting,key", [("city", "skyline"), ("mountain", "mountain_range")])
+def test_decoded_landscape_alias_preserves_motion(tmp_path, domain, setting, key):
     cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
            "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24},
            "registry_mappings": [dict(domain=domain, target="setting", key="evening district",
-                                      name="Evening District", value="city")]}
+                                      name="Evening District", value=setting)]}
     gen = ProceduralVideoGenerator(config=cfg)
     prompt = "A red ball moves right in Evening District. Fixed camera."
     gen.prepare(prompt, 2, seed=42)
     path = generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "city.mp4")
     report = gen.last_verification
     assert report["status"] == "pass", report
-    assert report["checks"]["skyline"]["observed"]["matches"] == 24
+    assert report["checks"][key]["observed"]["matches"] == 24
+    other = "Mountain range." if setting == "city" else "City."
+    assert verify_output(path, other, 2)["status"] == "fail"
     assert verify_output(path, "Space.", 2)["status"] == "fail"
     assert verify_output(path, "City and snow.", 2)["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("mode", ["range", "single", "outline", "dropout"])
+def test_independent_mountain_profiles(tmp_path, mode):
+    y, x = np.indices((144, 256))
+    # Build slopes directly from coordinates without the scene renderer.
+    period = 256 if mode == "single" else 64
+    ridge = 32 + abs(x % period - period//2)
+    land = y >= ridge
+    if mode == "outline":
+        land &= y < ridge + 6
+    frame = np.full((144, 256, 3), 196, dtype=np.uint8)
+    frame[land] = 65
+    frames = np.repeat(frame[None], 48, axis=0)
+    if mode == "dropout":
+        frames[20:28] = 0
+    result = _verify_landscape(tmp_path, frames, "Mountain range.")
+    check = result["checks"]["mountain_range"]
+    assert check["status"] == ("pass" if mode == "range" else "fail"), result
+    if mode == "dropout":
+        assert check["observed"]["matches"] == 16
 
 
 @pytest.mark.parametrize("mode", ["city", "flat", "unlit", "dropout"])
@@ -409,13 +448,17 @@ def test_skyline_requires_roof_steps_and_lights_throughout(tmp_path, mode):
     frames = np.repeat(frame[None], 48, axis=0)
     if mode == "dropout":
         frames[19:29] = 0
-    path = tmp_path / "facades.mp4"
+    result = _verify_landscape(tmp_path, frames, "City.")
+    assert result["checks"]["skyline"]["status"] == ("pass" if mode == "city" else "fail"), result
+
+
+def _verify_landscape(tmp_path, frames, prompt):
+    path = tmp_path / "landscape.mp4"
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", "256x144", "-framerate", "24", "-i", "-", "-f", "lavfi", "-i",
                     "anullsrc=r=44100:cl=mono", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     "-c:a", "aac", str(path)], input=frames.tobytes(), check=True)
-    result = verify_output(path, "City.", 2)
-    assert result["checks"]["skyline"]["status"] == ("pass" if mode == "city" else "fail"), result
+    return verify_output(path, prompt, 2)
 
 
 @pytest.mark.parametrize("prompt", ["Outer space.", "A starfield.", "Space."])

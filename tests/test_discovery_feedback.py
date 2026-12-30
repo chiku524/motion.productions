@@ -386,7 +386,7 @@ def test_registry_group_replay_uses_only_numeric_color(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
-@pytest.mark.parametrize("setting", ["rain", "snow", "space", "city"])
+@pytest.mark.parametrize("setting", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
     from src.creation.plan import compile_scene_plan
     from src.knowledge.completion_targets import SETTING_PRIMITIVES
@@ -399,13 +399,13 @@ def test_setting_registry_primitives_resolve_in_both_language_domains(setting):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("weather", ["rain", "snow", "space", "city"])
+@pytest.mark.parametrize("weather", ["rain", "snow", "space", "city", "mountain"])
 def test_setting_failure_separates_language_and_delivery(monkeypatch, weather):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     bindings = [{"domain": "interpretation", "target": "setting", "text": "Private Vale", "value": weather}]
-    check = {"space": "starfield", "city": "skyline"}.get(weather, "falling_" + weather)
+    check = {"space": "starfield", "city": "skyline", "mountain": "mountain_range"}.get(weather, "falling_" + weather)
     record("Private Vale.", check, bindings)
     rows = feedback.priorities()
     assert {r["role"] for r in rows} == {"balanced", "semantic"}

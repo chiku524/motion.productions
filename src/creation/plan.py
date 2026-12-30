@@ -428,7 +428,7 @@ def compile_scene_plan(
         if spec.render_engine in ("photoreal", "realistic"):
             from ..photoreal.studio import prepare
             if not prepare(plan):
-                if spec.setting == "city" and spec.creation_mode == "blended":
+                if spec.setting in ("city", "mountain") and spec.creation_mode == "blended":
                     # The generic environment plate would cover the skyline.
                     spec.render_engine = "enhanced"
                 plan.warnings.append("The studio cannot represent this scene. Using enhanced procedural grading.")
