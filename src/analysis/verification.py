@@ -872,6 +872,38 @@ def _single_subject(frame, hue, *, box=False):
     return _subject_patch(frame, _hue_pixels(frame, hue), box=box)
 
 
+def _travel_limits(progress, intervals, evidence):
+    """Bound backward drift and ignore abrupt jumps when measuring shared travel."""
+    furthest = np.maximum.accumulate(progress)
+    reverse = furthest - progress
+    steps = np.maximum(0., np.diff(progress))
+    # A box emerging from a matching stripe can shift its visible
+    # center by nearly 6% of the frame in a single measurement.
+    limit = max(1/16, 3 * progress[-1] / max(1, intervals))
+    if steps.size:
+        evidence.update(backtrack=round(float(reverse.max()), 4), backtrackFrame=int(reverse.argmax()),
+                        largestStep=round(float(steps.max()), 4), stepFrame=int(steps.argmax())+1,
+                        stepLimit=round(float(limit), 4))
+    jumps = steps > limit
+    return reverse.max() <= .025 and not jumps.any(), np.where(jumps, 0., np.diff(furthest))
+
+
+def _pair_travel(progress, index, wants, duration, fps, report):
+    start, end = _path_intervals(wants, duration)[index]
+    intervals = min(end*fps, len(progress)-1) - start*fps
+    evidence = {}
+    if report is not None:
+        report.setdefault("pairTravel", {})[str(index+1)] = evidence
+    ok, advances = _travel_limits(progress, intervals, evidence)
+    return progress[-1] >= .10 and ok, advances
+
+
+def _hold_drift(xy, index, cut):
+    anchor = xy[0] if index else xy[-1]
+    waiting = xy[:int(np.floor(cut))+1] if index else xy[int(np.ceil(cut)):]
+    return float(np.linalg.norm(waiting-anchor, axis=1).max())
+
+
 def _single_travel(centers, drift, wants, report, check):
     """Measure directed progress in scene coordinates throughout the clip."""
     direction = wants["direction"]
@@ -891,17 +923,9 @@ def _single_travel(centers, drift, wants, report, check):
     # A requested vertical bounce intentionally reverses on this axis.
     # Its contacts are checked separately. Horizontal travel still applies.
     if len(centers) >= 2 and not (axis == 1 and "bounce" in wants):
-        reverse = np.maximum.accumulate(progress) - progress
-        advances = np.maximum(0., np.diff(progress))
-        # A box emerging from a matching stripe can shift its visible
-        # center by nearly 6% of the frame in a single measurement.
-        limit = max(1/16, 3 * progress[-1] / len(advances))
-        report["travel"] = {
-            "backtrack": round(float(reverse.max()), 4), "backtrackFrame": int(reverse.argmax()),
-            "largestStep": round(float(advances.max()), 4), "stepFrame": int(advances.argmax()) + 1,
-            "stepLimit": round(float(limit), 4),
-        }
-        ok = ok and reverse.max() <= .025 and advances.max() <= limit
+        report["travel"] = {}
+        continuous, _ = _travel_limits(progress, len(progress)-1, report["travel"])
+        ok = ok and continuous
     check("direction", ok, observed, direction)
 
 
@@ -1269,7 +1293,7 @@ def _sequence_tracks(paired, fps, duration, wants, check):
           {"handoffFrames": times[1:-1].round(3).tolist(), "maxError": .035})
 
 
-def _tracks(paired, frames, fps, duration, wants, check, drift=()):
+def _tracks(paired, frames, fps, duration, wants, check, drift=(), report=None):
     """Measure travel windows in prompt order from decoded centers."""
     visibility = "two_subjects" if len(wants["tracks"]) == 2 else "group_visibility"
     check(visibility, len(paired) == frames, len(paired), frames)
@@ -1281,31 +1305,30 @@ def _tracks(paired, frames, fps, duration, wants, check, drift=()):
         for key in ("direction_1", "direction_2", "motion_timing"):
             check(key, None)
         return
-    windows, advances = [], []
+    windows, advances, positions = [], [], []
     for index, direction in enumerate(wants["directions"]):
         axis, sign = _TRAVEL[direction]
-        x = np.array([pair[index][axis] for pair, _ in paired])
-        screen = x[-1] - x[0]
-        if wants.get("pan") and axis == 0:
-            # Remove camera motion before detecting starts, stops and
-            # simultaneous advances, including the waiting actor's hold.
-            x[1:] += drift
+        xy = np.array([pair[index][:2] for pair, _ in paired], dtype=float)
+        screen = xy[-1, axis] - xy[0, axis]
+        if wants.get("pan"):
+            xy[1:, 0] += drift
+        positions.append(xy)
+        x = xy[:, axis]
         dx = x[-1] - x[0]
         progress = (x - x[0]) * sign
-        # Permit subpixel fluctuations but reject sustained movement backwards.
-        furthest = np.maximum.accumulate(progress)
-        advances.append(np.diff(furthest))
-        reverse = np.max(furthest - progress)
+        ok, forward = _pair_travel(progress, index, wants, duration, fps, report)
+        advances.append(forward)
         observed = round(float(dx), 3)
         if wants.get("pan"):
             observed = {"screen": round(float(screen), 3), "relativeToScene": observed}
-        check(f"direction_{index+1}", progress[-1] >= .1 and reverse <= .025, observed, direction)
+        check(f"direction_{index+1}", ok, observed, direction)
         start = np.flatnonzero(abs(x - x[0]) > .01)
         end = np.flatnonzero(abs(x - x[-1]) > .01)
         if start.size and end.size:
             windows.append((int(start[0]), int(end[-1]) + 1))
     boundary = wants["boundary"] if wants["boundary"] is not None else duration / 2
-    if frames < 6 or (not wants["parallel"] and min(boundary, duration - boundary) * fps < 3):
+    if (frames < 6 or frames != round(duration*fps)
+            or (not wants["parallel"] and min(boundary, duration - boundary) * fps < 3)):
         check("motion_timing", None)
         return
     if wants["parallel"]:
@@ -1314,7 +1337,11 @@ def _tracks(paired, frames, fps, duration, wants, check, drift=()):
         check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8% per axis")
     else:
         tolerance = max(1.5, .025 * frames)
-        matched = (len(windows) == 2 and windows[0][0] < windows[0][1] <= windows[1][0] < windows[1][1]
+        holds = [_hold_drift(xy, i, boundary*fps) for i, xy in enumerate(positions)]
+        if report is not None:
+            for i, distance in enumerate(holds, 1):
+                report["pairTravel"][str(i)]["holdDrift"] = round(distance, 4)
+        matched = (max(holds) <= .025 and len(windows) == 2 and windows[0][0] < windows[0][1] <= windows[1][0] < windows[1][1]
                    and all(abs(t - boundary * fps) <= tolerance for t in (windows[0][1], windows[1][0])))
         check("motion_timing", matched, windows, {"handoffFrame": round(boundary * fps, 2),
                                                 "toleranceFrames": tolerance})
@@ -1697,7 +1724,7 @@ def _check_path(key, route, centers, frames, fps, start, end, check):
     return expected
 
 
-def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()):
+def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=(), report=None):
     """Check each path independently, including a direction-only partner."""
     routes = wants["routes"]
     positions = [[pair[i][:2] for pair, _ in paired if pair[i]] for i in range(2)]
@@ -1715,7 +1742,7 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
         return
     direction = routes[mover]["direction"]
     key = f"direction_{mover+1}"
-    if (len(positions[mover]) != frames or frames < 6
+    if (len(positions[mover]) != frames or frames < 6 or frames != round(duration*fps)
             or (wants.get("pan") and (len(camera_offsets) != frames-1 or None in camera_offsets))):
         check(key, None)
         check("motion_timing", None)
@@ -1729,11 +1756,11 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
         xy[1:, 0] += camera_offsets
     delta = xy[:, axis] - xy[0, axis]
     progress = delta * sign
-    furthest = np.maximum.accumulate(progress)
+    ok, forward = _pair_travel(progress, mover, wants, duration, fps, report)
     observed = round(float(delta[-1]), 3)
     if wants.get("pan"):
         observed = {"screen": round(float(screen), 3), "relativeToScene": observed}
-    check(key, progress[-1] >= .1 and np.max(furthest-progress) <= .025, observed, direction)
+    check(key, ok, observed, direction)
     if expected is None:
         check("motion_timing", None)
     elif wants["parallel"]:
@@ -1743,7 +1770,7 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
         length = np.linalg.norm(steps, axis=1)
         measured = np.diff(positions[1-mover], axis=0)
         advance = (steps * measured).sum(axis=1) / np.maximum(length, 1e-9)
-        joint = np.minimum(np.diff(furthest), np.clip(advance, 0, length)).sum()
+        joint = np.minimum(forward, np.clip(advance, 0, length)).sum()
         check("motion_timing", joint >= .08, round(float(joint), 3), "concurrent travel >= 8%")
     else:
         cut = (duration/2 if wants["boundary"] is None else wants["boundary"]) * fps
@@ -1755,8 +1782,7 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
         anchor = xy[0] if mover else xy[-1]
         moved = np.flatnonzero(abs(xy[:, axis]-anchor[axis]) > .01)
         edge = int(moved[0] if mover else moved[-1]+1) if moved.size else None
-        waiting = xy[:int(np.floor(cut))+1] if mover else xy[int(np.ceil(cut)):]
-        drift = float(np.linalg.norm(waiting-anchor, axis=1).max())
+        drift = _hold_drift(xy, mover, cut)
         check("motion_timing", edge is not None and abs(edge-cut) <= max(1.5, .025*frames) and drift <= .025,
               {"frame": edge, "holdDrift": round(drift, 4)}, {"handoffFrame": round(cut, 2), "maxHoldDrift": .025})
 
@@ -1842,10 +1868,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("crossing"):
         _crossing(paired, wants["front"], check, wants["pair_boxes"])
     if wants.get("tracks"):
-        _tracks(paired, frames, fps, duration, wants, check, drift)
+        _tracks(paired, frames, fps, duration, wants, check, drift, report)
     if wants.get("paths"):
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
-        _paired_paths(wants, paired, frames, fps, duration, check, drift)
+        _paired_paths(wants, paired, frames, fps, duration, check, drift, report)
     if wants.get("collision"):
         hits = _collision(paired, frames, check)
         report["contactFrames"] = hits

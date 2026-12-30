@@ -218,10 +218,16 @@ In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Embe
 
 For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. For larger groups use the named sequence below.
 
-* For “then”, measure departure and arrival from the first and last positions using a 1% threshold along the requested axis. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip.
+Each directional actor also uses the [single subject step limit](#single-subject-travel), with the average step based on that actor's requested movement interval. A jump above the limit fails the actor's direction check and contributes no shared advance. This applies when the other actor follows a percentage path too. The report records the limits, largest steps, backward excursions and frame numbers under `pairTravel`, keyed by actor number in prompt order.
+
+* For “then”, measure departure and arrival from the first and last positions using a 1% threshold along the requested axis. The first subject must finish before or at the second departure. Both times must fall within 1.5 frames or 2.5% of the clip, whichever is larger, of the requested boundary. Without a timestamp the expected boundary is halfway through the clip. Each waiting actor must remain within 0.025 of its stationary endpoint in normalized two-dimensional coordinates. The verifier compensates for horizontal camera travel before measuring this distance (`holdDrift`).
 * For “while”, count only new forward progress by both subjects in the same frame. Sum the smaller advance each frame and require at least 8% along the requested axes.
 
 In a two-second 24 fps procedural clip with a requested 0.6-second handoff, both measured boundaries landed at frame 15 against a target of 14.4. In a separate 720p studio clip with simultaneous travel, the concurrent advance measured 68.1% of frame width. Both tracks were visible for all 48 frames in each render. The regression tests also rescore unchanged files against incorrect directions and timings.
+
+Six independent two-second H.264 fixtures at 256×144 and 24 fps tested a red ball and green cube. Smooth simultaneous travel measured 57.1% shared progress. A synchronized jump of about 60% at frame 24 earned zero shared progress and failed both directions. A cube jumping 30.47% alongside a ball following a percentage path failed its direction check even with 28.9% shared progress. A clean handoff passed. Moving either waiting actor vertically by 12 pixels and back left the horizontal handoff frames unchanged but failed timing with 0.0833 drift. The earlier checks accepted all four altered clips.
+
+These bounds allow tracking noise and short pauses. For a very short movement interval, three times the average step can cover an entire move. The checks cannot reliably distinguish a cut from fast motion in that case.
 
 ## Returning subjects
 

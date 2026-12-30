@@ -1024,6 +1024,49 @@ def test_single_travel_checks_intermediate_frames(tmp_path, mode, pan):
         assert continuity["backtrack"] < .01 and continuity["largestStep"] < .03
 
 
+@pytest.mark.parametrize("mode", ["parallel", "jump", "mixed", "handoff", "early", "late"])
+def test_pair_requires_continuous_travel_and_stationary_holds(tmp_path, mode):
+    y, x = np.indices((144, 256))
+    frames = []
+    sequential = mode in ("handoff", "early", "late")
+    for i in range(48):
+        a = min(i/24, 1) if sequential else i/48
+        b = max(i/24-1, 0) if sequential else i/48
+        if mode == "jump":
+            a = b = int(i >= 24)
+        if mode == "mixed":
+            b = .5*b + .5*int(i >= 24)
+        # Move a waiting actor sideways and back without changing its
+        # measured start or end along the requested axis.
+        ay = 36 + (12 if mode == "late" and 32 <= i < 40 else 0)
+        by = 108 - (12 if mode == "early" and 8 <= i < 16 else 0)
+        frame = np.zeros((144, 256, 3), dtype=np.uint8)
+        frame[(x-round(51+154*a))**2 + (y-ay)**2 < 13**2] = (230, 10, 10)
+        frame[(abs(x-round(205-154*b)) < 12) & (abs(y-by) < 12)] = (10, 230, 10)
+        frames.append(frame)
+    first = "A red ball moves right"
+    if mode == "mixed":
+        first = "A red ball moves from (20%, 25%) to (80%, 25%)"
+    prompt = first + (", then " if sequential else " while ") + "a green cube moves left."
+    report = _verify_landscape(tmp_path, np.stack(frames), prompt)
+    checks = report["checks"]
+    assert checks["two_subjects"]["status"] == "pass", report
+    if mode in ("parallel", "handoff"):
+        assert report["status"] == "pass", report
+    elif mode == "mixed":
+        assert checks["waypoints_1"]["status"] == "pass", report
+        assert checks["direction_2"]["status"] == "fail", report
+    elif mode == "jump":
+        assert all(t["stepFrame"] == 24 and t["largestStep"] > .55 for t in report["pairTravel"].values())
+        for key in ("direction_1", "direction_2", "motion_timing"):
+            assert checks[key]["status"] == "fail", report
+    else:
+        waiting = "2" if mode == "early" else "1"
+        assert report["pairTravel"][waiting]["holdDrift"] > .07
+        assert checks["direction_1"]["status"] == checks["direction_2"]["status"] == "pass"
+        assert checks["motion_timing"]["status"] == "fail", report
+
+
 def test_flat_background_cannot_establish_camera_pan():
     from src.analysis.skyline import pan_offset
 
