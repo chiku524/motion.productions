@@ -172,13 +172,23 @@ Removing the ball from one frame of the 16-pixel horizontal test yielded 47 dete
 
 ### Crossing two broad stripes
 
-A single ball or axis-aligned box can travel along one stripe and cross another of the same hue. The verifier looks for one contiguous horizontal stripe and one vertical stripe. Each must span more than 6% and at most 25% of its axis, with at least 85% matching pixels in each row or column. The combined hue mask must cover at most 35% of the image.
+A single ball or axis-aligned box can travel along one stripe and cross another of the same hue. The verifier looks for one contiguous horizontal stripe and one vertical stripe. Each must span more than 6% and at most 25% of its axis, with at least 85% matching pixels in each row or column. The combined hue mask must cover at most 45% of the image.
 
 Outside both stripes, the verifier fits a circle to the visible boundary and a rectangle to the visible bounds. It compares the intersection over union of each candidate with the exposed pixels. The better fit must lead by at least eight percentage points and reach 85% for a circle or 90% for a box. A narrow exposed arc can still locate a disk. For a box, the estimated center can shift when one face disappears into a stripe.
 
-At least 100 matching pixels and 18% of the estimated area must remain exposed. The center must match and gaps anywhere inside the candidate must occupy at most 5% of its area. The verifier cannot determine what is hidden behind matching pixels. Rotated boxes, diagonal bands and repeated grids need separate checks.
+At least 100 matching pixels and 18% of the estimated area must remain exposed. The center must match and gaps anywhere inside the candidate must occupy at most 5% of its area. The verifier cannot determine what is hidden behind matching pixels. Rotated boxes and diagonal bands need separate checks.
 
 In independent two-second H.264 fixtures at 24 fps, a Harbor Blue subject moved right or down by about 55% of the corresponding dimension. Both shapes passed all 48 frames with 16- and 20-pixel stripes at 256×144 and 144×256. With 24-pixel stripes both boxes passed, but the balls were only detected in 40 frames each. Scaling the 16-pixel case to 80-pixel stripes at 1280×720 and 720×1280 yielded four passes. All 16 swapped-shape requests failed. Removing the ball for one frame at 256×144 yielded 47 detections and adding a second ball yielded zero.
+
+### Repeated grids
+
+For an axis-aligned grid matching the subject hue, the verifier can exclude up to eight stripes per axis from the circle and rectangle fits. The stripes together must occupy more than 6% and at most 25% of each axis. Adjacent stripes must leave at least four sampled pixels between them. The same coverage, boundary and center checks used for [two stripes](#crossing-two-broad-stripes) still apply.
+
+A few stray pixels across a grid line can extend the estimated rectangle by the full width of the line. For each axis the verifier locates the first and last rows or columns with at least a quarter of the peak number of exposed matching pixels. It uses those bounds only if they retain at least 99% of the exposed pixels. Both shape scores still include all exposed pixels.
+
+Independent two-second H.264 fixtures at 24 fps moved a Harbor Blue ball or cube through three horizontal and four vertical stripes, then transposed the scene for downward motion. Tests used 6-, 8- and 10-pixel stripes at 256×144 and 40-pixel stripes at 1280×720. Before this change, all 16 clips yielded zero detections. Afterward all 16 passed with 48 detections each. Shifting the grid by 12 horizontal and 8 vertical pixels at the smaller scale and proportionally at the larger scale gave another 16 passes. All 32 swapped-shape requests failed. In a separate 8-pixel grid fixture, removing the ball for one frame yielded 47 detections and adding a second ball yielded zero.
+
+The estimated center can move as a box edge enters a stripe. Measured travel for the same box ranged from 53.5% to 55.5% of the travel axis across the two layouts. Exact positions behind a stripe remain uncertain. Denser grids, angled lines and heavily obscured subjects need further work.
 
 ### Thin curves and diagonals
 

@@ -36,6 +36,7 @@ def test_weakest_window_matches_direct_scan():
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False):
     frames = []
+    vertical = texture in ("vertical_cross", "vertical_grid")
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
@@ -44,6 +45,9 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture in ("grid", "vertical_grid"):
+                half = 5 if texture == "vertical_grid" else 4
+                frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
             elif texture in ("cross", "vertical_cross"):
                 half = 10 if texture == "vertical_cross" else 8
                 frame[72-half:72+half] = (12, 12, 225)
@@ -55,7 +59,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
-            radius = 24 if texture in ("cross", "vertical_cross") else 15
+            radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid") else 15
             mask = np.maximum(abs(dx), abs(dy)) < radius if box else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
                 frame[mask] = (12, 12, 225)
@@ -81,7 +85,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
         elif not (missing and i == 20):
             cy = 40 + 68 * (1 - abs(i % 24 - 12) / 12) ** 2
             frame[(x - (25 + 4 * i)) ** 2 + (y - cy) ** 2 < 16 ** 2] = (240, 14, 14)
-        frames.append(frame.transpose(1, 0, 2) if texture == "vertical_cross" else frame)
+        frames.append(frame.transpose(1, 0, 2) if vertical else frame)
     pcm = np.zeros(48000)
     for i, start in enumerate([12000, 36000]):
         amp = [12000, 5000][1 - i if reverse else i]
@@ -89,7 +93,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
     audio = path.with_suffix(".pcm")
     audio.write_bytes(pcm.astype("<i2").tobytes())
     args = [imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-f", "rawvideo",
-            "-s", "144x256" if texture == "vertical_cross" else "256x144",
+            "-s", "144x256" if vertical else "256x144",
             "-pix_fmt", "rgb24", "-framerate", "24", "-i", "-",
             "-f", "s16le", "-ar", "24000", "-ac", "1", "-i", str(audio), "-c:v", "libx264",
             "-pix_fmt", "yuv420p", "-c:a", "aac"]
@@ -412,7 +416,7 @@ def test_component_merges_split_runs_and_bounds_fragmentation():
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross", "grid"])
 def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
     path = encode(tmp_path / "texture.mp4", texture=texture, box=box)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
@@ -425,7 +429,7 @@ def test_exact_hue_texture_preserves_motion_and_shape(tmp_path, box, texture):
 
 
 @pytest.mark.parametrize("options,visible", [({"missing": True}, 47), ({"partner": True}, 0)])
-@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross"])
+@pytest.mark.parametrize("texture", ["flecks", "bands", "curves", "broad", "cross", "grid"])
 def test_texture_cannot_replace_missing_or_ambiguous_subject(tmp_path, options, visible, texture):
     path = encode(tmp_path / "control.mp4", texture=texture, **options)
     checks = verify_output(path, "A blue ball moves right.", 2)["checks"]
@@ -457,6 +461,16 @@ def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
         assert _single_subject(frame, hue, box=True) is None
 
 
+@pytest.mark.parametrize("box", [False, True])
+def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
+    path = encode(tmp_path / "grid.mp4", texture="vertical_grid", box=box)
+    shape, wrong = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves down. Fixed camera."
+    result = verify_output(path, prompt, 2)
+    assert result["status"] == "pass", result
+    assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
+
+
 def test_vertical_cross_keeps_partly_hidden_arc(tmp_path):
     path = encode(tmp_path / "vertical.mp4", texture="vertical_cross")
     result = verify_output(path, "A blue ball moves down. Fixed camera.", 2)
@@ -485,6 +499,23 @@ def test_crossed_bands_require_visible_shape_and_filled_center(box):
         else:
             assert point is None
         assert _single_subject(frame, hue, box=not box) is None
+
+
+def test_grid_fit_rejects_hidden_center_and_dense_patterns():
+    from src.analysis.verification import _crossed_bands
+
+    y, x = np.indices((144, 256))
+    lines = abs(y % 48 - 23.5) < 4
+    grid = lines | (abs(x % 64 - 31.5) < 4)
+    disk = (x-128)**2 + (y-72)**2 < 24**2
+    gap = (grid | disk) & ~((abs(x-128) < 6) & (abs(y-72) < 6))
+    dense = lines | (x % 24 < 3) | disk
+    narrow_gap = grid | ((x >= 38) & (x < 41)) | disk
+    frame = np.zeros((144, 256, 3), dtype=np.int16)
+    assert _crossed_bands(frame, *np.nonzero(grid | disk)[::-1], False)
+    for pattern in (grid, gap, dense, narrow_gap):
+        for box in (False, True):
+            assert _crossed_bands(frame, *np.nonzero(pattern)[::-1], box) is None
 
 
 def test_intersecting_bands_alone_never_create_a_subject():

@@ -634,20 +634,34 @@ def _strip_texture(frame, x, y):
 
 
 def _crossed_bands(frame, x, y, box):
-    """Compare box and circle fits on pixels outside two perpendicular stripes."""
+    """Compare box and circle fits on pixels outside perpendicular stripes or a grid."""
     h, w = frame.shape[:2]
     rows = np.bincount(y, minlength=h) >= .85*w
     cols = np.bincount(x, minlength=w) >= .85*h
     for axis in (rows, cols):
-        band = np.flatnonzero(axis)
-        if not .06*len(axis) < len(band) <= .25*len(axis) or np.any(np.diff(band) != 1):
+        if not .06 < axis.mean() <= .25:
+            return None
+        # Exclude high-frequency textures and require a visible gap
+        # between each pair of stripes.
+        edges = np.flatnonzero(np.diff(np.r_[False, axis, False]))
+        if len(edges) > 16 or np.any(np.diff(edges)[1::2] < 4):
             return None
     exposed = ~(rows[y] | cols[x])
     if exposed.sum() < 100:
         return None
     u, v = x[exposed], y[exposed]
-    left, top = int(u.min()), int(v.min())
-    width, height = int(np.ptp(u))+1, int(np.ptp(v))+1
+    # A few compression artifacts just across a stripe can extend the
+    # rectangle by the stripe's entire width. Trim sparse edges for the
+    # box estimate only. Both scores still count every exposed pixel.
+    def extent(coords):
+        counts = np.bincount(coords)
+        start, end = np.flatnonzero(counts >= .25*counts.max())[[0, -1]]
+        if counts[start:end+1].sum() < .99*len(coords):
+            start, end = coords.min(), coords.max()
+        return int(start), int(end-start+1)
+
+    left, width = extent(u)
+    top, height = extent(v)
     # One arc can be hidden entirely, leaving a narrow circular segment.
     # Constrain the exposed aspect ratio only for a rectangular candidate.
     if min(width, height) < 16 or (box and not .5 <= width/height <= 2):
@@ -817,7 +831,11 @@ def _subject_patch(frame, pixels, *, box=False):
             return point
     elif coverage >= .06:
         if coverage <= .35:
-            point = _band_subject(frame, x, y, box) or _crossed_bands(frame, x, y, box)
+            point = _band_subject(frame, x, y, box)
+            if point:
+                return point
+        if coverage <= .45:
+            point = _crossed_bands(frame, x, y, box)
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)
