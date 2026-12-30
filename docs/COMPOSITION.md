@@ -37,7 +37,15 @@ Use up to 12 consecutive named sound.L1 cells. Each change must select a differe
 
 > Sound named Glass Chime, then at 0.6s sound named Copper Tone, then at 1.5s sound named Glass Chime.
 
-Video AI displays each requested start time, including the return. The production planner warns and leaves the sequence unlocked if any cue is ambiguous or unresolved. Allow at least four frames per sound for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes). Crossfades and simultaneous layers remain outside this grammar.
+Video AI displays each requested start time, including the return. The production planner warns and leaves the sequence unlocked if any cue is ambiguous or unresolved. Allow at least four frames per sound for [independent verification](OUTPUT_VERIFICATION.md#timed-sound-changes).
+
+## Simultaneous stereo sounds
+
+> Left channel: sound named Glass Chime, right channel: sound named Copper Tone. A red ball moves right while a blue cube moves left.
+
+Use the left channel first, followed by a comma and the right channel. Choose two distinct named sound.L1 cells available in your registry. Both start at zero and play for the whole clip. The Python renderer synthesizes each channel separately and muxes them as stereo AAC. Video AI shows the channel assignments. The example names come from local test mappings.
+
+This syntax supports one cell per channel. Crossfades, timed stereo changes and mixing several named cells on one channel remain open.
 
 ## Percentage paths
 

@@ -217,18 +217,29 @@ class _FileLock:
         while True:
             try:
                 self._fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(self._fd, str(os.getpid()).encode())
-                return self
+            except PermissionError:
+                # Windows can deny exclusive creation while another writer's
+                # deleted lock still has an open handle. Never break that lock.
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
             except FileExistsError:
                 try:
                     if time.time() - self.path.stat().st_mtime > self.stale:
                         os.unlink(self.path)
                         continue
                 except OSError:
-                    continue
+                    pass
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"lock timeout: {self.path}")
                 time.sleep(0.05)
+            else:
+                try:
+                    os.write(self._fd, str(os.getpid()).encode())
+                except OSError:
+                    self.__exit__()
+                    raise
+                return self
 
     def __exit__(self, *exc):
         try:

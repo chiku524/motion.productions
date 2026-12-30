@@ -15,6 +15,7 @@ from src.knowledge.static_registry import save_static_registry
 KEY = "s2.08-4-0-1-0"
 SECOND = {"domain": "sound", "name": "Copper Tone", "key": "s2.06-3-0-1-0"}
 CUES = "Sound named Glass Chime, then at 1.25 seconds sound named Copper Tone."
+STEREO = "Left channel: sound named Glass Chime, right channel: sound named Copper Tone."
 ROWS = {
     "color": {"key": "c434", "name": "Deep Ocean Blue", "r": 14, "g": 70, "b": 121},
     "sound": {"key": KEY, "name": "Glass Chime"},
@@ -219,6 +220,49 @@ def test_two_sound_cells_have_independent_timing(config, tmp_path, fps):
     assert all(wrong["checks"][f"sound_phase_{i}"]["status"] == "fail" for i in (1, 2))
     for invalid in (altered[:1], altered + altered[:1]):
         assert verify_output(path, prompt, 3, bindings=invalid)["status"] == "unsupported"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [24, 30])
+def test_stereo_registry_layers_are_simultaneous(config, tmp_path, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = STEREO + " A red ball moves right while a blue cube moves left."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 1, seed=42)
+    sounds = [b for b in shot.preview()["bindings"] if b["domain"] == "sound"]
+    assert [b["channel"] for b in sounds] == ["left", "right"]
+    path = generate_full_video(prompt, 1, generator=gen, config=config, output_path=tmp_path / "stereo.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    altered = [dict(b, channel="right") for b in reversed(sounds)]
+    assert verify_output(path, prompt, 1, bindings=altered)["status"] == "pass"
+    wrong = STEREO.replace("Glass Chime", "TEMP").replace("Copper Tone", "Glass Chime").replace("TEMP", "Copper Tone")
+    checks = verify_output(path, wrong, 1, bindings=sounds)["checks"]
+    assert all(checks[k]["status"] == "fail" for k in ("sound_left", "sound_right", "sound_overlap"))
+    for name, audio_filter in [("mono", "pan=mono|c0=c0"),
+                               ("offset", "aeval='val(0)*gt(t,0.32)|val(1)*lt(t,0.68)',pan=stereo|c0=c0|c1=c1")]:
+        changed = tmp_path / (name + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", audio_filter,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, STEREO, 1, bindings=sounds)["checks"]
+        assert checks["sound_overlap"]["status"] == "fail", checks
+        if name == "offset":
+            assert checks["sound_left"]["status"] == checks["sound_right"]["status"] == "pass", checks
+
+
+def test_invalid_stereo_has_no_partial_lock(config):
+    config.pop("api_base")
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    for name in ("Glass Chime", "Unknown"):
+        shot = plan.compile_scene_plan(STEREO.replace("Copper Tone", name), 2, config=config, seed=42)
+        assert not any(b["domain"] == "sound" for b in shot.bindings)
+        assert any("distinct sound.L1" in warning for warning in shot.warnings)
 
 
 def test_sound_sequence_limit_has_no_partial_bindings(config):

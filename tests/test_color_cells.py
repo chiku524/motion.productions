@@ -95,6 +95,25 @@ def test_two_stores_merge_instead_of_overwrite(tmp_path):
     assert a.tier_of(4) == "observed"
 
 
+def test_lock_retries_transient_creation_denial(tmp_path, monkeypatch):
+    path = tmp_path / "store.lock"
+    real_open = cc.os.open
+    calls = []
+
+    def denied_once(name, flags):
+        calls.append(name)
+        if len(calls) == 1:
+            raise PermissionError(name)
+        return real_open(name, flags)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cc.os, "open", denied_once)
+        with cc._FileLock(path):
+            assert path.exists()
+        assert len(calls) == 2
+    assert not path.exists()
+
+
 def test_concurrent_saves_lose_nothing(tmp_path):
     stores = [cc.ColorCellStore(tmp_path) for _ in range(6)]
 

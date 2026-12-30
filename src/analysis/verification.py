@@ -157,13 +157,18 @@ def _requirements(prompt, bindings):
         # A returning label can have multiple bindings. Only accept a
         # consistent recipe and never infer order or timing from the plan.
         cells = [aliases[label][0] for label in labels]
-        if (len(cues) == cue_count and all(changes)
+        left = re.search(r"\bleft channel\s*:\s*$", text[:cues[0].start()]) if len(cues) == 2 else None
+        stereo = left and re.fullmatch(r"\s*,\s*right channel\s*:\s*", text[cues[0].end():cues[1].start()])
+        if (len(cues) == cue_count and (stereo or all(changes))
                 and all(len(aliases[k]) <= labels.count(k) and all(v == aliases[k][0] for v in aliases[k])
                         for k in set(labels))
                 and all(a != b for a, b in zip(cells, cells[1:]))):
-            wants["sound_cells"] = cells
-            wants["sound_times"] = [float(m[1]) for m in changes]
-            text = text[:cues[0].start()] + " " + text[cues[-1].end():]
+            if stereo:
+                wants["stereo"] = dict(zip(("left", "right"), cells))
+            else:
+                wants["sound_cells"] = cells
+                wants["sound_times"] = [float(m[1]) for m in changes]
+            text = text[:left.start() if stereo else cues[0].start()] + " " + text[cues[-1].end():]
         else:
             unsupported.append("sound_sequence")
     elif take(r"sound named|sound of|audio of"):
@@ -869,17 +874,19 @@ def _collision(paired, frames, check):
     return [i]
 
 
-def _audio(path):
+def _audio(path, *, stereo=False):
     # Preserve any initial audio offset. Never infer silence from a missing stream.
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
                "-i", str(path), "-map", "0:a:0", "-t", str(MAX_SECONDS + 1),
-               "-af", f"aresample={RATE}:first_pts=0", "-ac", "1", "-f", "s16le", "-"]
+               "-af", f"aresample={RATE}:first_pts=0", "-ac", "2" if stereo else "1", "-f", "s16le", "-"]
     decoded = subprocess.run(command, capture_output=True, timeout=30, check=True)
     samples = np.frombuffer(decoded.stdout, dtype="<i2").astype(float)
+    if stereo:
+        samples = samples.reshape(-1, 2)
     if len(samples) < RATE // 100:
         raise ValueError("no audio samples")
     block = RATE // 100
-    blocks = samples[:len(samples) // block * block].reshape(-1, block)
+    blocks = samples[:len(samples) // block * block].reshape(-1, block * (2 if stereo else 1))
     power = (blocks ** 2).mean(axis=1)
     active = np.flatnonzero(power > max(100**2, power.max() * .01))
     events = np.split(active, np.flatnonzero(np.diff(active) > 5) + 1) if active.size else []
@@ -958,6 +965,21 @@ def _sound_sequence(measured, fps, wants, check):
         cut = edges[i]
         check(key, low >= cut - 1 and high <= cut + 1,
               [low, high], {"frame": cut, "tolerance": 1})
+
+
+def _stereo_cells(samples, fps, frames, cells, check):
+    """Score channel assignment and simultaneous five-bin matches on decoded PCM."""
+    joint = np.ones(frames, dtype=bool)
+    for i, side in enumerate(("left", "right")):
+        bins = _measured_bins(samples[:, i], fps, frames)
+        matches = (bins == [cells[side][key] for key in SOUND_V2_FIELDS]).all(axis=1)
+        _, hits, length = _weakest_window(matches, fps, frames)
+        check("sound_" + side, hits / length > .5, round(hits / length, 3),
+              "all five bins in > 50% of each window on this channel")
+        joint &= matches
+    start, hits, length = _weakest_window(joint, fps, frames)
+    check("sound_overlap", hits / length > .5, {"startFrame": start, "matches": hits, "frames": length},
+          "both requested cells in the same frames in > 50% of each window")
 
 
 def _acoustics(samples, fps, frames, bins, check):
@@ -1130,7 +1152,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                   len(hits) if visible else None, count or "at least one")
             report["contactFrames"] = hits[:12]
     try:
-        samples, onsets, energies = _audio(path)
+        samples, onsets, energies = _audio(path, stereo="stereo" in wants)
     except (ValueError, OSError, subprocess.SubprocessError):
         check("audio_decode", False)
         return finish()
@@ -1143,6 +1165,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _acoustics(samples, fps, frames, wants["acoustics"], check)
     if "sound_cells" in wants:
         _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
+    if "stereo" in wants:
+        _stereo_cells(samples, fps, frames, wants["stereo"], check)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
         check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),

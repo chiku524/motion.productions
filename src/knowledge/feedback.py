@@ -151,6 +151,9 @@ def _targets(prompt, plan, report):
     if failed & {"sound_cell", "sound_window"}:
         bins = wants["acoustics"]
         yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
+    for side, bins in wants.get("stereo", {}).items():
+        if "sound_" + side in failed:
+            yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))
     for i, bins in enumerate(wants.get("sound_cells", [])):
         if f"sound_phase_{i+1}" in failed:
             yield "sound", str(K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS)))

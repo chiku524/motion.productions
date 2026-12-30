@@ -217,7 +217,7 @@
         $("camera").textContent = "Camera · " + plan.camera.motion + " · " + plan.camera.steadiness;
         const cues = plan.audio.events.map(e => e.kind + " at " + Number(e.t_sec).toFixed(2) + " s");
         const timedSounds = plan.bindings.filter(b => b.domain === "sound" && Number.isFinite(b.startSeconds))
-          .map(b => (b.text || b.name) + " at " + b.startSeconds.toFixed(2) + " s");
+          .map(b => (b.text || b.name) + (b.channel ? " (" + b.channel + ")" : " at " + b.startSeconds.toFixed(2) + " s"));
         const sounds = timedSounds.length ? timedSounds : plan.audio.sounds;
         $("sound").textContent = ["Audio", plan.audio.presence, ...sounds, ...cues].join(" · ");
         $("bindings").textContent = plan.bindings.map(b =>

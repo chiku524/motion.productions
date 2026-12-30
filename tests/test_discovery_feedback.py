@@ -170,6 +170,18 @@ def test_only_failed_phase_retries_its_cell():
     assert (row["role"], row["target"]) == ("sound", "43")
 
 
+def test_stereo_retries_only_the_failed_channel():
+    bindings = [{"domain": "sound", "text": name,
+                 "recipe": keyspace.sound_v2_cell_summary(keyspace.sound_v2_ordinal_to_key(ordinal))}
+                for name, ordinal in [("Private Tone", 2015), ("Secret Bell", 43)]]
+    prompt = "Left channel: sound named Private Tone, right channel: sound named Secret Bell."
+    record(prompt, "sound_overlap", bindings, duration=2)
+    assert not feedback.priorities()
+    record(prompt, "sound_right", bindings, duration=2)
+    row, = feedback.priorities()
+    assert (row["role"], row["target"]) == ("sound", "43")
+
+
 def test_returning_sound_failure_queues_only_the_returned_cell():
     labels = [("First", 2015), ("Second", 43), ("First", 2015)]
     bindings = [{"domain": "sound", "text": name,

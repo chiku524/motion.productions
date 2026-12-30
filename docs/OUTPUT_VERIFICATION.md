@@ -169,6 +169,12 @@ The verifier splits decoded audio at rounded sample offsets for each video frame
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
+## Stereo sound verification
+
+The verifier reads [channel assignments](COMPOSITION.md#simultaneous-stereo-sounds) from the original prompt. Registry bindings supply only the five acoustic bins. Decoding at 44.1 kHz preserves the left and right samples. The `sound_left` and `sound_right` checks each require a majority of matching frames in every window. The `sound_overlap` check requires both channels to match in the **same frames** for a majority of each window. Two distinct cells are required, so duplicating one mono signal cannot pass.
+
+A two-second 24 fps H.264/AAC clip with Glass Chime on the left and Copper Tone on the right matched both cells in all 48 frames. Muting the first 0.32 seconds on the left and the last 0.32 seconds on the right each second kept both channel scores at 66.7%. Only 8 of 24 frames matched together in the weakest window, correctly failing overlap. Tests at 24 and 30 fps also reject swapped assignments and a mono downmix. These measurements do not establish perceptual separation or identify individual sources within a mixed channel.
+
 ## Timed sound changes
 
 For [two to twelve consecutive sounds](COMPOSITION.md#independent-sound-and-motion-timing), the verifier reads the order and requested times from the brief. It uses bindings only for acoustic bins. Each phase needs at least four frames and a majority of joint matches in each roughly one-second window. A repeated name must resolve consistently.

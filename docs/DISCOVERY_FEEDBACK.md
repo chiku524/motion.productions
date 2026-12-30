@@ -1,5 +1,7 @@
 # Discovery priorities from delivered clips
 
+The local color cell store retries temporary permission errors when creating its exclusive lock, up to the existing 15-second deadline. A Windows regression run exposed a failed concurrent writer. The six-writer test requires all 300 verified colors and six failed attempts to survive, and a separate test simulates a transient denial during lock creation.
+
 The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer later discovery. In the free Compose profile the Python containers share a small SQLite database at `/app/knowledge/feedback/priorities.sqlite3`. It stays on the desktop. There is no D1 migration, new Worker endpoint or unbudgeted cloud task. Set `DISCOVERY_FEEDBACK_DIR=` to disable the feature. Without the variable, standalone scripts leave scheduling unchanged.
 
 | Worker | Use of feedback | Independent outcome |
@@ -32,6 +34,8 @@ A failed starfield check schedules two independent tests within the existing des
 For successive named sounds, each failed phase targets its own cell in the existing survey queue. A later return to a cell retains that identity. Duplicate failures for the same cell in one delivery share one priority. A timing failure alone schedules no cell retry. A single-cell survey cannot demonstrate that the mixer changed sounds at the requested time.
 
 The synthesizer and discovery extractor use rounded sample boundaries per frame. At 44.1 kHz and 24 fps the frame lengths vary between 1,837 and 1,838 samples. The survey distributes leftover frames among targets in order. In a one-second WAV with five targets and seed 42 the targets received 5, 5, 5, 5 and 4 frames. All 24 contained signal and 22 matched their intended cells. A decoded survey hit still needs a later production delivery to evaluate continuity after mixing and AAC encoding.
+
+For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a failed left or right check prioritizes the corresponding registry cell. An overlap failure alone gives no evidence about which individual cell needs work and creates no survey target.
 
 ## Percentage path probes
 
