@@ -1443,7 +1443,7 @@ def _audio(path, *, channels=1):
 
 def _measured_bins(samples, fps, frames):
     if samples.ndim == 2:
-        samples = samples.mean(axis=1)
+        return np.stack([_measured_bins(channel, fps, frames) for channel in samples.T], axis=1)
     measured = []
     for i in range(frames):
         x = samples[round(i * RATE / fps):round((i + 1) * RATE / fps)]
@@ -1505,13 +1505,23 @@ def _sound_edges(frames, fps, wants, check):
     return edges
 
 
-def _sound_sequence(measured, fps, wants, check):
+def _channel_matches(measured, bins):
+    """Keep frame, channel and field axes separate until all five fields match."""
+    if measured.ndim == 2:
+        measured = measured[:, None, :]
+    return measured == [bins[key] for key in SOUND_V2_FIELDS]
+
+
+def _sound_sequence(measured, fps, wants, check, report):
     edges = _sound_edges(len(measured), fps, wants, check)
     if edges is None:
         return
     masks = []
     for i, (bins, start, end) in enumerate(zip(wants["sound_cells"], edges, edges[1:])):
-        match = (measured == [bins[key] for key in SOUND_V2_FIELDS]).all(axis=1)
+        by_channel = _channel_matches(measured, bins).all(axis=2)
+        if by_channel.shape[1] > 1:
+            report.setdefault("soundChannelMatches", []).append(by_channel[start:end].sum(axis=0).tolist())
+        match = by_channel.any(axis=1)
         masks.append(match)
         _, hits, length = _weakest_window(match[start:end], fps, end - start)
         lowest = hits / length
@@ -1648,13 +1658,16 @@ def _mono_layers(path, samples, fps, frames, cells, check):
               + " in > 50% of every window")
 
 
-def _acoustics(samples, fps, frames, bins, check):
+def _acoustics(samples, fps, frames, bins, check, report):
     target = [bins[key] for key in SOUND_V2_FIELDS]
-    matches = _measured_bins(samples, fps, frames) == target
+    matches = _channel_matches(_measured_bins(samples, fps, frames), bins)
     for i, field in enumerate(SOUND_V2_FIELDS):
-        fraction = float(matches[:, i].mean())
+        fraction = float(matches[:, :, i].any(axis=1).mean())
         check("sound_" + field, fraction > .5, round(fraction, 3), {"bin": target[i], "fraction": "> 0.5"})
-    joint = matches.all(axis=1)
+    by_channel = matches.all(axis=2)
+    if by_channel.shape[1] > 1:
+        report["soundChannelMatches"] = [by_channel.sum(axis=0).tolist()]
+    joint = by_channel.any(axis=1)
     fraction = float(joint.mean())
     check("sound_cell", fraction > .5, round(fraction, 3), "all five bins in > 50% of frames")
     # Keep the whole-clip score for comparison, but expose local dropouts.
@@ -1913,7 +1926,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             report["contactFrames"] = hits[:12]
     try:
         channels = 1
-        if any(wants.get(k) for k in ("silence", "impacts", "quieter", "stereo")):
+        if any(wants.get(k) for k in ("silence", "impacts", "quieter", "stereo", "acoustics", "sound_cells")):
             try:
                 channels = _audio_channels(path)
             except FileNotFoundError:
@@ -1933,9 +1946,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         peak = max(abs(int(samples.min())), abs(int(samples.max())))
         check("silence", peak <= 1, peak, "peak <= 1 in every channel")
     if "acoustics" in wants:
-        _acoustics(samples, fps, frames, wants["acoustics"], check)
+        _acoustics(samples, fps, frames, wants["acoustics"], check, report)
     if "sound_cells" in wants:
-        _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check)
+        _sound_sequence(_measured_bins(samples, fps, frames), fps, wants, check, report)
     if "stereo" in wants:
         check("stereo_channels", channels == 2, channels, 2)
         if channels == 2:

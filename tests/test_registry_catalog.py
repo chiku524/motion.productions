@@ -586,6 +586,70 @@ def test_named_sound_must_survive_each_second(config, tmp_path, fps):
     assert result["status"] == "fail"
 
 
+def test_named_sound_fields_cannot_be_assembled_from_different_channels(monkeypatch):
+    from src.analysis import verification
+
+    target = dict(zip(verification.SOUND_V2_FIELDS, [8, 4, 0, 1, 0]))
+    # Each channel fails a different field throughout the clip.
+    measured = np.tile([[7, 4, 0, 1, 0], [8, 3, 0, 1, 0]], (48, 1, 1))
+    monkeypatch.setattr(verification, "_measured_bins", lambda *_: measured)
+    report, checks = {}, {}
+    verification._acoustics(None, 24, 48, target, lambda k, ok, *_: checks.update({k: ok}), report)
+    assert all(checks["sound_" + field] for field in target)
+    assert not checks["sound_cell"] and not checks["sound_window"]
+    assert report["soundChannelMatches"] == [[0, 0]]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("sequence", [False, True])
+@pytest.mark.parametrize("codec", ["aac", "alac"])
+def test_unassigned_sound_needs_all_bins_in_one_delivered_channel(config, tmp_path, sequence, codec):
+    from src.analysis.verification import _audio, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=24)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    prompt = CUES if sequence else "Sound named Glass Chime."
+    generator = ProceduralVideoGenerator(config=config)
+    shot = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "mono.mp4")
+    assert generator.last_verification["status"] == "pass"
+    original = _audio(path)[0][:88200]
+    rng = np.random.default_rng(42)
+    # An exact mono downmix can conceal loud noise in both speakers.
+    noise = rng.choice([-1, 1], size=len(original)) * np.minimum(15000, 32767-abs(original))
+    noisy = np.column_stack([original+noise, original-noise])
+    assert np.array_equal(noisy.mean(axis=1), original)
+    moved = np.zeros((len(original), 6))
+    cut = round(1.25*44100)
+    moved[:cut, 1], moved[cut:, 4] = original[:cut], original[cut:]
+    for name, pcm in [("opposite", np.column_stack([original, -original])), ("moved", moved), ("noisy", noisy)]:
+        out = tmp_path / (name + ".mp4")
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ar", "44100",
+                        "-ac", str(pcm.shape[1]), "-i", "-", "-map", "0:v", "-map", "1:a",
+                        "-c:v", "copy", "-c:a", codec, "-b:a", "384k", str(out)],
+                       input=pcm.astype("<i2").tobytes(), check=True)
+        report = verify_output(out, prompt, 2, bindings=shot.bindings)
+        checks = report["checks"]
+        if name == "noisy":
+            assert checks["sound_phase_1" if sequence else "sound_cell"]["status"] == "fail", report
+        else:
+            assert report["status"] == "pass", report
+            if sequence:
+                assert checks["sound_switch"]["observed"] == [30, 30]
+        assert report["audioChannels"] == pcm.shape[1]
+        counts = np.asarray(report["soundChannelMatches"])
+        assert counts.shape == (2 if sequence else 1, pcm.shape[1])
+        if name == "moved":
+            assert counts[:, 1].sum() >= 29 and counts[:, 4].sum() >= 17
+            assert not counts[:, [0, 2, 3, 5]].any()
+        elif name == "noisy":
+            assert not counts.any()
+
+
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("sequence", [False, True])
 def test_loss_straddling_sound_windows(config, tmp_path, sequence):

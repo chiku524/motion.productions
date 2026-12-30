@@ -377,9 +377,23 @@ The verifier splits decoded audio at rounded sample offsets for each video frame
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 
+### Named sounds without a channel assignment
+
+For a single named sound or a timed sequence with no channel specified, each frame needs all five acoustic bins together on at least one delivered channel to count as a match. The matching channel may change between frames. A frame counts once even when several channels match. The individual field scores can each pass on different channels while the joint check fails. The same joint matches feed the window and [switch checks](#timed-sound-changes).
+
+For multichannel clips, `soundChannelMatches` lists the number of complete matches per channel in decoded order, with one row per requested phase. A single continuous sound has one row. Explicit left and right requests retain [separate assignment checks](#stereo-sound-verification).
+
+Two-second H.264 fixtures at 24 fps used Glass Chime throughout or switched to Copper Tone at 1.25 seconds. AAC and ALAC produced the same results in all six cases per codec.
+
+* Opposite-polarity stereo retained 48 matches on each channel for Glass Chime. In the sequence each channel matched 30 frames followed by 18, with a unique switch at frame 30. The previous mono downmix lost both sounds.
+* In 5.1, the sound moved from the second decoded channel to the fifth at frame 30. Both clips passed with 30 and 18 matches on the respective channels.
+* Adding opposite noise to the stereo channels left the original PCM intact in their average before encoding. Neither delivered channel matched a single frame after decoding. Both clips failed.
+
+This checks for the presence of a requested cell in individual channels. It cannot establish perceptual audibility, compatibility with mono playback, speaker placement or the absence of unrelated audio on other channels.
+
 ## Silence and impacts across channels
 
-Opposite signals in two speakers can cancel when mixed to mono. A surround mix can also lose its low-frequency effects channel during conversion. For silence, impacts and explicit stereo requests, the verifier reads the channel count with ffprobe and preserves those channels when decoding the first audio stream. The report records `audioChannels`. A missing ffprobe or more than eight channels leaves these checks unsupported. Missing audio fails decoding. Alternate audio streams remain outside this check.
+Opposite signals in two speakers can cancel when mixed to mono. A surround mix can also lose its low-frequency effects channel during conversion. For silence, impacts, named sounds and explicit stereo requests, the verifier reads the channel count with ffprobe and preserves those channels when decoding the first audio stream. The report records `audioChannels`. A missing ffprobe or more than eight channels leaves these checks unsupported. Missing audio fails decoding. Alternate audio streams remain outside this check.
 
 Silence requires a peak of at most one signed 16-bit unit across all channels. A one-second H.264 test used a 120 Hz tone. The earlier mono check incorrectly accepted both the opposite-polarity stereo and surround examples below.
 
