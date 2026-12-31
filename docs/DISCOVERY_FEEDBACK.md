@@ -59,11 +59,11 @@ Before [gated tone calibration](OUTPUT_VERIFICATION.md#gated-tones-across-frame-
 
 ## Sound transition probes
 
-When decoded sound cells match on both sides of a missed switch, the balanced worker can test the transition in its existing two-second slot. For stereo, both channels and their overlap must pass in each adjacent phase. A missed switch on either channel queues the same ordered pair of phases. Failed cell checks still go to the sound survey.
+When decoded sound cells match on both sides of a missed switch, the balanced worker can test the transition in its existing two-second slot. For stereo, both channels and their overlap must pass in each adjacent phase. A missed switch on either channel identifies the same ordered pair of phases. Failed cell checks still go to the sound survey.
 
-Each transition target stores ordered cell IDs, a cut frame, any requested channel routing and the frame rate when it differs from 24 fps. For adjacent phases of lengths A and B at F frames per second, the worker rounds 2 × F × A / (A + B) to the nearest frame. It skips cuts leaving fewer than four frames on either side. The probe uses temporary names for each distinct cell, including a sound that continues on one channel while the other changes. A hit requires passing decoded evidence for both phases, the correct cut target and a measured switch within one frame for every changing channel. Stereo also requires two delivered channels and overlap in each phase.
+Each transition target stores ordered cell IDs, one or more cut frames, any requested channel routing and the frame rate when it differs from 24 fps. For adjacent phases of lengths A and B at F frames per second, the worker rounds 2 × F × A / (A + B) to the nearest frame. It skips cuts leaving fewer than four frames on either side. The probe uses temporary names for each distinct cell, including a sound that continues on one channel while the other changes. A hit requires passing decoded evidence for both phases, the correct cut target and a measured switch within one frame for every changing channel. Stereo also requires two delivered channels and overlap in each phase.
 
-In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each affected switch three frames late. The individual sounds still passed.
+Before grouping consecutive failures, in two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each affected switch three frames late. The individual sounds still passed.
 
 | Edited delivery | Requested frame | Measured frame | Measured frame in the isolated 48-frame probe |
 | --- | --- | --- | --- |
@@ -73,13 +73,25 @@ In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each aff
 
 The stereo phases lasted 18, 18 and 12 frames. The two probes preserved the 18:18 and 18:12 proportions and ran in separate slots at cycles 8 and 16. Each remained pending for delivery evaluation until the original unedited clip was rescored. These experiments test scheduling and decoding locally. They cannot establish whether the original timing issue recurs across a longer sequence.
 
+### Consecutive sound transitions
+
+The balanced worker groups consecutive eligible misses into one probe so the decoder sees the surrounding transitions, including returns to an earlier sound. It scales all boundaries in that run to the same two-second slot. If rounding leaves any phase shorter than four frames, it tries progressively shorter prefixes and schedules the remaining boundaries separately. It never joins failures across a successful switch. Existing two-phase targets keep their original format.
+
+A probe can contain up to twelve sound cues, including up to six stereo pairs. Only numeric cell IDs, cut frames, channel choices and the frame rate are needed. A hit requires every phase and each requested switch at its own target frame within the verifier's one-frame tolerance. For stereo, both channels and their overlap must pass in every phase. A channel held across a boundary needs no switch there.
+
+Three local 24 fps H.264/AAC deliveries used a returning mono sound, a stereo swap followed by a change on the left and a right–left–right handoff. Delaying audio by 125 ms moved the switches from frames 18 and 36 to 21 and 39. Each delivery produced one target. Each probe recovered both cuts exactly. Scoring the original files closed all three follow-ups as passes.
+
+At 60 fps, adding 100 ms shifted the mono and isolated switches from frames 45 and 90 to 51 and 96. The probes measured 45 and 90–91 for mono and 45 and 90 for the handoff. The edited stereo delivery also lost evidence for the right cell in phase two. It queued a cell retry and a separate overlap probe instead of attributing the failure to timing.
+
+In another 24 local probes we alternated cells 4356 and 3268 or switched cell 4356 between channels. At 24, 30 and 60 fps we tested three and six phases in all three layouts plus twelve phases in mono and isolated layouts. Twenty-two passed. At 60 fps the six-phase stereo mix missed the right cell and overlap in phase four, and the twelve-phase handoff failed isolation and the fifth switch. These tests use two-second synthetic audio. They cannot establish performance on longer original recordings or measure desktop demand.
+
 ## Single channel probes
 
 For a [one-sided soundtrack](COMPOSITION.md#sound-in-one-channel-only), a missing stereo layout or leakage into the quiet channel queues a balanced probe for each distinct requested cell and side. The routing failure suppresses individual sound retries for that delivery because the wrong speaker may have been measured. When adjacent phases pass but the change time fails, the worker retains the side while replaying those two cells.
 
 Local two-second probes passed for a right-only cell and a right-only switch at frame 30. Both required a silent left channel, the intended stereo layout and decoded cell matches. This tests the local renderer. The desktop delivery rate remains unmeasured.
 
-For [timed channel handoffs](OUTPUT_VERIFICATION.md#timed-channel-handoffs), a failed layout queues adjacent pairs. When leakage is localized, only pairs touching an affected phase are eligible. Each probe preserves both sides and the two cells, including a single cell moving between speakers. In a three-phase test with leakage confined to the last phase, only the second boundary entered the queue. The probe switched from left to right at frame 32 of 48 and passed.
+For [timed channel handoffs](OUTPUT_VERIFICATION.md#timed-channel-handoffs), a failed layout queues adjacent transitions, grouping consecutive misses. When leakage is localized, only pairs touching an affected phase are eligible. Each probe preserves both sides and the two cells, including a single cell moving between speakers. In a three-phase test with leakage confined to the last phase, only the second boundary entered the queue. The probe switched from left to right at frame 32 of 48 and passed.
 
 ## Joint audio probes
 

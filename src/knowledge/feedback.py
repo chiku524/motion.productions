@@ -16,7 +16,8 @@ logger = logging.getLogger(__name__)
 LIMIT = 256
 MAX_TRIES = 3
 TTL = 7 * 86400
-_MIX_NAMES = ("Amber Chime", "Copper Reed", "Silver Pipe", "Glass Bell")
+_MIX_NAMES = ("Amber Chime", "Copper Reed", "Silver Pipe", "Glass Bell", "Willow Flute", "Cedar Drum",
+              "Golden Horn", "Maple Harp", "Birch Whistle", "Bronze Gong", "Crystal Key", "Oak String")
 
 
 def _run(operation, default=None):
@@ -175,37 +176,70 @@ def _audio_target(fields, fps):
 
 
 def _switch_targets(wants, duration, checks, failed, fps=24):
-    """Isolate one missed boundary at a time, preserving adjacent phase proportions."""
+    """Keep consecutive missed transitions together when every phase fits."""
     stereo = wants.get("stereo")
     phases = stereo or wants.get("sound_cells", [])
     times = [0., *wants.get("sound_times", []), duration]
     if len(phases) < 2 or len(times) != len(phases)+1 or any(a >= b for a, b in zip(times, times[1:])):
         return
+    missed = []
     for i in range(1, len(phases)):
         before, after = phases[i-1:i+1]
         if stereo:
             sides = ("left", "right")
             switches = {f"sound_{s}_switch_{i}" for s in sides if before[s] != after[s]}
             required = {f"sound_{s}_{j}" for s in (*sides, "overlap") for j in (i, i+1)}
-            fields = {"stereo": [_sound_ordinal(p[s]) for p in (before, after) for s in sides]}
         else:
             switches = {"sound_switch" if len(phases) == 2 else f"sound_switch_{i}"}
             required = {f"sound_phase_{i}", f"sound_phase_{i+1}"}
-            fields = {"sequence": [_sound_ordinal(before), _sound_ordinal(after)]}
-            if "isolated" in wants:
-                fields = {"isolated": fields["sequence"], "side": wants["isolated"]}
         routing = False
         if "sound_sides" in wants:
-            fields["side"], fields["nextSide"] = wants["sound_sides"][i-1:i+1]
             peaks = checks.get("channel_isolation", {}).get("observed")
             routing = "stereo_channels" in failed or ("channel_isolation" in failed and (
                 not isinstance(peaks, list) or any(p is None or p > 1 for p in peaks[i-1:i+1])))
         if not routing and (not switches & failed or not all(
                 checks.get(k, {}).get("status") == "pass" for k in required)):
             continue
-        cut = round(2 * fps * (times[i]-times[i-1]) / (times[i+1]-times[i-1]))
-        if 4 <= cut <= 2*fps-4:
-            yield _audio_target({**fields, "cut": cut}, fps)
+        missed.append(i)
+
+    while missed:
+        start = missed[0]-1
+        end = start+1
+        for boundary in missed:
+            if boundary != end:
+                break
+            end += 1
+        # Scale the longest consecutive prefix that leaves at least four
+        # decoded frames per phase. Never bridge an unrelated boundary.
+        while end > start+1:
+            span = times[end]-times[start]
+            edges = [round(2*fps*(t-times[start])/span) for t in times[start:end+1]]
+            if all(b-a >= 4 for a, b in zip(edges, edges[1:])):
+                break
+            end -= 1
+        if end == start+1:
+            missed.pop(0)
+            continue
+
+        run = phases[start:end]
+        cuts = edges[1:-1]
+        fields = {"cut": cuts[0]} if len(cuts) == 1 else {"cuts": cuts}
+        if stereo:
+            fields["stereo"] = [_sound_ordinal(p[s]) for p in run for s in ("left", "right")]
+        elif "isolated" in wants:
+            fields["isolated"] = [_sound_ordinal(p) for p in run]
+            if "sound_sides" in wants:
+                routes = wants["sound_sides"][start:end]
+                if len(routes) == 2:
+                    fields.update(side=routes[0], nextSide=routes[1])
+                else:
+                    fields["sides"] = routes
+            else:
+                fields["side"] = wants["isolated"]
+        else:
+            fields["sequence"] = [_sound_ordinal(p) for p in run]
+        yield _audio_target(fields, fps)
+        del missed[:len(cuts)]
 
 
 def _targets(prompt, plan, report):
@@ -499,28 +533,35 @@ def _sound_names(ordinals):
     return dict(zip(dict.fromkeys(ordinals), _MIX_NAMES))
 
 
+def _audio_cuts(fields):
+    return [fields["cut"]] if "cut" in fields else fields.get("cuts", [])
+
+
 def _probe_prompt(fields):
     if "isolated" in fields or "stereo" in fields or "sequence" in fields:
         stereo = "stereo" in fields
         ids = fields["isolated" if "isolated" in fields else "stereo" if stereo else "sequence"]
-        if len(ids) != (2 if stereo else 1) * (2 if "cut" in fields else 1):
+        cuts = _audio_cuts(fields)
+        fps = fields.get("fps", 24)
+        edges = [0, *cuts, 2*fps]
+        if (len(ids) > 12 or len(ids) != (2 if stereo else 1) * (len(cuts)+1)
+                or any(b-a < 4 for a, b in zip(edges, edges[1:]))):
             raise ValueError("Invalid sound probe phase count")
         names = _sound_names(ids)
         cues = [f"sound named {names[o]}" for o in ids]
         if stereo:
             cues = [f"left channel: {left}, right channel: {right}" for left, right in zip(cues[::2], cues[1::2])]
         if "isolated" in fields:
-            if fields["side"] not in ("left", "right"):
-                raise ValueError("Invalid probe channel")
-            cues[0] = f"{fields['side']} channel only: {cues[0]}"
+            routes = fields.get("sides", [fields.get("side")]*len(cues))
             if "nextSide" in fields:
-                if fields["nextSide"] not in ("left", "right") or len(cues) != 2:
-                    raise ValueError("Invalid probe handoff")
-                cues[1] = f"{fields['nextSide']} channel only: {cues[1]}"
-        if len(cues) == 2:
-            seconds = fields["cut"] / fields.get("fps", 24)
-            return f"{cues[0]}, then at {seconds:.8f} seconds {cues[1]}. A solid blue frame. No motion."
-        return f"{cues[0]}. A solid blue frame. No motion."
+                routes = [fields["side"], fields["nextSide"]]
+            if len(routes) != len(cues) or any(s not in ("left", "right") for s in routes):
+                raise ValueError("Invalid probe channel")
+            for i, side in enumerate(routes):
+                if not i or side != routes[i-1]:
+                    cues[i] = f"{side} channel only: {cues[i]}"
+        changes = "".join(f", then at {cut/fps:.8f} seconds {cue}" for cut, cue in zip(cuts, cues[1:]))
+        return f"{cues[0]}{changes}. A solid blue frame. No motion."
     if "mono_mix" in fields:
         count = len(fields["mono_mix"])
         if count not in (2, 3):
@@ -616,26 +657,32 @@ def _probe_hit(fields, result):
         if result.get("fps") != fps or result.get("frames") != 2*fps:
             return False
         required = {"audio_duration", "video_frames"}
-        switches = set()
+        switches = {}
+        cuts = _audio_cuts(fields)
+        phases = range(1, len(cuts)+2)
         if "isolated" in fields:
             required.update(("stereo_channels", "channel_isolation"))
-        if "isolated" in fields and "cut" not in fields:
+        if "isolated" in fields and not cuts:
             required.update(("sound_cell", "sound_window"))
         elif "sequence" in fields or "isolated" in fields:
-            required.update(("sound_phase_1", "sound_phase_2"))
-            switches.add("sound_switch")
-        elif "stereo" in fields and "cut" in fields:
+            required.update(f"sound_phase_{i}" for i in phases)
+            for i, cut in enumerate(cuts, 1):
+                switches["sound_switch" if len(cuts) == 1 else f"sound_switch_{i}"] = cut
+        elif "stereo" in fields and cuts:
             required.add("stereo_channels")
-            required.update(f"sound_{s}_{i}" for s in ("left", "right", "overlap") for i in (1, 2))
-            pair = fields["stereo"]
-            switches.update(f"sound_{s}_switch_1" for i, s in enumerate(("left", "right")) if pair[i] != pair[i+2])
+            required.update(f"sound_{s}_{i}" for s in ("left", "right", "overlap") for i in phases)
+            ids = fields["stereo"]
+            for i, cut in enumerate(cuts, 1):
+                for j, side in enumerate(("left", "right")):
+                    if ids[2*i+j-2] != ids[2*i+j]:
+                        switches[f"sound_{side}_switch_{i}"] = cut
         elif "stereo" in fields:
             required.update(("stereo_channels", "sound_left", "sound_right", "sound_overlap"))
         else:
             required.update(("mono_channels", "sound_mix", "sound_band_coverage", "sound_tone_isolation"))
             required.update(f"sound_layer_{i+1}" for i in range(len(fields["mono_mix"])))
-        return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches)
-                and all(checks[k].get("expected", {}).get("frame") == fields["cut"] for k in switches))
+        return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
+                and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))
     surface = _SURFACE_CHECKS.intersection(fields)
     if surface:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"

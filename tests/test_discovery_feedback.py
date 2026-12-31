@@ -257,6 +257,43 @@ def test_switch_probe_decodes_only_the_two_adjacent_phases(monkeypatch, kind, fp
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("kind", ["sequence", "stereo", "isolated"])
+def test_adjacent_sound_failures_share_one_decoded_probe(monkeypatch, kind):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in [("Chime", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0"),
+                                  ("Ring", "s2.07-3-0-1-0")]]
+    a, b, c = [item["recipe"]["ordinal"] for item in bindings]
+    expected = {"cuts": [18, 36]}
+    if kind == "stereo":
+        prompt = ("Left channel: sound named Chime, right channel: sound named Reed, "
+                  "then at 0.75s left channel: sound named Reed, right channel: sound named Chime, "
+                  "then at 1.5s left channel: sound named Ring, right channel: sound named Chime.")
+        expected[kind] = [a, b, b, a, c, a]
+        passing = [f"sound_{s}_{i}" for s in ("left", "right", "overlap") for i in (1, 2, 3)]
+        failed = ["sound_right_switch_1", "sound_left_switch_2"]
+    elif kind == "isolated":
+        prompt = ("Right channel only: sound named Chime, then at 0.75s left channel only: sound named Chime, "
+                  "then at 1.5s right channel only: sound named Chime.")
+        expected.update(isolated=[a, a, a], sides=["right", "left", "right"])
+        passing, failed = [], ["channel_isolation"]
+    else:
+        prompt = "Sound named Chime, then at 0.75s sound named Reed, then at 1.5s sound named Chime."
+        expected[kind] = [a, b, a]
+        passing = [f"sound_phase_{i}" for i in (1, 2, 3)]
+        failed = ["sound_switch_1", "sound_switch_2"]
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    checks = {key: {"status": "pass"} for key in passing}
+    checks.update({key: {"status": "fail"} for key in failed})
+    feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+    row, = feedback.priorities()
+    assert json.loads(row["target"]) == expected
+    feedback.balanced_probe(8)
+    row, = feedback.priorities()
+    assert row["outcome"] == "hit" and row["attempts"] == 1
+
+
 def test_switch_probe_skips_short_or_unverified_phases():
     cells = [keyspace.sound_v2_cell_summary(key)["bins"] for key in ("s2.08-4-0-1-0", "s2.06-3-0-1-0")]
     wants = {"sound_cells": cells, "sound_times": [.1]}
@@ -265,6 +302,35 @@ def test_switch_probe_skips_short_or_unverified_phases():
     wants["sound_times"] = [1]
     checks["sound_phase_2"]["status"] = "unsupported"
     assert not list(feedback._switch_targets(wants, 2, checks, {"sound_switch"}))
+
+
+def test_probe_splits_short_runs_and_does_not_bridge_a_good_switch():
+    cells = [keyspace.sound_v2_cell_summary(key)["bins"] for key in ("s2.08-4-0-1-0", "s2.06-3-0-1-0")]
+    checks = {f"sound_phase_{i}": {"status": "pass"} for i in range(1, 5)}
+    wants = {"sound_cells": (cells*2)[:3], "sound_times": [1, 1.125]}
+    failed = {"sound_switch_1", "sound_switch_2"}
+    pairs = [json.loads(target) for _, target in feedback._switch_targets(wants, 2, checks, failed)]
+    assert pairs == [{"sequence": [4356, 3268], "cut": 43}, {"sequence": [3268, 4356], "cut": 6}]
+    wants.update(sound_cells=cells*2, sound_times=[.5, 1., 1.75])
+    failed = {"sound_switch_1", "sound_switch_3"}
+    pairs = [json.loads(target) for _, target in feedback._switch_targets(wants, 2, checks, failed)]
+    assert [pair["cut"] for pair in pairs] == [24, 36]
+
+
+def test_probe_requires_every_stereo_phase_and_each_changing_side():
+    fields = {"stereo": [1, 2, 2, 1, 3, 1], "cuts": [18, 36]}
+    keys = ["stereo_channels", "audio_duration", "video_frames"]
+    keys.extend(f"sound_{s}_{i}" for s in ("left", "right", "overlap") for i in (1, 2, 3))
+    checks = {key: {"status": "pass"} for key in keys}
+    for key, frame in (("sound_left_switch_1", 18), ("sound_right_switch_1", 18), ("sound_left_switch_2", 36)):
+        checks[key] = {"status": "pass", "expected": {"frame": frame}}
+    report = {"status": "pass", "checks": checks, "frames": 48, "fps": 24}
+    assert feedback._probe_hit(fields, report)
+    for missing in checks:
+        partial = {k: v for k, v in checks.items() if k != missing}
+        assert not feedback._probe_hit(fields, dict(report, checks=partial))
+    checks["sound_left_switch_2"]["expected"]["frame"] = 18
+    assert not feedback._probe_hit(fields, report)
 
 
 def test_switch_probe_cannot_pass_with_missing_or_retimed_evidence():
