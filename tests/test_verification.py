@@ -56,7 +56,8 @@ def test_weakest_window_matches_direct_scan():
 
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
-           contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None):
+           contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
+           missing_at=None):
     frames = []
     vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond")
     y, x = np.indices((144, 256))
@@ -95,7 +96,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                                        "reverse_shallow", "oblique", "reverse_oblique") else 15
             square = not box if i == swap_at else box
             mask = np.maximum(abs(dx), abs(dy)) < radius if square else dx**2 + dy**2 < radius**2
-            if not (missing and i == 20):
+            if not (missing and i == 20) and i != missing_at:
                 frame[mask] = (12, 12, 225)
             if partner:
                 frame[(x - 128)**2 + (y - 24)**2 < 15**2] = (12, 12, 225)
@@ -704,6 +705,51 @@ def test_oblique_grid_requires_enough_reliable_lines():
     y, x = np.nonzero(frame[..., 0])
     with np.errstate(all="raise"):
         assert _angled_bands(frame, x, y, False, 2, 3) is None
+
+
+@pytest.mark.parametrize("texture,shift,box,edge", [
+    ("reverse_shallow", 0, False, [0, 1, 2]),
+    ("oblique", 60, False, [45, 46, 47]),
+    ("reverse_oblique", 60, True, [46, 47]),
+])
+def test_grid_edge_uses_only_measured_subjects(tmp_path, texture, shift, box, edge):
+    shape = "cube" if box else "ball"
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    for name, edit in [("original", {}), ("missing", {"missing_at": edge[0]}), ("swap", {"swap_at": edge[-1]})]:
+        path = encode(tmp_path / f"{name}.mp4", texture=texture, grid_shift=shift, box=box,
+                      grid_width=22 if texture == "reverse_shallow" else 26, **edit)
+        result = verify_output(path, prompt, 2)
+        if edit:
+            assert result["status"] == "fail"
+            assert not set(edge).intersection(result.get("gridFrames", []))
+        else:
+            assert result["status"] == "pass", result
+            assert result["gridFrames"] == edge
+
+
+def test_grid_edge_needs_independent_anchors_and_consistent_geometry():
+    from src.analysis.verification import _grid_track
+
+    def point(x, width=40):
+        return (x/200, .5, (x-width//2, 80, width, 40))
+
+    anchors = [(point(x), None) for x in (50, 55, 60, 65)]
+    edge = [(None, point(x)) for x in (70, 75, 80)]
+    shape = (200, 200, 3)
+    for reverse in (False, True):
+        def track(items):
+            return _grid_track(items[::-1] if reverse else items, shape, {})
+
+        # Preserve the measured displacement even when it differs from the fitted line.
+        shifted = anchors + edge[:2] + [(None, point(81))]
+        assert track(shifted)[0 if reverse else -1] == point(81)[:2]
+        assert len(track(anchors[1:] + edge)) == 3
+        assert len(track(anchors + edge + [(None, point(85))])) == 4
+        assert len(track(anchors + [(None, None)] + edge)) == 4
+        assert len(track(anchors + [(None, point(90))])) == 4
+        assert len(track(anchors + [(None, point(70, 60))])) == 4
+        # Interior confirmations cannot become independent edge anchors.
+        assert len(track(anchors[:2] + [(None, point(57))] + anchors[2:] + edge)) == 5
 
 
 def test_grid_run_rejects_jump_or_size_change():

@@ -1201,6 +1201,56 @@ def _consistent_grid_run(before, pending, after, shape):
     return True
 
 
+def _consistent_grid_edge(anchors, pending, shape):
+    """Check up to three measured edge frames against four consecutive clear ones."""
+    if len(anchors) != 4 or not all(anchors) or not 1 <= len(pending) <= 3:
+        return False
+    # Work from the clear part of the track toward the clip boundary.
+    points = [*anchors, *pending]
+    sizes = np.array([p[2][2:] for p in points])
+    size = np.median(sizes[:4], axis=0)
+    tolerance = np.maximum(2., size*.08)
+    if np.any(np.abs(sizes-size) > tolerance):
+        return False
+    centers = np.array([p[:2] for p in points])*shape[1::-1]
+    time = np.arange(len(points)) - 1.5
+    # Centering the four anchor times makes the mean the fitted intercept.
+    velocity = time[:4] @ centers[:4] / (time[:4] @ time[:4])
+    expected = centers[:4].mean(axis=0) + time[:, None]*velocity
+    return bool(np.all(np.abs(centers-expected) <= tolerance))
+
+
+def _grid_track(observations, shape, measurements):
+    """Only promote actual candidate measurements. Never fill missing positions."""
+    points = [point for point, _ in observations]
+    accepted = points.copy()
+    confirmed = []
+    i = 0
+    while i < len(points):
+        if points[i] or not observations[i][1]:
+            i += 1
+            continue
+        start = i
+        while i < len(points) and not points[i] and observations[i][1]:
+            i += 1
+        if i-start > 4:
+            continue
+        run = [candidate for _, candidate in observations[start:i]]
+        if start == 0:
+            valid = _consistent_grid_edge(points[i:i+4][::-1], run[::-1], shape)
+        elif i == len(points):
+            valid = _consistent_grid_edge(points[max(0, start-4):start], run, shape)
+        else:
+            valid = (points[start-1] and points[i]
+                     and _consistent_grid_run(points[start-1], run, points[i], shape))
+        if valid:
+            accepted[start:i] = run
+            confirmed.extend(range(start, i))
+    if confirmed:
+        measurements["gridFrames"] = confirmed
+    return [p[:2] for p in accepted if p]
+
+
 def _travel_limits(progress, intervals, evidence):
     """Bound backward drift and ignore abrupt jumps when measuring shared travel."""
     furthest = np.maximum.accumulate(progress)
@@ -1469,8 +1519,7 @@ def _video(path, wants):
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
-    centers, drift, paired = [], [], []
-    anchor, pending = None, []
+    observations, drift, paired = [], [], []
     retries = set()
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter", "box_width") if key in wants}
     hues = []
@@ -1542,7 +1591,7 @@ def _video(path, wants):
                         measurements["fullFrame"]["largestChangeFrame"] = frames
                     del prior
                 last_raw = raw
-            candidates = [] if anchor and len(pending) < 4 else None
+            candidates = []
             point = _single_subject(frame, hue, box=wants.get("box", False), candidates=candidates) if track else None
             # Measure background and lighting now. A provisional box can
             # only contribute to a passing delivery after the run is confirmed.
@@ -1626,16 +1675,8 @@ def _video(path, wants):
                     evidence = (aligned_reflection(native, step, pair[0], disk, hues[0])
                                 if wants.get("mirror") else frame.shape[1])
                     paired.append((pair, evidence))
-            if point:
-                if pending and _consistent_grid_run(anchor, pending, point, frame.shape):
-                    centers.extend(p[:2] for p in pending)
-                    measurements.setdefault("gridFrames", []).extend(range(frames-len(pending), frames))
-                centers.append(point[:2])
-                anchor, pending = point, []
-            elif candidate:
-                pending.append(candidate)
-            else:
-                anchor, pending = None, []
+            if track:
+                observations.append((point, candidate))
             if previous is None:
                 first, first_box, first_pair = frame, box, pair_boxes
             else:
@@ -1673,6 +1714,7 @@ def _video(path, wants):
         paired = _confirmed_contacts(paired, retries)
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
+    centers = _grid_track(observations, previous.shape, measurements)
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
 
 
