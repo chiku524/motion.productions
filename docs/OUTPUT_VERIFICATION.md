@@ -547,7 +547,7 @@ The mixer reads the encoded video's average frame rate for named sound synthesis
 
 For a single named sound or a timed sequence with no channel specified, each frame needs all five acoustic bins together on at least one delivered channel to count as a match. The matching channel may change between frames. A frame counts once even when several channels match. The individual field scores can each pass on different channels while the joint check fails. The same joint matches feed the window and [switch checks](#timed-sound-changes).
 
-[Sound discovery](DISCOVERY_FEEDBACK.md#sound-cells-across-channels) also measures individual channels. It records distinct observations per clip, while verification checks the timing and continuity requested by the brief.
+[Sound discovery](DISCOVERY_FEEDBACK.md#sound-cells-across-channels) also measures individual channels and uses the [same 44.1 kHz sample rate and initial stream offset](DISCOVERY_FEEDBACK.md#matching-the-delivery-sample-rate). It records distinct observations per clip, while verification checks the timing and continuity requested by the brief.
 
 For multichannel clips, `soundChannelMatches` lists the number of complete matches per channel in decoded order, with one row per requested phase. A single continuous sound has one row. Explicit left and right requests retain [separate assignment checks](#stereo-sound-verification).
 

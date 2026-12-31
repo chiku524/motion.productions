@@ -40,6 +40,36 @@ def test_invalid_frame_cannot_promote_sound_or_satisfy_retry(cfg, monkeypatch):
     assert results == [False, True]
 
 
+@pytest.mark.parametrize("rate,codec", [(22050, "alac"), (32000, "aac"), (48000, "alac")])
+def test_discovery_follows_delivery_sample_clock(tmp_path, rate, codec):
+    import subprocess
+
+    import imageio_ffmpeg
+    import numpy as np
+
+    from src.analysis.verification import _audio, _measured_bins
+    from src.audio.v2_synth import synth_v2_cells
+    from src.knowledge.extractor_per_instance import read_audio_segments_only
+
+    keys = ["s2.08-4-0-1-0", "s2.06-3-0-1-0"]
+    channels = [synth_v2_cells([K.sound_v2_key_to_ordinal(k)], 1000, seed=42)[0] for k in keys]
+    pcm = np.column_stack([np.frombuffer(c.raw_data, dtype="<i2") for c in channels])
+    path = tmp_path / "delayed.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i",
+                    "color=blue:s=256x144:r=24:d=1", "-f", "s16le", "-ar", "44100", "-ac", "2",
+                    "-i", "-", "-af", "asetpts=PTS+0.25/TB", "-c:v", "libx264", "-ar", str(rate),
+                    "-c:a", codec, "-b:a", "384k", str(path)], input=pcm.tobytes(), check=True)
+    segments = read_audio_segments_only(path, fps=24, num_frames=24)
+    expected = _measured_bins(_audio(path, channels=2)[0], 24, 24)
+    assert len(segments) == 24
+    for frame, bins in zip(segments, expected):
+        assert {obs["channel"]: key for key, obs in K.sound_observations([frame])} == {
+            i: K.sound_v2_key_from_bins(tuple(row)) for i, row in enumerate(bins) if min(row) >= 0}
+    if codec == "alac":
+        assert not list(K.sound_observations(segments[:6]))
+    assert all(sum(key == k for key, _ in K.sound_observations(segments[6:])) >= 16 for k in keys)
+
+
 def test_channel_growth_uses_per_channel_metadata_once_per_clip(cfg, monkeypatch):
     from src.knowledge import feedback
 

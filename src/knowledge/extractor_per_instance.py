@@ -3,12 +3,15 @@ Per-instance extraction: every frame (static) and every combined-frames window (
 Used to find new values that do not reside in any registry and add them to the
 respective static or dynamic registry.
 """
+from io import BytesIO
 from pathlib import Path
+import subprocess
+import wave
 from typing import Any, Iterator
 
 import numpy as np
 
-from ..audio.features import has_cell_signal, measure_audio_frame, to_mono
+from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame, to_mono
 from .evidence import DECLARED, OBSERVED
 from ..analysis.metrics import (
     brightness_and_contrast,
@@ -114,6 +117,29 @@ def _frame_cells(samples, channels, rate, mono_features):
     return {"v2_eligible": False, "v2_channels": observations}
 
 
+def _discovery_pcm(path, duration):
+    """Decode the first audio stream on the same sample clock as delivery checks."""
+    from pydub import AudioSegment
+    import imageio_ffmpeg
+
+    # Native survey WAVs already have the right format. Avoid a process per loop.
+    if path.suffix.lower() == ".wav":
+        try:
+            with wave.open(str(path), "rb") as wav:
+                if wav.getframerate() == CELL_SAMPLE_RATE and wav.getsampwidth() == 2:
+                    return AudioSegment(wav.readframes(round(duration * CELL_SAMPLE_RATE)),
+                                        sample_width=2, frame_rate=CELL_SAMPLE_RATE, channels=wav.getnchannels())
+        except (wave.Error, EOFError):
+            pass  # Older Python versions cannot read extensible WAV headers.
+    # WAV retains the channel count without a second probe. first_pts inserts
+    # leading silence for a delayed stream instead of shifting its observations.
+    command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
+               "-i", str(path), "-map", "0:a:0", "-t", str(duration),
+               "-af", f"aresample={CELL_SAMPLE_RATE}:first_pts=0", "-c:a", "pcm_s16le", "-f", "wav", "-"]
+    decoded = subprocess.run(command, capture_output=True, timeout=30, check=True)
+    return AudioSegment.from_wav(BytesIO(decoded.stdout))
+
+
 def _extract_audio_segments(
     video_path: str | Path,
     fps: float,
@@ -127,16 +153,11 @@ def _extract_audio_segments(
     """
     if fps <= 0 or num_frames <= 0:
         return []
-    try:
-        from pydub import AudioSegment
-    except ImportError:
-        return []
     path = Path(video_path)
     if not path.exists():
         return []
     try:
-        # pydub can read mp4 and extract audio via ffmpeg
-        audio = AudioSegment.from_file(str(path)).set_sample_width(2)
+        audio = _discovery_pcm(path, num_frames / fps)
     except Exception:
         return []
     if audio.frame_count() == 0:

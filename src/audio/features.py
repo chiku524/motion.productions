@@ -10,6 +10,8 @@ from typing import Any
 
 import numpy as np
 
+# Spectral flatness and zero crossing bins depend on the PCM sampling rate.
+CELL_SAMPLE_RATE = 44100
 FFT_MAX = 2048
 MIN_FFT_SAMPLES = 256
 
