@@ -49,11 +49,19 @@ For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a fai
 
 For [mono mixes](OUTPUT_VERIFICATION.md#mono-tone-verification), a failed layer directs the sound survey to that layer's cell in prompt order. A failed joint check alone leaves the survey unchanged. The isolated survey cannot establish that all tones survive mixing together.
 
+## Audio probes at the delivery frame rate
+
+The balanced worker uses the decoded frame rate for mono mixes, stereo pairs, isolated channels and sound transitions. It accepts whole rates from 12 through 60 fps, keeping each two-second probe within 120 frames. It skips these audio probes for fractional and out-of-range rates. Single-cell survey scheduling is unchanged. Reports without a rate and older targets default to 24 fps. A hit requires both the intended rate and frame count in the decoded result. The same cells at different rates get separate priorities. The worker still runs at most one probe per eight cycles.
+
+In a local 60 fps H.264/AAC trio, adding 1200 Hz at amplitude 0.020 reduced the weakest joint window to 0/60 while all three cells passed. The local queue stored the rate and three sorted cell IDs. The clean probe decoded 120 frames and matched 60/60 in its weakest window. Scoring a clean 24 fps version left the follow-up pending. Scoring the original clean 60 fps version closed it as a pass. These were controlled local inputs, independent of desktop telemetry.
+
+A two-second switch between cells 4356 and 3268 at 0.75 seconds passed at 24 and 30 fps, with unique switches at frames 18 and 22. With seed 8 the probes at 12, 48 and 60 fps missed the first cell's majority threshold. At 50 fps the switch was ambiguous across frames 36–39. A stereo swap passed at 30 fps but missed both overlap checks at 60 fps. An isolated handoff of cell 4356 from left to right passed at both rates. These results expose remaining rate-dependent synthesis and encoding issues.
+
 ## Sound transition probes
 
 When decoded sound cells match on both sides of a missed switch, the balanced worker can test the transition in its existing two-second slot. For stereo, both channels and their overlap must pass in each adjacent phase. A missed switch on either channel queues the same ordered pair of phases. Failed cell checks still go to the sound survey.
 
-Each target contains only the ordered cell IDs and a cut frame. For adjacent phases of lengths A and B, the worker rounds 48 × A / (A + B) to the nearest frame. It skips cuts leaving fewer than four frames on either side. The probe uses temporary names for each distinct cell, including a sound that continues on one channel while the other changes. A hit requires passing decoded evidence for both phases, the correct cut target and a measured switch within one frame for every changing channel. Stereo also requires two delivered channels and overlap in each phase.
+Each transition target stores ordered cell IDs, a cut frame, any requested channel routing and the frame rate when it differs from 24 fps. For adjacent phases of lengths A and B at F frames per second, the worker rounds 2 × F × A / (A + B) to the nearest frame. It skips cuts leaving fewer than four frames on either side. The probe uses temporary names for each distinct cell, including a sound that continues on one channel while the other changes. A hit requires passing decoded evidence for both phases, the correct cut target and a measured switch within one frame for every changing channel. Stereo also requires two delivered channels and overlap in each phase.
 
 In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each affected switch three frames late. The individual sounds still passed.
 
@@ -63,7 +71,7 @@ In two local two-second H.264/AAC tests at 24 fps, a 125 ms delay moved each aff
 | Stereo swap with delayed left channel | 18 | 21 left, 18 right | 24 on both sides |
 | Next stereo transition with the right channel held | 36 | 39 left | 29 left |
 
-The stereo phases lasted 18, 18 and 12 frames. The two probes preserved the 18:18 and 18:12 proportions and ran in separate slots at cycles 8 and 16. Each remained pending for delivery evaluation until the original unedited clip was rescored. These experiments test scheduling and decoding locally. They cannot establish whether the original timing issue recurs at a different frame rate or across a longer sequence.
+The stereo phases lasted 18, 18 and 12 frames. The two probes preserved the 18:18 and 18:12 proportions and ran in separate slots at cycles 8 and 16. Each remained pending for delivery evaluation until the original unedited clip was rescored. These experiments test scheduling and decoding locally. They cannot establish whether the original timing issue recurs across a longer sequence.
 
 ## Single channel probes
 
@@ -88,7 +96,7 @@ Two local H.264/AAC experiments at 24 fps used isolated SQLite databases.
 | Three mono edits adding a tone, a short burst or noise | Each layer retained 24/24 matches. Band coverage fell to 0/24, 16/24 and 0/24 respectively. | One target with demand three. One probe scored 24/24 jointly in its weakest window with median band coverage of 99.96%. |
 | Stereo with the start of the left channel and end of the right channel muted | Each channel matched 16/24 frames with only 8/24 matching together. | One ordered target. Both channels matched together in 24/24 frames in the weakest window. |
 
-Each hit left the follow-up awaiting another delivery. Rescoring the unedited original then recorded a separate pass. These controls demonstrate local scheduling and measurement. They do not establish improvement on the desktop. The probe cannot reproduce interference, original frame rate, phase transitions or user content.
+Each hit left the follow-up awaiting another delivery. Rescoring the unedited original then recorded a separate pass. These controls demonstrate local scheduling and measurement. They do not establish improvement on the desktop. The joint probe omits the original interference, phase transitions and user content.
 
 ## Percentage path probes
 
@@ -136,7 +144,7 @@ docker compose -f docker-compose.local.yml --profile free exec explorer python -
 The summary groups observations by worker role, original whole-clip status (`fail` or `unsupported`) and latest probe result (`hit`, `miss` or `processed` for language queue work). Each row shows how many cases are awaiting another delivery and how many were measured. Divide `passed` by `measured` only when the denominator is positive. Both `failed` and `unsupported` remain in the denominator. An empty list means there are no retained probe results or feedback is unavailable.
 
 * A case begins when a production report creates a priority. The next comparable production delivery after probe completion closes it once. A new failure can start another case. Multiple probes before a delivery use the most recent result. A delivery before any probe supersedes the previous baseline.
-* Comparison uses a local digest of the normalized prompt, duration and render engine. Seeds, registry values, resolution and code versions can change. Segmented output and synthetic probes do not count as production deliveries. A brief can contribute to multiple targets, so totals across roles are not unique video counts.
+* Comparison uses a local digest of the normalized prompt, duration, render engine and decoded frame rate. Legacy records without a frame rate share the 24 fps identity. Seeds, registry values, resolution and code versions can change. Segmented output and synthetic probes do not count as production deliveries. A brief can contribute to multiple targets, so totals across roles are not unique video counts.
 * The SQLite table is created automatically and holds at most 1,024 cases. Cases expire after seven days without an update. The summary excludes fingerprints and targets. Keep the database private. No media or raw prompts are stored, no additional renders are scheduled, and no data is sent to D1.
 
 The offline integration test deliberately presented a decoded red MP4 against a green brief. A successful color survey left one case awaiting delivery. Only the subsequent decoded green MP4 recorded a production pass. This controlled test checks the accounting. Observed changes do not establish that a probe caused an improvement.

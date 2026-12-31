@@ -267,12 +267,60 @@ def test_switch_probe_skips_short_or_unverified_phases():
 def test_switch_probe_cannot_pass_with_missing_or_retimed_evidence():
     fields = {"sequence": [4356, 3268], "cut": 18}
     checks = {k: {"status": "pass"} for k in ("video_frames", "audio_duration", "sound_phase_1", "sound_phase_2")}
-    result = {"status": "pass", "checks": checks}
+    result = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
     assert not feedback._probe_hit(fields, result)
     checks["sound_switch"] = {"status": "pass", "expected": {"frame": 24}}
     assert not feedback._probe_hit(fields, result)
     checks["sound_switch"]["expected"]["frame"] = 18
     assert feedback._probe_hit(fields, result)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("fps", [12, 30, 48, 60])
+def test_audio_probe_preserves_delivery_rate_and_followup(monkeypatch, fps):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in [("Chime", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0")]]
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    prompt = "Sound named Chime, then at 0.75s sound named Reed."
+    checks = {k: {"status": "pass"} for k in ("sound_phase_1", "sound_phase_2")}
+    checks["sound_switch"] = {"status": "fail"}
+    feedback.capture(prompt, plan, {"status": "fail", "fps": float(fps), "checks": checks})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["fps"] == fps and fields["cut"] == round(.75*fps)
+    reports = []
+    probe_hit = feedback._probe_hit
+
+    def observe(target, result):
+        reports.append(result)
+        return probe_hit(target, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", observe)
+    feedback.balanced_probe(8)
+    row, = feedback.priorities()
+    result, = reports
+    assert result["fps"] == fps and result["frames"] == 2*fps
+    assert result["checks"]["sound_switch"]["expected"]["frame"] == fields["cut"]
+    # A cell that passed at 24 fps may genuinely miss at another rate.
+    assert row["outcome"] == ("hit" if result["status"] == "pass" else "miss")
+    feedback.capture(prompt, plan, {"status": "pass", "fps": 24, "checks": {}})
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+    feedback.capture(prompt, plan, {"status": "pass", "fps": fps, "checks": {}})
+    assert feedback.delivery_outcomes()[0]["passed"] == 1
+
+
+def test_joint_audio_queue_keeps_rates_distinct_and_bounded():
+    bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
+                for name, key in [("Pipe", "s2.08-4-0-1-1"), ("Reed", "s2.06-3-0-1-1")]]
+    plan = SimpleNamespace(bindings=bindings, warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
+    prompt = "Mono mix: sound named Pipe, plus sound named Reed."
+    checks = {k: {"status": "pass"} for k in ("sound_layer_1", "sound_layer_2")}
+    checks["sound_tone_isolation"] = {"status": "fail"}
+    for fps in (24, 60, 60., 11, 29.97, 120):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": checks})
+    rows = feedback.priorities()
+    assert {json.loads(r["target"]).get("fps", 24): r["demand"] for r in rows} == {24: 1, 60: 2}
 
 
 def test_third_mono_layer_failure_selects_only_its_cell():
@@ -299,8 +347,9 @@ def test_mono_layer_failure_selects_only_its_cell():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("count,failed", [(2, "sound_mix"), (3, "sound_band_coverage"), (3, "sound_tone_isolation")])
-def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed):
+@pytest.mark.parametrize("count,failed,fps", [(2, "sound_mix", 24), (3, "sound_band_coverage", 24),
+                                              (3, "sound_tone_isolation", 60)])
+def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed, fps):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     names = ("Secret Chime", "Private Reed", "Quiet Whistle")[:count]
     keys = ("s2.08-4-0-1-1", "s2.06-3-0-1-1", "s2.07-4-0-1-2")[:count]
@@ -312,18 +361,21 @@ def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch
     checks[failed] = {"status": "fail"}
     for order in (names, names[::-1]):
         prompt = "Mono mix: " + ", plus ".join(f"sound named {name}" for name in order) + "."
-        feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+        feedback.capture(prompt, plan, {"status": "fail", "checks": checks, "fps": fps})
     row, = feedback.priorities()
     assert row["role"] == "balanced" and row["demand"] == 2
     fields = json.loads(row["target"])
-    assert fields == {"mono_mix": sorted(keyspace.sound_v2_key_to_ordinal(key) for key in keys)}
+    expected = {"mono_mix": sorted(keyspace.sound_v2_key_to_ordinal(key) for key in keys)}
+    if fps != 24:
+        expected["fps"] = fps
+    assert fields == expected
     assert all(name not in feedback._probe_prompt(fields) for name in names)
     feedback.balanced_probe(7)
     assert feedback.priorities()[0]["attempts"] == 0
     feedback.balanced_probe(8)
     row, = feedback.priorities()
     assert row["outcome"] == "hit" and row["attempts"] == 1
-    feedback.capture(prompt, plan, {"status": "pass", "checks": {}})
+    feedback.capture(prompt, plan, {"status": "pass", "checks": {}, "fps": fps})
     outcome, = feedback.delivery_outcomes()
     assert outcome["passed"] == 1 and outcome["awaiting"] == 1
 
@@ -332,10 +384,13 @@ def test_mono_probe_requires_independent_evidence_for_all_layers():
     fields = {"mono_mix": [123, 456]}
     checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "video_frames",
               "sound_band_coverage", "sound_tone_isolation", "sound_layer_1", "sound_layer_2", "sound_mix")}
-    assert feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    report = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
+    assert feedback._probe_hit(fields, report)
+    assert not feedback._probe_hit(dict(fields, fps=60), report)
+    assert not feedback._probe_hit(fields, dict(report, frames=47))
     for missing in checks:
         partial = {k: v for k, v in checks.items() if k != missing}
-        assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
+        assert not feedback._probe_hit(fields, dict(report, checks=partial))
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")

@@ -164,7 +164,17 @@ def _sound_ordinal(bins):
     return K.sound_v2_ordinal(tuple(bins[k] for k in K.SOUND_V2_FIELDS))
 
 
-def _switch_targets(wants, duration, checks, failed):
+_AUDIO_RATES = range(12, 61)
+
+
+def _audio_target(fields, fps):
+    # Retain existing 24 fps keys so queued work still deduplicates.
+    if fps != 24:
+        fields = {**fields, "fps": fps}
+    return "balanced", json.dumps(fields, sort_keys=True)
+
+
+def _switch_targets(wants, duration, checks, failed, fps=24):
     """Isolate one missed boundary at a time, preserving adjacent phase proportions."""
     stereo = wants.get("stereo")
     phases = stereo or wants.get("sound_cells", [])
@@ -193,9 +203,9 @@ def _switch_targets(wants, duration, checks, failed):
         if not routing and (not switches & failed or not all(
                 checks.get(k, {}).get("status") == "pass" for k in required)):
             continue
-        cut = round(48 * (times[i]-times[i-1]) / (times[i+1]-times[i-1]))
-        if 4 <= cut <= 44:
-            yield "balanced", json.dumps({**fields, "cut": cut}, sort_keys=True)
+        cut = round(2 * fps * (times[i]-times[i-1]) / (times[i+1]-times[i-1]))
+        if 4 <= cut <= 2*fps-4:
+            yield _audio_target({**fields, "cut": cut}, fps)
 
 
 def _targets(prompt, plan, report):
@@ -208,30 +218,34 @@ def _targets(prompt, plan, report):
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
     routing = "isolated" in wants and failed & {"stereo_channels", "channel_isolation"}
-    if routing and "sound_sides" not in wants:
+    # Only reproduce rates supported by the bounded two-second audio probe.
+    rate = report.get("fps", 24)
+    fps = int(rate) if rate in _AUDIO_RATES else None
+    if fps and routing and "sound_sides" not in wants:
         cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
         for cell in cells:
-            yield "balanced", json.dumps({"isolated": [_sound_ordinal(cell)], "side": wants["isolated"]})
+            yield _audio_target({"isolated": [_sound_ordinal(cell)], "side": wants["isolated"]}, fps)
     if not routing and "acoustics" in wants and failed & {"sound_cell", "sound_window"}:
         bins = wants["acoustics"]
         yield "sound", str(_sound_ordinal(bins))
-    yield from _switch_targets(wants, plan.duration, checks, failed)
+    if fps:
+        yield from _switch_targets(wants, plan.duration, checks, failed, fps)
     stereo = wants.get("stereo", [])
     mix = wants.get("mono_mix", [])
     for i, bins in enumerate(mix, 1):
         if f"sound_layer_{i}" in failed:
             yield "sound", str(_sound_ordinal(bins))
     # Test the combination without attributing a joint failure to one cell.
-    if (mix and failed & {"sound_mix", "sound_band_coverage", "sound_tone_isolation"}
+    if (fps and mix and failed & {"sound_mix", "sound_band_coverage", "sound_tone_isolation"}
             and all(checks.get(f"sound_layer_{i+1}", {}).get("status") == "pass" for i in range(len(mix)))):
         ordinals = sorted(map(_sound_ordinal, mix))
-        yield "balanced", json.dumps({"mono_mix": ordinals})
+        yield _audio_target({"mono_mix": ordinals}, fps)
     for i, phase in enumerate(stereo):
         suffix = f"_{i+1}" if len(stereo) > 1 else ""
-        if ("sound_overlap" + suffix in failed and all(
+        if (fps and "sound_overlap" + suffix in failed and all(
                 checks.get("sound_" + side + suffix, {}).get("status") == "pass" for side in ("left", "right"))):
             pair = [_sound_ordinal(phase[side]) for side in ("left", "right")]
-            yield "balanced", json.dumps({"stereo": pair})
+            yield _audio_target({"stereo": pair}, fps)
         for side, bins in phase.items():
             if "sound_" + side + suffix in failed:
                 yield "sound", str(_sound_ordinal(bins))
@@ -321,7 +335,11 @@ def capture(prompt, plan, report):
         return
 
     def write(db, now):
-        brief = _fingerprint(json.dumps([_fingerprint(prompt), float(plan.duration), plan.spec.render_engine]))
+        identity = [_fingerprint(prompt), float(plan.duration), plan.spec.render_engine]
+        rate = report.get("fps", 24)
+        if rate != 24:
+            identity.append(float(rate))
+        brief = _fingerprint(json.dumps(identity))
         db.execute("""UPDATE followups SET delivery=?, updated=?
             WHERE brief=? AND probe IS NOT NULL AND delivery IS NULL""", (status, now, brief))
         # A fresh delivery supersedes failures that never reached a probe.
@@ -500,7 +518,8 @@ def _probe_prompt(fields):
                     raise ValueError("Invalid probe handoff")
                 cues[1] = f"{fields['nextSide']} channel only: {cues[1]}"
         if len(cues) == 2:
-            return f"{cues[0]}, then at {fields['cut']/24:.8f} seconds {cues[1]}. A solid blue frame. No motion."
+            seconds = fields["cut"] / fields.get("fps", 24)
+            return f"{cues[0]}, then at {seconds:.8f} seconds {cues[1]}. A solid blue frame. No motion."
         return f"{cues[0]}. A solid blue frame. No motion."
     if "mono_mix" in fields:
         count = len(fields["mono_mix"])
@@ -593,6 +612,9 @@ def _probe_hit(fields, result):
         return False
     checks = result.get("checks", {})
     if any(k in fields for k in ("mono_mix", "stereo", "sequence", "isolated")):
+        fps = fields.get("fps", 24)
+        if result.get("fps") != fps or result.get("frames") != 2*fps:
+            return False
         required = {"audio_duration", "video_frames"}
         switches = set()
         if "isolated" in fields:
@@ -662,10 +684,14 @@ def balanced_probe(cycle):
         from ..procedural.generator import ProceduralVideoGenerator
 
         fields = json.loads(target)
+        fps = fields.get("fps", 24)
+        if not isinstance(fps, int) or fps not in _AUDIO_RATES:
+            finish("balanced", target, False, measured=False)
+            return
         prompt = _probe_prompt(fields)
         with tempfile.TemporaryDirectory(prefix="motion-probe-") as root:
             cfg = {"generation_mode": "production", "feedback_probe": True,
-                   "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": 24},
+                   "output": {"dir": str(Path(root) / "output"), "width": 256, "height": 144, "fps": fps},
                    "render": {"engine": "procedural"}}
             mirror = fields.get("group") in _STUDIO_PROBES
             surface = _SURFACE_CHECKS.intersection(fields)
