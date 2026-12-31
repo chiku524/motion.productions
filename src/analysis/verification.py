@@ -761,14 +761,27 @@ def _crossed_bands(frame, x, y, box):
 
 
 def _diagonal_grid(frame, x, y, box):
-    """Find long matching lines along both 45-degree diagonals."""
+    """Test perpendicular grids at 45 degrees and both 2:1 orientations."""
+    for slope in (1, 2, -2):
+        point = _angled_bands(frame, x, y, box, slope)
+        if point:
+            return point
+    return None
+
+
+def _angled_bands(frame, x, y, box, slope):
     h, w = frame.shape[:2]
-    n = h+w-1
-    indices = np.arange(n)
-    lengths = np.minimum(np.minimum(indices+1, n-indices), min(h, w))
-    reliable = lengths >= max(16, min(h, w)//4)
+    k = abs(slope)
+    v = y if slope > 0 else h-1-y
     bands = []
-    for coords in (x+y, x-y+h-1):
+    for coords, span, steps in ((x+k*v, w, h), (k*x+h-1-v, h, w)):
+        # Count the integer solutions of u + k*v = i inside each frame
+        # without materializing two full-resolution coordinate maps.
+        n = span+k*(steps-1)
+        indices = np.arange(n)
+        first = np.maximum(0, (indices-span)//k + 1)
+        lengths = np.minimum(steps, indices//k + 1) - first
+        reliable = lengths >= max(16, lengths.max()//4)
         counts = np.bincount(coords, minlength=n)
         lines = reliable & (counts >= .8*lengths)
         if not .06 < lines[reliable].mean() <= .25:
@@ -776,15 +789,21 @@ def _diagonal_grid(frame, x, y, box):
         edges = np.flatnonzero(np.diff(np.r_[False, lines, False]))
         if not 4 <= len(edges) <= 16 or np.any(np.diff(edges)[1::2] < 6):
             return None
-        bands.append(lines)
+        # Near a corner the reliable region can start or end in a stripe.
+        # Include a fringe for chroma bleed from that clipped band.
+        if k > 1:
+            reliable &= lengths >= max(16, lengths.max()//4) + 3
+        bands.append((lines, reliable))
     yy, xx = np.ogrid[:h, :w]
+    if slope < 0:
+        yy = h-1-yy
 
     def exposed(margin):
         kernel = np.ones(2*margin+1, dtype=int)
-        first, second = [reliable & (np.convolve(lines, kernel, "same") == 0) for lines in bands]
-        return first[xx+yy] & second[xx-yy+h-1]
+        first, second = [valid & (np.convolve(lines, kernel, "same") == 0) for lines, valid in bands]
+        return first[xx+k*yy] & second[k*xx+h-1-yy]
 
-    visible = exposed(3)
+    visible = exposed(2*k+1)
     point = _visible_shape(visible, x, y, box)
     if point or visible[y, x].sum() < 100:
         return point
@@ -792,11 +811,11 @@ def _diagonal_grid(frame, x, y, box):
         return None
 
     # A broad stripe can leave too little arc to distinguish the shapes.
-    # Recover two lines of edge detail, skipping weak compression fringes.
+    # Recover edge detail, skipping weak compression fringes.
     # Keep every original observation, including contradictory pixels.
     strength = np.ptp(frame[y, x], axis=1)
     near = exposed(1)
-    near[y, x] &= strength >= .65*np.median(strength)
+    near[y, x] &= strength >= (.65 if k == 1 else .9)*np.median(strength)
     return _visible_shape(visible | near, x, y, box)
 
 

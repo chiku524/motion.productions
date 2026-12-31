@@ -227,7 +227,15 @@ The four initial failures had 46 or 47 detections. Excluding three neighboring l
 
 All 24 clips now pass with 48 detections. Scaling the unshifted 12- and 14-line fixtures and the 12-line fixtures with offset 32 fivefold before encoding at 1280×720 or 720×1280 gave another 12 passes with 55.1% to 55.3% travel. All 36 swapped-shape requests failed. In the small unshifted 12- and 14-line fixtures, removing the requested object for one frame yielded 47 detections. Adding a second ball yielded zero in all eight cases.
 
-The method assumes 45-degree stripes. Additional small 14-line fixtures shifted in steps of eight from 8 to 56 passed in 20 of 28 cases. The other eight yielded 45 to 47 detections. All four unshifted 16-line fixtures yielded zero. All 32 swapped-shape requests failed. Thick stripes and the excluded corners still limit visibility.
+For 45-degree stripes, additional small 14-line fixtures shifted in steps of eight from 8 to 56 passed in 20 of 28 cases. The other eight yielded 45 to 47 detections. All four unshifted 16-line fixtures yielded zero. All 32 swapped-shape requests failed. Thick stripes and the excluded corners still limit visibility.
+
+#### Tilted grids
+
+The verifier also tries perpendicular stripes at approximately 26.6 and 63.4 degrees from horizontal. It counts matching pixels along x + 2y and 2x − y, then tries the vertically mirrored orientation. Each line is compared with its own length in pixels. The same stripe density and gap rules apply. Short lines near corners are unreliable, so the fit skips three additional pixels of line length at the cutoff. The first pass leaves five lines of clearance. A second pass can recover detail up to one line away, requiring 90% of median RGB spread for newly included matching pixels. Both passes keep the eight-point shape distinction.
+
+We encoded 32 independent two-second H.264 clips at 256×144 and 24 fps. A blue ball or cube moved right across matching blue stripes in either orientation. The bands occupied 16 of every 112 lines, shifted by 0 through 56 lines in steps of eight. At offsets 0 and 8, enabling these orientations raised detection from zero to all 48 frames in each of eight clips. Across all offsets 13 of 32 clips passed. The other 19 retained 44 to 47 detections. All 32 swapped-shape requests yielded zero detections. At offset zero in both orientations, removing the ball for one frame produced 47 detections and adding a second ball produced zero.
+
+The tracker still loses frames where stripes hide the distinguishing edges. Other angles, perspective grids and more robust tracking across partial cover remain open.
 
 ### Thin curves and diagonals
 

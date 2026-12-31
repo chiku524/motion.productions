@@ -45,6 +45,10 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture in ("tilt", "reverse_tilt"):
+                v = y if texture == "tilt" else 143-y
+                grid = ((x+2*v+grid_shift) % 112 < grid_width) | ((2*x-v+grid_shift) % 112 < grid_width)
+                frame[grid] = (12, 12, 225)
             elif texture in ("diamond", "vertical_diamond"):
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
                 frame[grid] = (12, 12, 225)
@@ -63,7 +67,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
             radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
-                                       "diamond", "vertical_diamond") else 15
+                                       "diamond", "vertical_diamond", "tilt", "reverse_tilt") else 15
             mask = np.maximum(abs(dx), abs(dy)) < radius if box else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
                 frame[mask] = (12, 12, 225)
@@ -544,8 +548,12 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture,direction", [("diamond", "right"), ("vertical_diamond", "down")])
-@pytest.mark.parametrize("width,shift", [(12, 0), (14, 0), (12, 32)])
+@pytest.mark.parametrize("texture,direction,width,shift", [
+    *[(texture, direction, width, shift)
+      for texture, direction in [("diamond", "right"), ("vertical_diamond", "down")]
+      for width, shift in [(12, 0), (14, 0), (12, 32)]],
+    ("tilt", "right", 16, 0), ("reverse_tilt", "right", 16, 0),
+])
 def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width, shift):
     path = encode(tmp_path / "diamond.mp4", texture=texture, box=box, grid_width=width, grid_shift=shift)
     shape, wrong = ("cube", "ball") if box else ("ball", "cube")
@@ -556,11 +564,34 @@ def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width,
 
 
 @pytest.mark.parametrize("missing,partner,expected", [(True, False, 47), (False, True, 0)])
-def test_diagonal_grid_cannot_supply_a_missing_or_ambiguous_ball(tmp_path, missing, partner, expected):
-    path = encode(tmp_path / "missing.mp4", texture="diamond", missing=missing, partner=partner)
+@pytest.mark.parametrize("texture,width", [("diamond", 12), ("tilt", 16), ("reverse_tilt", 16)])
+def test_diagonal_grid_cannot_supply_a_missing_or_ambiguous_ball(tmp_path, missing, partner, expected, texture, width):
+    path = encode(tmp_path / "missing.mp4", texture=texture, grid_width=width, missing=missing, partner=partner)
     result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
     assert result["status"] == "fail"
     assert result["checks"]["ball_hue_shape"]["observed"] == expected
+
+
+@pytest.mark.parametrize("box", [False, True])
+@pytest.mark.parametrize("texture", ["tilt", "reverse_tilt"])
+def test_tilted_grid_needs_distinguishable_edges(box, texture):
+    from src.analysis.verification import _diagonal_grid
+
+    y, x = np.indices((144, 256))
+    v = y if texture == "tilt" else 143-y
+    grid = ((x+2*v) % 112 < 16) | ((2*x-v) % 112 < 16)
+
+    frame = np.zeros((144, 256, 3), dtype=np.uint8)
+    # A grid or a single family of stripes cannot establish a subject.
+    for mask in (grid, (x+2*v) % 112 < 16):
+        assert _diagonal_grid(frame, *np.nonzero(mask)[::-1], box) is None
+
+
+def test_shifted_tilted_grid_cannot_turn_a_ball_into_a_box(tmp_path):
+    path = encode(tmp_path / "shift.mp4", texture="tilt", grid_width=16, grid_shift=24)
+    result = verify_output(path, "A blue cube moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["box_hue_shape"]["observed"] == 0
 
 
 def test_diagonal_grid_requires_separated_bands_on_both_axes():
