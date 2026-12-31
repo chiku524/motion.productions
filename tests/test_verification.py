@@ -34,7 +34,7 @@ def test_weakest_window_matches_direct_scan():
 
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
-           contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0):
+           contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None):
     frames = []
     vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond")
     y, x = np.indices((144, 256))
@@ -68,7 +68,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             dx, dy = x - (48 + 3*i), y - 72
             radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
                                        "diamond", "vertical_diamond", "tilt", "reverse_tilt") else 15
-            mask = np.maximum(abs(dx), abs(dy)) < radius if box else dx**2 + dy**2 < radius**2
+            square = not box if i == swap_at else box
+            mask = np.maximum(abs(dx), abs(dy)) < radius if square else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
                 frame[mask] = (12, 12, 225)
             if partner:
@@ -585,6 +586,36 @@ def test_tilted_grid_needs_distinguishable_edges(box, texture):
     # A grid or a single family of stripes cannot establish a subject.
     for mask in (grid, (x+2*v) % 112 < 16):
         assert _diagonal_grid(frame, *np.nonzero(mask)[::-1], box) is None
+
+
+@pytest.mark.parametrize("box", [False, True])
+@pytest.mark.parametrize("texture", ["tilt", "reverse_tilt"])
+def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
+    shape = "cube" if box else "ball"
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    for name, edit in [("original", {}), ("absent", {"missing": True}), ("changed", {"swap_at": 20})]:
+        path = encode(tmp_path / f"{name}.mp4", texture=texture, grid_width=16, grid_shift=32, box=box, **edit)
+        result = verify_output(path, prompt, 2)
+        if edit:
+            assert result["status"] == "fail"
+            assert 20 not in result.get("gridFrames", [])
+        else:
+            assert result["status"] == "pass", result
+            assert 20 in result["gridFrames"]
+
+
+def test_grid_run_rejects_jump_or_size_change():
+    from src.analysis.verification import _consistent_grid_run
+
+    start = (.3, .5, (40, 80, 40, 40))
+    middle = (.4, .5, (60, 80, 40, 40))
+    end = (.5, .5, (80, 80, 40, 40))
+    large = (.4, .5, (45, 60, 70, 80))
+    shape = (200, 200, 3)
+    assert _consistent_grid_run(start, [middle], end, shape)
+    assert not _consistent_grid_run(start, [end], end, shape)
+    assert not _consistent_grid_run(start, [large], end, shape)
+    assert not _consistent_grid_run(start, [middle], large, shape)
 
 
 def test_shifted_tilted_grid_cannot_turn_a_ball_into_a_box(tmp_path):

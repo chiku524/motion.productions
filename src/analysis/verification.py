@@ -760,16 +760,16 @@ def _crossed_bands(frame, x, y, box):
     return _visible_shape(~rows[:, None] & ~cols, x, y, box)
 
 
-def _diagonal_grid(frame, x, y, box):
+def _diagonal_grid(frame, x, y, box, candidates=None):
     """Test perpendicular grids at 45 degrees and both 2:1 orientations."""
     for slope in (1, 2, -2):
-        point = _angled_bands(frame, x, y, box, slope)
+        point = _angled_bands(frame, x, y, box, slope, candidates)
         if point:
             return point
     return None
 
 
-def _angled_bands(frame, x, y, box, slope):
+def _angled_bands(frame, x, y, box, slope, candidates=None):
     h, w = frame.shape[:2]
     k = abs(slope)
     v = y if slope > 0 else h-1-y
@@ -816,10 +816,10 @@ def _angled_bands(frame, x, y, box, slope):
     strength = np.ptp(frame[y, x], axis=1)
     near = exposed(1)
     near[y, x] &= strength >= (.65 if k == 1 else .9)*np.median(strength)
-    return _visible_shape(visible | near, x, y, box)
+    return _visible_shape(visible | near, x, y, box, candidates)
 
 
-def _visible_shape(visible, x, y, box):
+def _visible_shape(visible, x, y, box, candidates=None):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -862,14 +862,16 @@ def _visible_shape(visible, x, y, box):
         return np.count_nonzero(candidate[v, u]) / (len(u) + np.count_nonzero(candidate & visible & ~mask))
 
     square_fit, disk_fit = score(rect), score(circle)
+    fit, other = (square_fit, disk_fit) if box else (disk_fit, square_fit)
+    uncertain = fit < other + .08
+    if uncertain and (candidates is None or fit < .95 or fit < other + .02):
+        return None
+    if fit < (.90 if box else .85):
+        return None
     if box:
-        if square_fit < .90 or square_fit < disk_fit + .08:
-            return None
         bounds = (left, top, width, height)
         cx, cy = left+(width-1)/2, top+(height-1)/2
     else:
-        if disk_fit < .85 or disk_fit < square_fit + .08:
-            return None
         bounds = (round(cx-radius), round(cy-radius), round(2*radius), round(2*radius))
         if cx-radius < 0 or cy-radius < 0 or cx+radius >= w or cy+radius >= h:
             return None
@@ -877,7 +879,11 @@ def _visible_shape(visible, x, y, box):
     area = shape.sum()
     if len(u) < .18*area or not mask[round(cy), round(cx)] or np.count_nonzero(shape & ~mask) > .05*area:
         return None
-    return (float(cx/w), float(cy/h), bounds)
+    point = (float(cx/w), float(cy/h), bounds)
+    if uncertain:
+        candidates.append(point)
+        return None
+    return point
 
 
 def _band_subject(frame, x, y, box):
@@ -987,7 +993,7 @@ def _disk_outline(x, y):
             and _ellipse_support(*np.nonzero(smooth)[::-1]))
 
 
-def _subject_patch(frame, pixels, *, box=False):
+def _subject_patch(frame, pixels, *, box=False, candidates=None):
     x, y = pixels
     if x.size < 16:
         return None
@@ -1010,7 +1016,7 @@ def _subject_patch(frame, pixels, *, box=False):
             if point:
                 return point
         if coverage <= .45:
-            point = _crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box)
+            point = _crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box, candidates)
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)
@@ -1079,9 +1085,24 @@ def _saturated_subject(frame, pixels, box):
     return candidate
 
 
-def _single_subject(frame, hue, *, box=False):
+def _single_subject(frame, hue, *, box=False, candidates=None):
     pixels = _hue_pixels(frame, hue)
-    return _subject_patch(frame, pixels, box=box) or _saturated_subject(frame, pixels, box)
+    return _subject_patch(frame, pixels, box=box, candidates=candidates) or _saturated_subject(frame, pixels, box)
+
+
+def _consistent_grid_run(before, pending, after, shape):
+    """Require measured centers and sizes to agree with both confident observations."""
+    start, end = np.array(before[:2]), np.array(after[:2])
+    size = np.array(before[2][2:])
+    tolerance = np.maximum(2., size*.08)
+    if np.any(np.abs(size-after[2][2:]) > tolerance):
+        return False
+    for i, candidate in enumerate(pending, 1):
+        expected = start + (end-start)*i/(len(pending)+1)
+        error = np.abs(candidate[:2]-expected)*shape[1::-1]
+        if np.any(error > tolerance) or np.any(np.abs(size-candidate[2][2:]) > tolerance):
+            return False
+    return True
 
 
 def _travel_limits(progress, intervals, evidence):
@@ -1317,6 +1338,7 @@ def _video(path, wants):
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
+    anchor, pending = None, []
     retries = set()
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish") if key in wants}
     hues = []
@@ -1373,8 +1395,13 @@ def _video(path, wants):
                         measurements["fullFrame"]["largestChangeFrame"] = frames
                     del prior
                 last_raw = raw
-            point = _single_subject(frame, hue, box=wants.get("box", False)) if track else None
-            box = point[2] if point else None
+            candidates = [] if anchor and len(pending) < 4 else None
+            point = _single_subject(frame, hue, box=wants.get("box", False), candidates=candidates) if track else None
+            # Measure background and lighting now. A provisional box can
+            # only contribute to a passing delivery after the run is confirmed.
+            candidate = candidates[0] if candidates and len(candidates) == 1 else None
+            region = point or candidate
+            box = region[2] if region else None
             if "shadow_softness" in measurements:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
                 measurements["shadow_softness"].append(width)
@@ -1441,7 +1468,15 @@ def _video(path, wants):
                                 if wants.get("mirror") else frame.shape[1])
                     paired.append((pair, evidence))
             if point:
+                if pending and _consistent_grid_run(anchor, pending, point, frame.shape):
+                    centers.extend(p[:2] for p in pending)
+                    measurements.setdefault("gridFrames", []).extend(range(frames-len(pending), frames))
                 centers.append(point[:2])
+                anchor, pending = point, []
+            elif candidate:
+                pending.append(candidate)
+            else:
+                anchor, pending = None, []
             if previous is None:
                 first, first_box, first_pair = frame, box, pair_boxes
             else:
@@ -2205,6 +2240,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("video_decode", False)
         return finish()
     report.update(frames=frames, fps=fps, pixelStride=step)
+    if "gridFrames" in measurements:
+        report["gridFrames"] = measurements["gridFrames"]
     if "fullFrame" in measurements:
         report["fullFrame"] = measurements["fullFrame"]
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
