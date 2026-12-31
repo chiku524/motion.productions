@@ -16,7 +16,7 @@ from .evidence import DECLARED, OBSERVED, best_tier, entry_tier, window_tiers
 from .extractor_per_instance import (
     extract_static_per_frame,
     extract_dynamic_per_window,
-    read_video_once,
+    _sampled_video,
     _extract_static_from_preloaded,
     _extract_dynamic_from_preloaded,
 )
@@ -1557,7 +1557,7 @@ def grow_all_from_video(
     ensure_dynamic_primitives_seeded(config) if do_window else None
 
     try:
-        frames, fps, width, height, audio_segments = read_video_once(
+        frames, fps, width, height, audio_segments, count = _sampled_video(
             path, max_frames=max_frames, sample_every=sample_every
         )
     except (FileNotFoundError, ValueError) as e:
@@ -1573,7 +1573,7 @@ def grow_all_from_video(
     v2_sounds: list[dict[str, Any]] = []
     cache: dict[str, Any] = {}  # static registries loaded once per clip, written once (merged) at the end
     if do_frame:
-        for frame in _extract_static_from_preloaded(frames, fps, audio_segments):
+        for frame in _extract_static_from_preloaded(frames, fps, audio_segments, sample_every=sample_every):
             if do_static_sound:
                 v2_sounds.append(frame.get("sound", {}))
             if do_static_color and ensure_static_color_in_registry(
@@ -1627,7 +1627,7 @@ def grow_all_from_video(
         for window in _extract_dynamic_from_preloaded(
             frames, fps, width, height,
             window_seconds=window_seconds,
-            audio_segments=audio_segments,
+            audio_segments=audio_segments, sample_every=sample_every, source_count=count,
         ):
             # Strict: window temporal blend (pixels combined over 1s) → new pure value if novel (e.g. black+white→grey)
             tb = window.get("temporal_blend_rgb")

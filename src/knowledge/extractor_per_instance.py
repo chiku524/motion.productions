@@ -38,11 +38,15 @@ def read_video_once(
     Use this when both static and dynamic extraction are needed to avoid double decoding.
     Returns: (frames, fps, width, height, audio_segments)
     """
-    frames, fps, width, height = _read_frames(
+    return _sampled_video(video_path, max_frames=max_frames, sample_every=sample_every)[:5]
+
+
+def _sampled_video(video_path, *, max_frames, sample_every):
+    frames, fps, width, height, count = _decode_frames(
         video_path, max_frames=max_frames, sample_every=sample_every
     )
-    audio_segments = _extract_audio_segments(video_path, fps, len(frames))
-    return frames, fps, width, height, audio_segments
+    audio = _extract_audio_segments(video_path, fps, count, sample_every=sample_every)
+    return frames, fps, width, height, audio, count
 
 
 def _read_frames(
@@ -52,6 +56,13 @@ def _read_frames(
     sample_every: int = 1,
 ) -> tuple[list[np.ndarray], float, int, int]:
     """Read frames and return (frames_list, fps, width, height)."""
+    return _decode_frames(video_path, max_frames=max_frames, sample_every=sample_every)[:4]
+
+
+def _decode_frames(video_path, *, max_frames, sample_every):
+    """Keep the decoded source length, including a partial final sampling interval."""
+    if sample_every < 1:
+        raise ValueError("sample_every must be positive")
     path = Path(video_path)
     if not path.exists():
         raise FileNotFoundError(f"Video not found: {path}")
@@ -78,12 +89,16 @@ def _read_frames(
             pass
 
     frames_list: list = []
-    for i, fr in enumerate(reader):
-        if max_frames is not None and i >= max_frames * max(1, sample_every):
-            break
-        if i % sample_every == 0:
-            frames_list.append(fr)
-    reader.close()
+    count = 0
+    try:
+        for i, fr in enumerate(reader):
+            if max_frames is not None and i >= max_frames * sample_every:
+                break
+            count = i + 1
+            if i % sample_every == 0:
+                frames_list.append(fr)
+    finally:
+        reader.close()
 
     if not frames_list:
         raise ValueError(f"No frames could be read from {path}")
@@ -95,7 +110,7 @@ def _read_frames(
         frames = [f[:, :, :3].copy() for f in frames]
 
     h, w = frames[0].shape[:2]
-    return frames, fps, w, h
+    return frames, fps, w, h, count
 
 
 def _frame_cells(samples, channels, rate, mono_features):
@@ -147,6 +162,8 @@ def _extract_audio_segments(
     video_path: str | Path,
     fps: float,
     num_frames: int,
+    *,
+    sample_every: int = 1,
 ) -> list[dict[str, Any]]:
     """
     Extract pure sound per frame: any form of noise within a single instant (one frame).
@@ -167,7 +184,7 @@ def _extract_audio_segments(
         return []
     out: list[dict[str, Any]] = []
     # Millisecond slicing can shift an attack by dozens of samples.
-    for i in range(num_frames):
+    for i in range(0, num_frames, sample_every):
         start = round(i * audio.frame_rate / fps)
         end = round((i + 1) * audio.frame_rate / fps)
         if start >= audio.frame_count():
@@ -236,6 +253,8 @@ def _extract_static_from_preloaded(
     frames: list[np.ndarray],
     fps: float,
     audio_segments: list[dict[str, Any]],
+    *,
+    sample_every: int = 1,
 ) -> Iterator[dict[str, Any]]:
     """Yield one static instance per frame from pre-loaded frames and audio. Internal use."""
     for i, fr in enumerate(frames):
@@ -247,8 +266,8 @@ def _extract_static_from_preloaded(
         brightness_val = bc["brightness"]
         sat_val = sh["saturation"]
         yield {
-            "frame_index": i,
-            "time_seconds": i / fps if fps > 0 else 0.0,
+            "frame_index": i * sample_every,
+            "time_seconds": i * sample_every / fps if fps > 0 else 0.0,
             "color": {
                 "r": float(dominant_rgb[0]),
                 "g": float(dominant_rgb[1]),
@@ -279,7 +298,7 @@ def extract_static_per_frame(
     frames, fps, _, _, audio_segments = read_video_once(
         video_path, max_frames=max_frames, sample_every=sample_every
     )
-    yield from _extract_static_from_preloaded(frames, fps, audio_segments)
+    yield from _extract_static_from_preloaded(frames, fps, audio_segments, sample_every=sample_every)
 
 
 def _derive_audio_semantic_from_segments(
@@ -380,17 +399,23 @@ def _extract_dynamic_from_preloaded(
     *,
     window_seconds: float = 1.0,
     audio_segments: list[dict[str, Any]] | None = None,
+    sample_every: int = 1,
+    source_count: int | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield one dynamic instance per window from pre-loaded frames. Internal use."""
     if not frames or fps <= 0:
         return
     n = len(frames)
+    total = source_count if source_count is not None else n * sample_every
     frames_per_window = max(1, int(round(window_seconds * fps)))
-    num_windows = max(1, (n + frames_per_window - 1) // frames_per_window)
-
-    for w in range(num_windows):
-        start_i = w * frames_per_window
-        end_i = min(start_i + frames_per_window, n)
+    # Partition the source timeline first. Rounding a sampled rate such as
+    # 25/2 down to 12 samples per window would drift by one frame per second.
+    for w, start in enumerate(range(0, total, frames_per_window)):
+        end = min(start + frames_per_window, total)
+        start_i = (start + sample_every - 1) // sample_every
+        end_i = (end + sample_every - 1) // sample_every
+        if start_i == end_i:
+            continue
         window_frames = frames[start_i:end_i]
 
         # Motion over window (level, trend, direction, rhythm)
@@ -501,7 +526,7 @@ def _extract_dynamic_from_preloaded(
                 else:
                     transition_type = "fade"
         # Real duration from the frames around the boundary (was a constant 0.0). Unmeasurable -> declared.
-        measured_duration = measure_transition_duration(frames, start_i, fps) if w > 0 else None
+        measured_duration = measure_transition_duration(frames, start_i, fps / sample_every) if w > 0 else None
         if measured_duration is not None:
             transition_duration_seconds = measured_duration
         transition_dict = {
@@ -522,8 +547,8 @@ def _extract_dynamic_from_preloaded(
         yield {
             "window_index": w,
             "temporal_blend_rgb": temporal_blend_rgb,
-            "start_seconds": start_i / fps,
-            "end_seconds": end_i / fps,
+            "start_seconds": start / fps,
+            "end_seconds": end / fps,
             "motion": {
                 "level": motion_level,
                 "std": motion_std,
@@ -531,7 +556,7 @@ def _extract_dynamic_from_preloaded(
                 "direction": motion_direction,
                 "rhythm": motion_rhythm,
             },
-            "time": {"duration": (end_i - start_i) / fps, "fps": fps, "rate": fps},
+            "time": {"duration": (end - start) / fps, "fps": fps, "rate": fps},
             "gradient": {"gradient_type": gradient_type, "strength": grad_str},
             "camera": {"motion_type": camera_motion, "speed": "medium" if motion_level > 5 else "slow"},
             "lighting": {"brightness": bc["brightness"], "contrast": bc["contrast"], "saturation": sh["saturation"]},
@@ -556,11 +581,11 @@ def extract_dynamic_per_window(
     For unified extraction, prefer read_video_once + _extract_dynamic_from_preloaded.
     Includes audio_semantic inferred from per-frame audio when available.
     """
-    frames, fps, width, height, audio_segments = read_video_once(
+    frames, fps, width, height, audio_segments, count = _sampled_video(
         video_path, max_frames=max_frames, sample_every=sample_every
     )
     yield from _extract_dynamic_from_preloaded(
         frames, fps, width, height,
         window_seconds=window_seconds,
-        audio_segments=audio_segments,
+        audio_segments=audio_segments, sample_every=sample_every, source_count=count,
     )

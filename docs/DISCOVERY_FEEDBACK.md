@@ -151,6 +151,14 @@ A missed diameter, silhouette or travel direction on a sized ball can queue a tw
 
 The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subjects) when either subject is missing, the ordering is reversed, a subject drifts or the requested spacing fails. It stores both colors and shapes in prompt order, the spatial relation and any requested center spacing. The decoded probe must show both subjects, hold their positions and verify the same relation and any explicit spacing. Local probes passed for a ball above a cube at 40% separation and a cube to the right of a ball without a specified distance.
 
+### Sampling video and sound together
+
+When the loop keeps every second or third frame, each retained image now keeps its source frame number, timestamp and corresponding single frame of audio. At 25 fps with `sample_every=3`, the second retained image uses the sound from 0.12 to 0.16 seconds. Skipped frames supply no sound observations. The reported technical frame rate stays at 25 fps.
+
+The extractor sets window boundaries in source frames before selecting samples. A one-second window at 25 fps with stride two gets 13 images in the first second and 12 in the second. The last window ends at the decoded source limit, including when `max_frames` cuts a clip short. Transition duration uses the sampled rate. A window without retained frames is skipped. Sparse sampling can miss brief events, and sound presence labels remain estimates.
+
+We encoded two-second H.264/ALAC clips at 24, 25 and 30 fps with silence for the first second and an 860 Hz tone for the second. With strides two, three and five the previous extractor missed the tone in all nine runs. After correction, 164 of 164 retained images had the same frame index, timestamp and sound cell as the full-rate reference. All nine runs produced two one-second windows with the expected change in sound presence. In an isolated 25 fps run at stride three the unified growth path recorded four distinct sound cells locally. These counts depend on the signal and sampling positions.
+
 ### Silent frames
 
 [Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples on each decoded channel and marks ineligible frames so rounded features cannot reconstruct a key.

@@ -223,7 +223,7 @@ So: **good** = reuse a prompt that worked well; **procedural** = generate a new 
 | **Frame vs window focus on workers** | Explorer/Exploiter grow pure (static) via `LOOP_EXTRACTION_FOCUS=frame`; Balanced grows blended/semantic via `window`. Same code path: `grow_all_from_video`. |
 | **95%+ of successful loops → successful growth** | Target: the program should be learning in 95%+ of loops that complete successfully (i.e. growth/learning happens in almost every run). |
 | **Exploit/explore balance** | Reuse prompts that yielded good outcomes (exploit) so quality is reinforced; sometimes pick new prompts (explore) so registries see new colors/sounds/narrative. Configurable via loop config (e.g. 70% exploit / 30% explore). |
-| **Per-frame static extraction** | Every frame checked for novel color/sound. Use `sample_every` (e.g. 2) to trade off cost vs coverage. |
+| **Per-frame static extraction** | Each retained frame is checked for novel color and sound at its source time. Increasing [`sample_every`](DISCOVERY_FEEDBACK.md#sampling-video-and-sound-together) reduces coverage while preserving window timing. |
 | **Name reserve + English-like names** | New values get consistent, pronounceable (non-gibberish) names so the registry stays usable and human-readable. |
 | **API retries + failure handling** | Loop survives transient API errors; state and discoveries are not lost. |
 | **Knowledge fetch before each run** | Creation and prompt picking use latest learned values from D1 so each generation benefits from prior runs (prompt-controlled registry values). |
