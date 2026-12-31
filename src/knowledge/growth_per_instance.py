@@ -299,9 +299,18 @@ def _camera_key(cam: dict[str, Any]) -> str:
     return f"{mtype}_{speed}_{steadiness}"
 
 
+def _wipe_direction(trans: dict[str, Any]) -> str | None:
+    direction = trans.get("direction")
+    if trans.get("type") == "wipe" and direction in ("left", "right", "up", "down"):
+        return direction
+    return None
+
+
 def _transition_key(trans: dict[str, Any]) -> str:
     ttype = (trans.get("type") or "cut").strip().lower()
     dur = round(float(trans.get("duration_seconds", trans.get("duration", 0)) or 0), 2)
+    if direction := _wipe_direction(trans):
+        return f"wipe_{direction}_{dur}"
     return f"{ttype}_{dur}"
 
 
@@ -965,6 +974,8 @@ def _ensure_dynamic_in_registry(
     if aspect == "transition":
         duration = round(float(entry_payload["duration_seconds"]), 2)
         label = entry_payload["type"].title()
+        if entry_payload.get("direction"):
+            label += " " + entry_payload["direction"].title()
         name = f"{label} · {duration:g} s" if duration else f"Instant {label}"
     elif aspect == "audio_semantic" and entry_payload.get("presence"):
         name = _audio_profile_name(entry_payload)
@@ -1238,7 +1249,7 @@ def ensure_dynamic_transition_in_registry(
     registry_cache: dict[str, dict[str, Any]] | None = None,
     force_novel: bool = False,
 ) -> str | None:
-    """Add transition (type, duration) to dynamic registry if novel."""
+    """Identify a transition by type, duration and any measured wipe direction."""
     trans = window.get("transition", {})
     if not trans or not trans.get("type"):
         return None
@@ -1246,7 +1257,9 @@ def ensure_dynamic_transition_in_registry(
     ttype = trans.get("type", "cut")
     depth = {ttype: 1.0}
     payload = {"type": ttype, "duration_seconds": trans.get("duration_seconds", trans.get("duration", 0)), "depth_breakdown": depth}
-    api = {"key": key, "type": payload["type"], "duration_seconds": payload["duration_seconds"], "depth_breakdown": depth}
+    if direction := _wipe_direction(trans):
+        payload["direction"] = direction
+    api = {"key": key, **payload}
     return _ensure_dynamic_in_registry("transition", key, payload, source_prompt=source_prompt, config=config, out_novel=out_novel, api_payload=api, registry_cache=registry_cache, force_novel=force_novel, window=window)
 
 

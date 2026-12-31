@@ -2,18 +2,18 @@
 import numpy as np
 
 
-def _wipe(progress, changed):
-    """A straight edge should divide two largely intact endpoint images."""
+def _wipe_errors(progress, changed):
+    """Minimum fraction of changed pixels on the wrong side of each possible sweep."""
     after = progress > .5
-    if np.mean(np.minimum(abs(progress[changed]), abs(1-progress[changed]))) > .1:
-        return False
-    # Find the best partition in either direction using row and column counts.
-    for axis in (0, 1):
+    errors = {}
+    for axis, forward, reverse in ((0, "right", "left"), (1, "down", "up")):
         new = np.cumsum((after & changed).sum(axis=axis))
         old = np.cumsum((~after & changed).sum(axis=axis))
-        if min((old + new[-1] - new).min(), (new + old[-1] - old).min()) <= .08 * changed.sum():
-            return True
-    return False
+        # An incoming field on the left (top) moves right (down).
+        errors[forward] = (old + new[-1] - new).min()
+        errors[reverse] = (new + old[-1] - old).min()
+    total = changed.sum()
+    return {side: count / total for side, count in errors.items()}
 
 
 def measure_transition(frames, boundary, fps):
@@ -50,7 +50,8 @@ def measure_transition(frames, boundary, fps):
     base = float(np.median(outside))
     center = max(range(max(lo, boundary-1), min(hi, boundary+1)+1), key=changes.get)
     peak = changes[center]
-    if peak <= 1.5*base + .75:
+    # Higher sampling rates divide the same visible change among more frames.
+    if peak <= 1.5*base + .75*min(1., 24/fps):
         return {}
     threshold = base + .23*(peak-base)
     start = end = center
@@ -69,22 +70,42 @@ def measure_transition(frames, boundary, fps):
     if changed.mean() < .4 or distance < .75*path:
         return {}
     steps = end-start+1
-    kind = "cut"
-    if steps > 1:
-        # Project the middle image onto each pixel's endpoint color vector.
-        middle = small((start+end-1)//2)
-        progress = ((middle-first)*delta).sum(axis=2) / np.maximum(1, (delta*delta).sum(axis=2))
+    if steps == 1:
+        return {"type": "cut", "duration_seconds": 0.0, "measured": True}
+
+    # A midpoint alone can disguise a striped reveal or independently fading regions.
+    # Fit one direction across the entire event, allowing a nonlinear speed curve.
+    scale = np.maximum(1, (delta*delta).sum(axis=2))
+    sides = {"left", "right", "up", "down"}
+    blend = True
+    previous = 0.
+    for i in range(start, end):
+        frame = small(i)
+        progress = ((frame-first)*delta).sum(axis=2) / scale
         values = progress[changed]
-        if not .15 <= values.mean() <= .85:
+        fraction = float(values.mean())
+        if i == (start+end-1)//2 and not .15 <= fraction <= .85:
             return {}
-        if _wipe(progress, changed):
+        if fraction < previous-.02 or fraction > 1.02:
+            return {}
+        previous = max(previous, fraction)
+        if blend:
+            blend = values.std() <= .12 and abs(frame-(first+fraction*delta)).mean() <= .12*distance
+        if sides:
             reconstructed = np.where((progress > .5)[..., None], last, first)
-            if abs(middle-reconstructed).mean() > .12*distance:
-                return {}
-            kind = "wipe"
-        elif values.std() <= .12 and abs(middle-(first+values.mean()*delta)).mean() <= .12*distance:
-            neutral = any(min(frame.mean(), 255-frame.mean()) <= 8 for frame in (first, last))
-            kind = "fade" if neutral else "dissolve"
-        else:
+            if (np.minimum(abs(values), abs(1-values)).mean() > .1
+                    or abs(frame-reconstructed).mean() > .12*distance):
+                sides.clear()
+            else:
+                errors = _wipe_errors(progress, changed)
+                sides = {side for side in sides if errors[side] <= .08}
+        if not sides and not blend:
             return {}
-    return {"type": kind, "duration_seconds": 0.0 if steps == 1 else round(steps/fps, 3), "measured": True}
+
+    result = {"duration_seconds": round(steps/fps, 3), "measured": True}
+    if len(sides) == 1:
+        return {**result, "type": "wipe", "direction": sides.pop()}
+    if blend:
+        neutral = any(min(frame.mean(), 255-frame.mean()) <= 8 for frame in (first, last))
+        return {**result, "type": "fade" if neutral else "dissolve"}
+    return {}

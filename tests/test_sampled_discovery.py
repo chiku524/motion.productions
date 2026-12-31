@@ -1,4 +1,5 @@
 """Stride sampling must preserve source timestamps and per-frame sound evidence."""
+import shutil
 import subprocess
 
 import imageio_ffmpeg
@@ -121,7 +122,8 @@ def test_window_presence_follows_active_channel(tmp_path, layout):
     assert [w["audio_semantic"]["presence"] for w in windows] == ["silence", "ambient", "full"]
 
 
-@pytest.mark.parametrize("kind", ["hold", "flash", "cut", "fade", "dissolve", "wipe"])
+@pytest.mark.parametrize("kind", [
+    "hold", "flash", "cut", "fade", "dissolve", "left", "right", "up", "down", "striped", "uneven"])
 def test_transition_growth_requires_a_visible_edit(tmp_path, kind):
     from src.knowledge import growth_per_instance as growth
 
@@ -138,8 +140,20 @@ def test_transition_growth_requires_a_visible_edit(tmp_path, kind):
             frames[i] = (1-t)*a
         elif kind == "dissolve":
             frames[i] = (1-t)*a + t*b
-        elif kind == "wipe":
-            frames[i, :round(t*96)] = b[:round(t*96)]
+        elif kind in ("up", "down", "left", "right"):
+            row, col = np.indices(a.shape[:2])
+            mask = {"up": row >= (1-t)*96, "down": row < t*96,
+                    "left": col >= (1-t)*160, "right": col < t*160}[kind]
+            frames[i, mask] = b[mask]
+        elif kind == "striped":
+            # Reveal alternate columns within each half. The midpoint looks like a perfect wipe.
+            x = np.arange(160)
+            mask = x//80*80 + x%2*40 + (x%80)//2 < t*160
+            frames[i][:, mask] = b[:, mask]
+        elif kind == "uneven":
+            # Independently fading halves meet at exactly 50% in the middle.
+            mix = t + np.where(np.arange(160) < 80, 1, -1)[:, None]*.15*np.sin(2*np.pi*t)
+            frames[i] = (1-mix)*a + mix*b
     subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                     "-s", "160x96", "-r", "24", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                     str(path)], input=frames.tobytes(), check=True)
@@ -149,13 +163,54 @@ def test_transition_growth_requires_a_visible_edit(tmp_path, kind):
         rows = []
         cfg = {"output": {"dir": str(tmp_path / str(stride) / "output")}}
         growth.ensure_dynamic_transition_in_registry(second, config=cfg, out_novel=rows)
-        if kind in ("hold", "flash"):
+        if kind in ("hold", "flash", "striped", "uneven"):
             assert not second["transition"] and not rows
             continue
         row, = rows
-        assert row["type"] == kind and row["evidence_tier"] == "observed"
+        assert row["evidence_tier"] == "observed"
         assert row["duration_seconds"] == (0 if kind == "cut" else .5)
-        assert kind.title() in row["name"]
+        if kind in ("left", "right", "up", "down"):
+            assert row["type"] == "wipe" and row["direction"] == kind
+            assert row["key"] == f"wipe_{kind}_0.5"
+            assert row["name"] == f"Wipe {kind.title()} · 0.5 s"
+        else:
+            assert row["type"] == kind and kind.title() in row["name"]
+            assert "direction" not in row
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_low_contrast_transition_at_60_fps(tmp_path):
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config = {"generation_mode": "production", "feedback_probe": True,
+              "output": {"dir": str(tmp_path / "output"), "width": 256, "height": 144, "fps": 60},
+              "render": {"engine": "procedural"},
+              "registry_mappings": [dict(domain="color", name="Dark Ember", key="ember", r=215, g=0, b=0)]}
+    prompt = "A solid red frame. Wipe left to solid Dark Ember at 0.75 seconds over 0.5 seconds. No sound."
+    generator = ProceduralVideoGenerator(config=config)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "edit.mp4")
+    assert generator.last_verification["status"] == "pass"
+    for stride in (1, 2):
+        _, second = extract_dynamic_per_window(path, sample_every=stride)
+        transition = second["transition"]
+        assert transition["type"] == "wipe" and transition["direction"] == "left"
+        assert transition["duration_seconds"] == pytest.approx(.5, abs=stride/60 + .001)
+
+
+def test_transition_directions_coexist_with_primitive(tmp_path):
+    from src.knowledge import growth_per_instance as growth
+
+    rows = []
+    cfg = {"output": {"dir": str(tmp_path / "output")}}
+    for direction in (None, "up", "down", "left", "right", "up"):
+        transition = {"type": "wipe", "duration_seconds": .5}
+        if direction:
+            transition["direction"] = direction
+        growth.ensure_dynamic_transition_in_registry({"transition": transition}, config=cfg, out_novel=rows)
+    assert [r["key"] for r in rows] == [
+        "wipe_0.5", "wipe_up_0.5", "wipe_down_0.5", "wipe_left_0.5", "wipe_right_0.5"]
+    assert len({r["name"] for r in rows}) == 5
 
 
 def test_invalid_stride(clip):
