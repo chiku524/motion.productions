@@ -7,11 +7,12 @@ The production Python planner builds a shared timeline for two to six individual
 Use a two-second clip for these examples.
 
 * `A solid red frame. Cut to solid blue at 0.75 seconds. No sound.`
+* `A solid red frame. Wipe right to solid blue at 0.25 seconds over 1.5 seconds. No sound.`
 * `A solid Bright Ember frame. Dissolve to solid Deep Ocean Blue at 0.75 seconds over 0.5 seconds. Sound named Glass Chime.`
 
-The second example requires those three names in the registry. The first works with primitive colors. A cut switches on the first frame at or after the requested time. A dissolve interpolates the two RGB values linearly, beginning at the requested time. A named sound can continue across the edit. The preview lists both color bindings and the timed action.
+The last example requires those three names in the registry. The others use primitive colors. A cut switches on the first frame at or after the requested time. A dissolve interpolates the two RGB values linearly, beginning at the requested time. A wipe moves a straight edge left, right, up or down at constant speed. A rightward wipe reveals the new color from the left. The renderer rounds the edge to even pixel coordinates for 4:2:0 video. A named sound can continue across the edit. The preview lists both color bindings and the timed action.
 
-This initial edit control supports one transition between two uniform fields. It uses the ungraded procedural renderer even if the studio is selected. Leave at least one visible frame at each endpoint and three frame intervals for a dissolve. The two colors must differ by at least 32 levels on one channel. Editing between actor scenes remains open. See [delivery checks](OUTPUT_VERIFICATION.md#timed-color-edits).
+This initial edit control supports one transition between two uniform fields. It uses the ungraded procedural renderer even if the studio is selected. Leave at least one visible frame at each endpoint and three frame intervals for a dissolve or wipe. The two colors must differ by at least 32 levels on one channel. Editing between actor scenes remains open. See [delivery checks](OUTPUT_VERIFICATION.md#timed-color-edits).
 
 ## Referring to individual subjects
 

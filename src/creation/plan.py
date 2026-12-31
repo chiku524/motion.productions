@@ -117,7 +117,7 @@ def _sound_sequence(prompt):
 _PAN = re.compile(r"\b(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)\b", re.I)
 _SIZE = re.compile(r"\b(diameter|width)\s+(?:of\s+)?(-?\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+)?frame width\b", re.I)
 _COLOR_EDIT = re.compile(
-    r"(?:a |an )?solid (.+?) frame[.,]\s*(cut|dissolve) to solid (.+?) at (\d+(?:\.\d+)?)\s*(?:s|seconds?)"
+    r"(?:a |an )?solid (.+?) frame[.,]\s*(cut|dissolve|wipe (?:left|right|up|down)) to solid (.+?) at (\d+(?:\.\d+)?)\s*(?:s|seconds?)"
     r"(?: over (\d+(?:\.\d+)?)\s*(?:s|seconds?))?[.,! ]*", re.I,
 )
 _FIXED = re.compile(
@@ -448,19 +448,21 @@ def compile_scene_plan(
             from .builder import _directed_colors
             from ..cinematography import ShotSpec
 
-            kind = edit[2].lower()
+            kind, _, direction = edit[2].lower().partition(" ")
             start, length = float(edit[4]), float(edit[5] or 0)
             name = " ".join(edit[3].lower().split())
             target = _directed_colors(knowledge).get(name)
             if spec.creation_mode != "solid" or not target:
                 plan.warnings.append("A color edit requires two resolved colors.")
             elif not (0 < start <= start + length < duration) or (
-                    kind == "cut" and edit[5] is not None or kind == "dissolve" and not length):
-                plan.warnings.append("Place the edit inside the clip and give a positive duration only for a dissolve.")
+                    kind == "cut" and edit[5] is not None or kind != "cut" and not length):
+                plan.warnings.append("Place the edit inside the clip and give a positive duration for dissolves and wipes only.")
             elif max(abs(a-b) for a, b in zip(spec.palette_colors[0], target["rgb"])) < 32:
                 plan.warnings.append("Choose colors at least 32 levels apart on one RGB channel.")
             else:
                 action = {"verb": kind, "start": start, "end": start + length}
+                if direction:
+                    action["direction"] = direction
                 spec.instance["color_edit"] = action
                 spec.instance["actions"] = [action]
                 spec.palette_colors = [spec.palette_colors[0], target["rgb"]]

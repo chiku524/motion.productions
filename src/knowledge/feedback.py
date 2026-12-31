@@ -317,12 +317,15 @@ def _targets(prompt, plan, report):
     rate = report.get("fps", 24)
     fps = int(rate) if rate in _AUDIO_RATES else None
     if (fps and "fps" in report and "color_edit" in wants
-            and failed & {"color_edit", "color_edit_timing", "field_uniformity"}):
+            and failed & {"color_edit", "color_edit_timing", "field_uniformity", "wipe_fields"}):
         before, after, start, length = wants["color_edit"]
         if (0 < start <= start+length <= min(plan.duration, (2*fps-1)/fps)
                 and (not length or length*fps >= 3)):
+            edit = "dissolve" if length else "cut"
+            if "wipe" in wants:
+                edit = "wipe " + wants["wipe"]
             yield "balanced", json.dumps({
-                "edit": "dissolve" if length else "cut", "colors": [_probe_color(before), _probe_color(after)],
+                "edit": edit, "colors": [_probe_color(before), _probe_color(after)],
                 "start": start, "duration": length, "fps": fps}, sort_keys=True)
     if fps and routing and "sound_sides" not in wants:
         cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
@@ -793,8 +796,13 @@ def _probe_hit(fields, result):
         return False
     checks = result.get("checks", {})
     if "edit" in fields:
-        required = ("video_frames", "audio_duration", "silence", "color_edit", "color_edit_timing", "field_uniformity")
+        wipe = fields["edit"].startswith("wipe ")
+        spatial = "wipe_fields" if wipe else "field_uniformity"
+        required = ("video_frames", "audio_duration", "silence", "color_edit", "color_edit_timing", spatial)
         if not all(checks.get(key, {}).get("status") == "pass" for key in required):
+            return False
+        timing = checks["color_edit_timing"].get("expected") or {}
+        if wipe and timing.get("direction") != fields["edit"].split()[1]:
             return False
         edit = checks["color_edit"].get("expected") or {}
         return (result.get("fps") == fields["fps"] and result.get("frames") == 2*fields["fps"]

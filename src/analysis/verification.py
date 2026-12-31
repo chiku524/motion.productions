@@ -252,7 +252,7 @@ def _requirements(prompt, bindings):
             r"(?:fixed|locked|static|stationary) camera|no camera movement"):
         wants["camera"] = True
     edit = re.fullmatch(
-        rf"(?:a |an )?solid ({palette}) frame[.,]\s*(cut|dissolve) to solid ({palette}) "
+        rf"(?:a |an )?solid ({palette}) frame[.,]\s*(cut|dissolve|wipe (?:up|down|left|right)) to solid ({palette}) "
         r"at (\d+(?:\.\d+)?)\s*(?:seconds?|s)(?: over (\d+(?:\.\d+)?)\s*(?:seconds?|s))?",
         text.strip(" .,!"))
     if edit:
@@ -263,6 +263,8 @@ def _requirements(prompt, bindings):
             unsupported.append("indistinct_colors")
         else:
             wants["color_edit"] = (before, after, float(edit[4]), float(edit[5] or 0))
+            if edit[2].startswith("wipe "):
+                wants["wipe"] = edit[2].split()[1]
         if wants.pop("camera", False):
             unsupported.append("camera_on_solid")
         return wants, unsupported
@@ -1403,6 +1405,24 @@ def _field_metrics(native, previous, rgb):
     return float(hits / (native.shape[0] * native.shape[1])), delta / native.size
 
 
+def _wipe_fields(native, direction, before, after):
+    """Infer the front from the strongest channel, then test spatial order in RGB."""
+    vertical = direction in ("up", "down")
+    channel = int(np.abs(np.subtract(before, after)).argmax())
+    profile = native[..., channel].mean(axis=1 if vertical else 0)
+    front = int(np.count_nonzero(abs(profile-after[channel]) < abs(profile-before[channel])))
+    bands = native if vertical else native.transpose(1, 0, 2)
+    if direction in ("left", "up"):
+        bands = bands[::-1]
+    # Allow chroma bleed at the measured seam only, never on a full-field hold.
+    margin = 2 if 0 < front < len(profile) else 0
+    incoming = bands[:max(0, front-margin)]
+    outgoing = bands[front+margin:]
+    hits = sum(len(region)*_field_metrics(region, None, rgb)[0]
+               for region, rgb in ((incoming, after), (outgoing, before)) if len(region))
+    return front, len(profile), hits / max(1, len(incoming)+len(outgoing))
+
+
 def _video_timing(path, frames, fps, check):
     """Return the measured rate only when frame indices represent playback times."""
     try:
@@ -1475,8 +1495,14 @@ def _video(path, wants):
                 # presentation rate is known, including repeated held frames.
                 if raw != last_raw:
                     mean = native.mean(axis=(0, 1))
-                    fraction, _ = _field_metrics(native, None, np.rint(mean))
+                    if "wipe" in wants:
+                        front, extent, fraction = _wipe_fields(native, wants["wipe"], *wants["color_edit"][:2])
+                        measurements["wipe_extent"] = extent
+                    else:
+                        fraction, _ = _field_metrics(native, None, np.rint(mean))
                     coverage = min(coverage, fraction)
+                if "wipe" in wants:
+                    measurements.setdefault("wipe_fronts", []).append(front)
                 measurements.setdefault("field_colors", []).append(mean)
                 last_raw = raw
             if "fullFrame" in measurements:
@@ -2521,17 +2547,27 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         before, after, start, length = wants["color_edit"]
         times = np.arange(frames) / fps
         if not 0 < start <= start+length <= times[-1] or (length and length*fps < 3):
-            check("color_edit", None, None, "visible endpoints and at least three dissolve intervals")
+            check("color_edit", None, None, "visible endpoints and at least three intervals for a dissolve or wipe")
         else:
             mix = np.clip((times-start)/length, 0, 1) if length else (times >= start).astype(float)
             expected = np.asarray(before) + mix[:, None]*(np.asarray(after)-before)
             means = np.asarray(measurements["field_colors"])
-            _check_color_edit_timing(means, times, fps, start, length, check)
+            if "wipe" in wants:
+                distance = np.abs(np.asarray(measurements["wipe_fronts"])-mix*measurements["wipe_extent"])
+                check("color_edit_timing", distance.max() <= 2,
+                      {"worstFrame": int(distance.argmax()), "maxPixelError": round(float(distance.max()), 3)},
+                      {"direction": wants["wipe"], "tolerancePixels": 2})
+            else:
+                _check_color_edit_timing(means, times, fps, start, length, check)
             error = np.abs(means-expected).max(axis=1)
             check("color_edit", error.max() <= 8,
                   {"worstFrame": int(error.argmax()), "maxError": round(float(error.max()), 3)},
                   {"from": before, "to": after, "start": start, "duration": length})
-        check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
+        if "wipe" in wants:
+            check("wipe_fields", coverage >= .99, round(coverage, 4),
+                  "99% within 8 levels of the ordered colors outside the seam")
+        else:
+            check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
     if wants.get("solid"):
         check("solid_rgb", coverage >= .99 if "rgb" in wants else None,
               round(coverage, 4) if "rgb" in wants else None, wants.get("rgb"))

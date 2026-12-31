@@ -209,7 +209,8 @@ def test_single_sound_probe_preserves_side_and_requires_known_rate():
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("edit,span,reason", [
-    ("Cut", "", "field_uniformity"), ("Dissolve", " over 1.5 seconds", "color_edit_timing")])
+    ("Cut", "", "field_uniformity"), ("Dissolve", " over 1.5 seconds", "color_edit_timing"),
+    ("Wipe down", " over 1.5 seconds", "wipe_fields")])
 def test_color_edit_probe(monkeypatch, edit, span, reason):
     from src.creation.plan import compile_scene_plan
 
@@ -229,6 +230,8 @@ def test_color_edit_probe(monkeypatch, edit, span, reason):
 
     def check_controls(fields, result):
         assert not original({**fields, "start": .5}, result)
+        if edit == "Wipe down":
+            assert not original({**fields, "edit": "wipe up"}, result)
         assert not original({**fields, "colors": fields["colors"][::-1]}, result)
         assert not original(fields, {**result, "fps": 24})
         incomplete = dict(result["checks"])

@@ -1221,6 +1221,15 @@ def render_frame(
                 color = spec.palette_colors[1]
             else:
                 mix = (t-edit["start"]) / (edit["end"]-edit["start"])
+                if edit["verb"] == "wipe":
+                    frame = np.full((height, width, 3), color, dtype=np.uint8)
+                    direction = edit["direction"]
+                    rows = frame if direction in ("up", "down") else frame.swapaxes(0, 1)
+                    if direction in ("up", "left"):
+                        rows = rows[::-1]
+                    # Align the moving boundary with YUV 4:2:0 chroma samples.
+                    rows[:2*round(len(rows)*mix/2)] = spec.palette_colors[1]
+                    return frame
                 color = np.rint(np.asarray(color)*(1-mix) + np.asarray(spec.palette_colors[1])*mix)
         return np.full((height, width, 3), color, dtype=np.uint8)
     t_motion = float(t)

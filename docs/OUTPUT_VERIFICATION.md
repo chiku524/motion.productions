@@ -34,6 +34,12 @@ We rendered a red field changing to the local Deep Ocean Blue alias at 0.75 seco
 
 At 256×144 we tested four endpoint pairs at 12, 24, 30 and 60 fps. All 16 cuts at 0.317 seconds passed, and all 32 one-frame shifts failed. All 16 dissolves from 0.25 to 1.75 seconds passed, as did 48 more with randomized low-contrast endpoints and fractional start times. Moving the requested dissolve three frames earlier or later produced 24 scorable controls. RGB alone accepted 14 of them. Timing rejected all 24. The eight shifted 12 fps cases lacked a visible hold at one end and remained unsupported.
 
+### Directional color wipes
+
+A wipe and a dissolve can have the same frame means. For a [directional wipe](COMPOSITION.md#timed-solid-color-edits), the verifier measures how many rows or columns are closer to the incoming color on the channel with the greatest contrast. The `color_edit_timing` check compares that distance to the requested linear travel at every presentation time, allowing two pixels of error. The `wipe_fields` check requires at least 99% of pixels outside a two-pixel margin on each side of the measured edge to match the correct endpoint within eight RGB levels per channel. A reversed wipe can pass the mean and distance checks but fails spatial order.
+
+We encoded 64 two-second 256×144 H.264/AAC clips with four endpoint pairs, four directions and rates of 12, 24, 30 and 60 fps. All passed. The worst measured edge error was 0.978 pixels and the largest mean channel error was 3.312 levels. All 192 controls failed when rescored for the opposite direction, a two-frame delay or a dissolve. These checks cover one straight boundary between solid fields. They can miss changes within the seam tolerance, especially for slow wipes.
+
 ## Registry alias checks
 
 The verifier resolves each explicit sound name against its complete cue, regardless of binding order. End the cue with a comma, semicolon, sentence punctuation or the end of the prompt. A single cue needs one matching sound.L1 binding with all five integer bins in range. Repeated cues may reuse a consistent mapping. A duplicate binding for a single cue yields `ambiguous_sound`. A missing or malformed cell leaves the cue unsupported. Words in that cue cannot supply a subject or color.

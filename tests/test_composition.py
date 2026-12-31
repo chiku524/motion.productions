@@ -51,6 +51,39 @@ def test_timed_color_edit(config, tmp_path, verb, span):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("side,opposite", [("left", "right"), ("right", "left"), ("up", "down"), ("down", "up")])
+def test_color_edit_wipe(config, tmp_path, side, opposite):
+    config["registry_mappings"] = [
+        dict(domain="color", name="Deep Ocean Blue", key="sea", r=14, g=70, b=121),
+        dict(domain="sound", name="Glass Chime", key="s2.08-4-0-1-0")]
+    prompt = (f"A solid red frame. Wipe {side} to solid Deep Ocean Blue at 0.37 seconds over 1.2 seconds. "
+              "Sound named Glass Chime.")
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    assert not plan.warnings
+    action, = plan.preview()["actions"]
+    assert action["verb"] == "wipe" and action["direction"] == side
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "wipe.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["wipe_fields"]["status"] == "pass"
+    assert result["checks"]["sound_window"]["status"] == "pass"
+    with io.get_reader(str(path)) as reader:
+        middle = reader.get_data(24)
+    for row, col in ((20, 20), (20, 300), (170, 20), (170, 300)):
+        incoming = {"right": col < 160, "left": col > 160, "down": row < 96, "up": row > 96}
+        expected = (14, 70, 121) if incoming[side] else (255, 0, 0)
+        assert np.allclose(middle[row, col], expected, atol=8)
+    reversed_edit = verify_output(path, prompt.replace(side, opposite), 2, bindings=plan.bindings)
+    assert reversed_edit["checks"]["color_edit"]["status"] == "pass"
+    assert reversed_edit["checks"]["wipe_fields"]["status"] == "fail"
+    late = verify_output(path, prompt.replace("0.37", "0.41"), 2, bindings=plan.bindings)
+    assert late["checks"]["color_edit_timing"]["status"] == "fail"
+    blended = verify_output(path, prompt.replace(f"Wipe {side}", "Dissolve"), 2, bindings=plan.bindings)
+    assert blended["checks"]["field_uniformity"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_color_edit_dissolve_timing_within_rgb_tolerance(config, tmp_path):
     config["registry_mappings"] = [
         dict(domain="color", name="Dark Ember", key="ember", r=215, g=0, b=0)]
@@ -67,7 +100,8 @@ def test_color_edit_dissolve_timing_within_rgb_tolerance(config, tmp_path):
 
 
 @pytest.mark.parametrize("edit", ["Cut to solid red at 1s", "Cut to solid blue at 2s",
-                                  "Dissolve to solid green at 1s", "Cut to solid Unknown Shade at 1s"])
+                                  "Dissolve to solid green at 1s", "Wipe right to solid blue at 1s",
+                                  "Cut to solid Unknown Shade at 1s"])
 def test_invalid_color_edit(config, edit):
     plan = compile_scene_plan(f"A solid red frame. {edit}.", 2, config=config)
     assert plan.warnings
