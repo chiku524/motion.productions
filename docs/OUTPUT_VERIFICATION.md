@@ -571,6 +571,12 @@ Six one-second H.264/AAC clips with silent mono and stereo tracks at 12, 24 and 
 
 ## Named sound continuity
 
+The `sound_continuity` check rejects at least 100 ms of uninterrupted digital silence in a requested named soundtrack. It measures consecutive samples with magnitude at most one at 44.1 kHz, including leading and trailing silence within the decoded clip. The report gives the longest run's start and length in samples, the requested route and the phase containing its midpoint. Exactly 4,410 silent samples fail. The threshold allows short quiet passages within a synthesized frame, including gated tones at 12 fps.
+
+An unassigned sound can move between speakers. A stereo pair needs signal on both channels independently. For a channel handoff the check follows the assigned speaker across the frame boundary, so an outage spanning a switch counts as one gap. For a mono mix this check covers the combined signal. Noise, codec residue or another audible layer can mask a missing sound. The five-bin, timing and layer checks still apply separately.
+
+We rendered 12 two-second clips covering a single sound, a sequence, a channel handoff and a stereo pair at 12, 24 and 60 fps. We muted the first channel at 0.5 seconds for either 50 ms or 250 ms and re-encoded each edit in AAC and ALAC. Previously 22 of 24 quarter-second gaps passed verification. The new check rejected all 24. All 12 originals and all 24 short-gap controls passed.
+
 The verifier splits decoded audio at rounded sample offsets for each video frame. The `sound_cell` score covers the entire clip. The `sound_window` check reports the weakest window's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and uses the [verified video clock](#video-presentation-timing).
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.

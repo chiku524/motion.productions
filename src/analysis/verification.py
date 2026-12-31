@@ -1989,6 +1989,46 @@ def _audio(path, *, channels=1):
     return samples, [float(e[0]) / 100 for e in events], [float(power[e].sum()) for e in events]
 
 
+def _sound_continuity(samples, fps, frames, wants, check):
+    """Find uninterrupted digital silence in the requested channel routes."""
+    times = wants.get("sound_times", [])
+    if not all(0 < t < frames/fps for t in times):
+        return
+    cuts = [round(round(t*fps)*RATE/fps) for t in times]
+    stop = round(frames*RATE/fps)
+    if any(a >= b for a, b in zip([0, *cuts], [*cuts, stop])):
+        return  # The phase checks report unsupported timing.
+    pcm = samples[:stop]
+    if pcm.ndim == 1:
+        pcm = pcm[:, None]
+    active = (pcm > 1) | (pcm < -1)
+    if "stereo" in wants:
+        routes = {"left": active[:, 0], "right": active[:, 1]}
+    elif "sound_sides" in wants:
+        routed = np.zeros(len(active), dtype=bool)
+        for start, end, side in zip([0, *cuts], [*cuts, stop], wants["sound_sides"]):
+            routed[start:end] = active[start:end, int(side == "right")]
+        routes = {"assigned": routed}
+    else:
+        routes = {wants.get("isolated", "any"): active.any(axis=1)}
+
+    longest = start_sample = 0
+    route = None
+    for name, signal in routes.items():
+        # Active sentinels include leading and trailing silence in the search.
+        edges = np.flatnonzero(np.diff(np.r_[True, signal, True]))
+        if edges.size:
+            runs = edges[1::2] - edges[::2]
+            i = int(runs.argmax())
+            if runs[i] > longest:
+                longest, start_sample, route = int(runs[i]), int(edges[2*i]), name
+    phase = 1 + int(np.searchsorted(cuts, start_sample + longest//2, side="right"))
+    check("sound_continuity", longest < RATE//10,
+          {"startSample": start_sample, "silentSamples": longest, "sampleRate": RATE,
+           "route": route, "phase": phase},
+          "less than 100 ms of consecutive silence on each requested route")
+
+
 def _measured_bins(samples, fps, frames):
     if samples.ndim == 2:
         return np.stack([_measured_bins(channel, fps, frames) for channel in samples.T], axis=1)
@@ -2757,6 +2797,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             other = samples[:, 1-index]
             peak = max(abs(int(other.min())), abs(int(other.max())))
             check("channel_isolation", peak <= 1, peak, f"peak <= 1 outside the {side} channel")
+    if selected is not None and ("acoustics" in wants or "sound_cells" in wants
+                                 or "mono_mix" in wants or ("stereo" in wants and channels == 2)):
+        _sound_continuity(selected, fps, frames, wants, check)
     if selected is not None and "acoustics" in wants:
         _acoustics(selected, fps, frames, wants["acoustics"], check, report)
     if selected is not None and "sound_cells" in wants:

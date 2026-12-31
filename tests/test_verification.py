@@ -18,6 +18,28 @@ from src.procedural.generator import ProceduralVideoGenerator
 BRIEF = "A red ball bounces twice to the right with progressively quieter impact sounds. Fixed camera."
 
 
+@pytest.mark.parametrize("start,length", [(0, 4410), (40900, 4409), (40900, 4410), (83790, 4410)])
+def test_continuity_counts_exact_routed_samples(start, length):
+    from src.analysis.verification import _sound_continuity
+
+    pcm = np.full((88200, 2), -32768, dtype=np.int16)
+    pcm[start:start+length, 0] = 1
+    pcm[start:start+length, 1] = -1
+    # The inactive speaker remains loud across the handoff.
+    pcm[:44100, 1] = pcm[44100:, 0] = 100
+    checks = {}
+
+    def check(name, passed, observed, expected):
+        checks[name] = passed, observed
+
+    _sound_continuity(pcm, 24, 48, {"sound_sides": ["left", "right"], "sound_times": [1]}, check)
+    passed, gap = checks["sound_continuity"]
+    assert passed == (length < 4410)
+    assert gap["startSample"] == start and gap["silentSamples"] == length
+    _sound_continuity(pcm, 24, 48, {}, check)
+    assert checks["sound_continuity"][0]
+
+
 def test_weakest_window_matches_direct_scan():
     from src.analysis.verification import _weakest_window
 

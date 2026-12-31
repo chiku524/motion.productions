@@ -327,6 +327,21 @@ def _targets(prompt, plan, report):
             yield "balanced", json.dumps({
                 "edit": edit, "colors": [_probe_color(before), _probe_color(after)],
                 "start": start, "duration": length, "fps": fps}, sort_keys=True)
+    if fps and "fps" in report and "sound_continuity" in failed and not routing:
+        # A dropout alone warrants an encoded retry, without penalizing a
+        # sound cell that still matched the majority of delivered frames.
+        gap = checks["sound_continuity"].get("observed") or {}
+        index = gap.get("phase", 1) - 1
+        cells = wants.get("sound_cells", [wants.get("acoustics")])
+        if 0 <= index < len(cells) and cells[index] is not None:
+            key = f"sound_phase_{index+1}" if "sound_cells" in wants else "sound_window"
+            if checks.get(key, {}).get("status") == "pass":
+                ordinal = _sound_ordinal(cells[index])
+                if "isolated" in wants:
+                    side = wants["sound_sides"][index] if "sound_sides" in wants else wants["isolated"]
+                    yield _audio_target({"isolated": [ordinal], "side": side}, fps)
+                else:
+                    yield _audio_target({"single_sound": [ordinal]}, fps)
     if fps and routing and "sound_sides" not in wants:
         cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
         for cell in cells:
@@ -349,13 +364,15 @@ def _targets(prompt, plan, report):
         if f"sound_layer_{i}" in failed:
             yield "sound", str(_sound_ordinal(bins))
     # Test the combination without attributing a joint failure to one cell.
-    if (fps and mix and failed & {"sound_mix", "sound_band_coverage", "sound_tone_isolation"}
+    if (fps and mix and failed & {"sound_mix", "sound_band_coverage", "sound_tone_isolation", "sound_continuity"}
             and all(checks.get(f"sound_layer_{i+1}", {}).get("status") == "pass" for i in range(len(mix)))):
         ordinals = sorted(map(_sound_ordinal, mix))
         yield _audio_target({"mono_mix": ordinals}, fps)
     for i, phase in enumerate(stereo):
         suffix = f"_{i+1}" if len(stereo) > 1 else ""
-        if (fps and "sound_overlap" + suffix in failed and all(
+        dropout = ("sound_continuity" in failed
+                   and (checks["sound_continuity"].get("observed") or {}).get("phase") == i+1)
+        if (fps and (dropout or "sound_overlap" + suffix in failed) and all(
                 checks.get("sound_" + side + suffix, {}).get("status") == "pass" for side in ("left", "right"))):
             pair = [_sound_ordinal(phase[side]) for side in ("left", "right")]
             yield _audio_target({"stereo": pair}, fps)
@@ -813,7 +830,7 @@ def _probe_hit(fields, result):
         fps = fields.get("fps", 24)
         if result.get("fps") != fps or result.get("frames") != 2*fps:
             return False
-        required = {"audio_duration", "video_frames"}
+        required = {"audio_duration", "video_frames", "sound_continuity"}
         switches = {}
         cuts = _audio_cuts(fields)
         phases = range(1, len(cuts)+2)

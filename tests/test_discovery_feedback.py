@@ -148,6 +148,50 @@ def test_decoded_followup_after_color_survey(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("cue,channel,expected", [
+    ("Sound named Bell.", 0, {"single_sound": [4356]}),
+    ("Sound named Bell, then at 1s sound named Reed.", 0, {"single_sound": [3268]}),
+    ("Left channel only: sound named Bell, then at 1s right channel only: sound named Reed.",
+     1, {"isolated": [3268], "side": "right"}),
+    ("Left channel: sound named Bell, right channel: sound named Reed.", 1, {"stereo": [4356, 3268]}),
+])
+def test_named_sound_dropout_retry(tmp_path, monkeypatch, cue, channel, expected):
+    import subprocess
+    from src.analysis.verification import _audio, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    labels = [("Bell", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0")]
+    config = {"output": {"dir": str(tmp_path / "output"), "width": 160, "height": 96, "fps": 24},
+              "generation_mode": "production", "render": {"engine": "procedural"},
+              "registry_mappings": [dict(domain="sound", key=key, name=name) for name, key in labels]}
+    prompt = "A solid blue frame. " + cue
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "full.mp4")
+    clean = generator.last_verification
+    assert clean["status"] == "pass"
+    channels = clean["audioChannels"]
+    pcm = _audio(path, channels=channels)[0][:88200].reshape(-1, channels)
+    pcm = pcm.astype("<i2")
+    pcm[55125:66150, channel] = 0
+    muted = tmp_path / "gap.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ar", "44100",
+                    "-ac", str(channels), "-i", "-", "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+                    "-c:a", "alac", str(muted)], input=pcm.tobytes(), check=True)
+    report = verify_output(muted, prompt, 2, bindings=plan.bindings)
+    assert [k for k, v in report["checks"].items() if v["status"] != "pass"] == ["sound_continuity"]
+    gap = report["checks"]["sound_continuity"]["observed"]
+    assert gap["silentSamples"] >= 11025 and gap["phase"] == (2 if "then" in cue else 1)
+    feedback.capture(prompt, plan, report)
+    row, = feedback.priorities()
+    assert row["role"] == "balanced" and json.loads(row["target"]) == expected
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("fps", [12, 24, 60])
 def test_decoded_single_sound_followup(tmp_path, monkeypatch, fps):
     import subprocess
@@ -510,7 +554,7 @@ def test_probe_splits_short_runs_and_does_not_bridge_a_good_switch():
 
 def test_probe_requires_every_stereo_phase_and_each_changing_side():
     fields = {"stereo": [1, 2, 2, 1, 3, 1], "cuts": [18, 36]}
-    keys = ["stereo_channels", "audio_duration", "video_frames"]
+    keys = ["stereo_channels", "audio_duration", "sound_continuity", "video_frames"]
     keys.extend(f"sound_{s}_{i}" for s in ("left", "right", "overlap") for i in (1, 2, 3))
     checks = {key: {"status": "pass"} for key in keys}
     for key, frame in (("sound_left_switch_1", 18), ("sound_right_switch_1", 18), ("sound_left_switch_2", 36)):
@@ -526,7 +570,7 @@ def test_probe_requires_every_stereo_phase_and_each_changing_side():
 
 def test_switch_probe_cannot_pass_with_missing_or_retimed_evidence():
     fields = {"sequence": [4356, 3268], "cut": 18}
-    checks = {k: {"status": "pass"} for k in ("video_frames", "audio_duration", "sound_phase_1", "sound_phase_2")}
+    checks = {k: {"status": "pass"} for k in ("video_frames", "audio_duration", "sound_continuity", "sound_phase_1", "sound_phase_2")}
     result = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
     assert not feedback._probe_hit(fields, result)
     checks["sound_switch"] = {"status": "pass", "expected": {"frame": 24}}
@@ -610,7 +654,7 @@ def test_mono_layer_failure_selects_only_its_cell():
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("count,failed,fps", [(2, "sound_mix", 24), (3, "sound_band_coverage", 24),
-                                              (3, "sound_tone_isolation", 60)])
+                                              (3, "sound_tone_isolation", 60), (2, "sound_continuity", 30)])
 def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed, fps):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     names = ("Secret Chime", "Private Reed", "Quiet Whistle")[:count]
@@ -644,7 +688,7 @@ def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch
 
 def test_mono_probe_requires_independent_evidence_for_all_layers():
     fields = {"mono_mix": [123, 456]}
-    checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "video_frames",
+    checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "sound_continuity", "video_frames",
               "sound_band_coverage", "sound_tone_isolation", "sound_layer_1", "sound_layer_2", "sound_mix")}
     report = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
     assert feedback._probe_hit(fields, report)

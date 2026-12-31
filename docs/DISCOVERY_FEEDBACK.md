@@ -61,6 +61,10 @@ Before [gated tone calibration](OUTPUT_VERIFICATION.md#gated-tones-across-frame-
 
 ## Single named sounds after encoding
 
+A [sustained dropout](OUTPUT_VERIFICATION.md#named-sound-continuity) can fail an encoded delivery even when the cell still passes its window checks. In that case the balanced worker retries the phase at the midpoint of the longest gap. It retains any assigned side, stereo pair or mono mix. A dropout alone adds no WAV survey penalty. Every balanced audio probe now requires passing continuity evidence. A successful retry tests the requested sounds in isolation. Only a later comparable delivery can establish recovery.
+
+We removed 250 ms from the second half of four local 24 fps clips. The single sound, two-sound sequence, rightward channel handoff and stereo pair each failed only continuity and scheduled one balanced retry. All four probes passed.
+
 When a standalone named sound fails `sound_cell` or `sound_window`, the sound survey retains the cell as a WAV target. The balanced worker can also test that cell through H.264/AAC delivery at the original frame rate. Its queue entry contains only the registry ordinal and, for rates other than 24 fps, the frame rate. The worker substitutes a local alias, confirms the planned registry key, then decodes a two-second clip. A hit requires all five requested bins in the report, passing individual and joint checks, a passing weakest window, full video frame count and correct audio duration. An explicit left-only or right-only request uses the existing isolated-channel probe to retain its routing.
 
 At 12, 24 and 60 fps we muted a rendered clip for cell `s2.08-4-0-1-0` and verified that each failure queued both roles. Each balanced probe passed. Its follow-up remained pending until the original clean clip was scored again. The sound survey stayed pending throughout.
