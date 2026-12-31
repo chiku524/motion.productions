@@ -589,6 +589,12 @@ We added 840, 960, 1140, 1200 and 1260 Hz separately at peak amplitude 0.020 to 
 
 All 40 clean trios passed across these five rates, four attack bins and two octave layouts. The lowest isolation score was 43/48 for the shared octave with attack bin 3. The 1140 Hz addition still passed at 48 and 60 fps. All 25 quieter edits at amplitude 0.012 passed. The check cannot reliably separate arbitrarily close or quiet tones, identify a peak's source or establish the number of instruments.
 
+#### Adjacent peaks over four frames
+
+For attack bins 1 and 2 the verifier also checks four consecutive frames when available, usually starting one frame before the current sample. The window shifts inward at either end of the clip. Peaks four to seven bins apart in this Hann spectrum are approximately one to two single-frame bins apart. The same 12% peak power and 8% local evidence rules apply. The secondary peak must also exceed twice the power at its mirror frequency across the dominant peak. This guards against symmetric sidebands from amplitude modulation. Strong attacks and decays can produce asymmetric sidebands even on clean audio, so attack bins 0 and 3 retain the one- and two-frame tests alone.
+
+With the four-frame check, all 40 clean trios above passed and all 25 edits at amplitude 0.020 failed isolation. For the 1140 Hz edits at 48 and 60 fps the weakest windows had zero clean frames while layer and band coverage checks passed. The 25 edits at amplitude 0.012 still passed. Repeating the shared-octave test at 23, 29, 41, 49 and 59 fps gave ten clean passes across attack bins 1 and 2. Four of the five 1140 Hz additions at amplitude 0.020 with attack bin 1 failed. The 29 fps edit passed with 26 of 29 clean frames in its weakest window. Peak alignment and relative level still affect sensitivity.
+
 ### Shared octaves
 
 For two tones in one octave, the verifier converts each registry crossing-rate boundary to Hz using two zero crossings per cycle. At 44.1 kHz the 0.06 boundary splits band 4 at 1323 Hz. The lower interval spans 800–1323 Hz and the upper spans 1323–1600 Hz, with the boundary assigned to the upper interval. The verifier uses the prompt order and ignores synthesis frequencies and binding gain.

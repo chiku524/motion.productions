@@ -484,6 +484,49 @@ def test_close_tones_require_evidence_in_current_frame(size):
         assert _competing_tone(mixed, hz, intervals, local=local) is expected
 
 
+def test_adjacent_tone_needs_asymmetry_and_local_support():
+    from src.analysis.verification import _competing_tone
+
+    t = np.arange(4*735) / 44100
+    hz = np.fft.rfftfreq(t.size, 1/44100)
+    local_hz = np.fft.rfftfreq(735, 1/44100)
+    main = np.sin(2*np.pi*1080*t)
+    upper = .45*np.sin(2*np.pi*1140*t)
+    lower = .45*np.sin(2*np.pi*1020*t)
+    mixed = main + upper
+    for span, current, expected in [(mixed, mixed, True), (mixed, main, False), (mixed, upper, False),
+                                    (mixed + lower, mixed + lower, False)]:
+        local = local_hz, np.abs(np.fft.rfft(current[:735]))**2
+        assert _competing_tone(span, hz, [(800, 1323)], local=local, narrow=True) is expected
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps,attack", [(48, 1), (60, 1), (48, 3), (60, 0)])
+def test_mono_adjacent_tone_and_clean_envelopes(config, tmp_path, fps, attack):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=fps)
+    config["render"] = {"engine": "procedural", "upgrade_resolution": False}
+    config["registry_mappings"] = [dict(t, key=t["key"].replace("-0-1-", f"-0-{attack}-")) for t in NEAR_TONES]
+    prompt = TRIO + " A red ball moves right."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "clean.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    if attack != 1:
+        return
+    changed = tmp_path / "adjacent.mp4"
+    effect = "aeval=exprs='val(0)+0.020*sin(2*PI*1140*t)',aformat=channel_layouts=mono"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                    "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+    checks = verify_output(changed, prompt, 2, bindings=plan.bindings)["checks"]
+    assert checks["sound_layer_1"]["status"] == checks["sound_band_coverage"]["status"] == "pass"
+    assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
+
+
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
     from copy import deepcopy
     from src.analysis.verification import _requirements, _tone_intervals
