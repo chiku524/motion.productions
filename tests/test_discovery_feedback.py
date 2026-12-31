@@ -219,8 +219,9 @@ def test_balanced_stereo_probe_preserves_failed_phase_order(monkeypatch, timed):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("kind", ["sequence", "return", "swap", "held"])
-def test_switch_probe_decodes_only_the_two_adjacent_phases(monkeypatch, kind):
+@pytest.mark.parametrize("kind,fps", [("sequence", 24), ("return", 24), ("swap", 24), ("held", 24),
+                                      ("swap", 12), ("swap", 42), ("swap", 60)])
+def test_switch_probe_decodes_only_the_two_adjacent_phases(monkeypatch, kind, fps):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
                 for name, key in [("Chime", "s2.08-4-0-1-0"), ("Reed", "s2.06-3-0-1-0"),
@@ -245,7 +246,9 @@ def test_switch_probe_decodes_only_the_two_adjacent_phases(monkeypatch, kind):
     plan = SimpleNamespace(bindings=bindings[::-1], warnings=[], duration=2, spec=SimpleNamespace(render_engine="procedural"))
     checks = {key: {"status": "fail"} for key in failed}
     checks.update({key: {"status": "pass"} for key in passing})
-    feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
+    if fps != 24:
+        expected.update(fps=fps, cut=round(.75*fps))
+    feedback.capture(prompt, plan, {"status": "fail", "checks": checks, "fps": fps})
     row, = feedback.priorities()
     assert row["role"] == "balanced" and json.loads(row["target"]) == expected
     feedback.balanced_probe(8)
@@ -276,7 +279,7 @@ def test_switch_probe_cannot_pass_with_missing_or_retimed_evidence():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("fps", [12, 30, 48, 60])
+@pytest.mark.parametrize("fps", [12, 20, 30, 42, 48, 50, 60])
 def test_audio_probe_preserves_delivery_rate_and_followup(monkeypatch, fps):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
@@ -302,8 +305,8 @@ def test_audio_probe_preserves_delivery_rate_and_followup(monkeypatch, fps):
     result, = reports
     assert result["fps"] == fps and result["frames"] == 2*fps
     assert result["checks"]["sound_switch"]["expected"]["frame"] == fields["cut"]
-    # A cell that passed at 24 fps may genuinely miss at another rate.
-    assert row["outcome"] == ("hit" if result["status"] == "pass" else "miss")
+    assert result["status"] == "pass", result["checks"]
+    assert row["outcome"] == "hit"
     feedback.capture(prompt, plan, {"status": "pass", "fps": 24, "checks": {}})
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
     feedback.capture(prompt, plan, {"status": "pass", "fps": fps, "checks": {}})

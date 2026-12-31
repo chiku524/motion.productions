@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ..knowledge import keyspace as K
-from .features import measure_audio_frame
+from .features import FFT_MAX, measure_audio_frame
 
 PEAK_CEILING = 10 ** (-1.0 / 20.0)  # -1 dBFS
 _TRIALS = 3
@@ -51,6 +51,11 @@ def render_frame(
     amplitude: float, attack_ratio: float,
 ) -> np.ndarray:
     """One frame (n samples, int16 units, float64). RMS ~= amplitude*32768 unless the peak ceiling bites."""
+    length = n
+    if colour == "gated":
+        # Keep both bursts and the full attack envelope within the
+        # extractor's analysis window, even for slow video rates.
+        n = min(n, FFT_MAX)
     t = np.arange(n) / sr
     if colour == "periodic":
         # Whole cycles keep the carrier concentrated in its own octave.
@@ -59,8 +64,12 @@ def render_frame(
         # Two smooth bursts keep the carrier dominant while reducing zero
         # crossings. A quiet fundamental keeps the gaps stable through AAC.
         phase = 2 * np.pi * np.arange(n) / n
-        gate = np.clip((-np.cos(2 * phase) - 0.57) * 4, 0, 1)
-        tone = np.sin(round(freq * n / sr) * phase) * gate + 0.12 * np.sin(phase)
+        # Smooth the gate and raise the fundamental for short frames,
+        # where a few codec-induced crossings can change the cell.
+        short = n < sr/30
+        edge, slope, base = (.50, 2, .18) if short else (.57, 4, .12)
+        gate = np.clip((-np.cos(2 * phase) - edge) * slope, 0, 1)
+        tone = np.sin(round(freq * n / sr) * phase) * gate + base * np.sin(phase)
     else:
         tone = np.sqrt(2.0) * np.sin(2 * np.pi * freq * t + rng.uniform(0, 2 * np.pi))
     x = tone + noise_ratio * _noise(rng, n, colour, sr) if noise_ratio > 0 else tone
@@ -73,6 +82,11 @@ def render_frame(
     k = max(1, n // 64)  # smooth the step so the join does not click
     env = np.convolve(np.pad(env, (k, k), mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")[:n]
     x = x * env
+    if length > n:
+        x = np.resize(x, length)
+        # A partial repetition can end mid-burst. Fade the last 2 ms.
+        fade = min(length-n, max(1, round(.002*sr)))
+        x[-fade:] *= np.linspace(1., 0., fade)
     rms = float(np.sqrt(np.mean(x ** 2))) or 1.0
     x = x * (amplitude * 32768.0 / rms)
     peak = float(np.max(np.abs(x))) or 1.0
@@ -107,7 +121,10 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
-    for i, cand in enumerate(_candidates(ordinal)):
+    # Prefer a measured tonal match over one that depends on a lucky
+    # noise realization. Preserve original indices for seeded noise trials.
+    candidates = enumerate(_candidates(ordinal))
+    for i, cand in sorted(candidates, key=lambda item: item[1]["noise_ratio"] > 0):
         hits = 0
         for trial in range(_TRIALS):
             n = max(256, round((trial + 1) * sr / fps) - round(trial * sr / fps))

@@ -551,6 +551,16 @@ Two-second 320×192 H.264/AAC renders of Copper Pipe, Low Reed and Silver Whistl
 
 Filtering changes spectral flatness and can affect attack and zero crossings. Harmonics may resemble another tone. Two layers with identical octave and crossing-rate bins remain indistinguishable. The test cannot recover arbitrary mixed sources or establish perceived timbre.
 
+## Gated tones across frame rates
+
+Some sound cells require both a strong peak and few zero crossings. Two bursts per analysis window let the synthesizer produce that combination. Calibration now tries tonal candidates, including gated tones, before candidates that depend on noise. This keeps the original seed indices for the noise trials. At 42 fps a noise candidate for cell 3268 passed all three calibration trials but matched only 42.9% of its phase after AAC encoding.
+
+On long frames the synthesizer repeats a burst pattern and attack envelope that fit within the extractor's 2,048-sample window. A short fade smooths the end of the final repetition. For frames shorter than 1/30 second it smooths the gate and raises the quiet fundamental to reduce extra zero crossings. Above 30 fps the mux requests 192 kbps for mono and 320 kbps for stereo on generated named sound sequences, single cells and channel assignments. This can increase file size. Mono mixes retain their existing encoding settings. The verifier's cell boundaries and switch tolerances are unchanged.
+
+We tested two-second local H.264/AAC probes at every integer rate from 12 through 60 fps with seed 8. One sequence changed from cell 4356 to 3268 at the nearest frame to 0.75 seconds. A second probe swapped those cells across stereo channels. All 98 clips passed over 7,056 decoded video frames. At 60 fps the mono switch landed at frame 45 and stereo switches at frames 44–45 and 45. The original mono probe had no matching frames for the first cell at this rate.
+
+With the cells reversed, a 1.25-second switch and seed 16, 17 of 18 probes passed at 12, 15, 20, 24, 30, 42, 48, 50 and 60 fps. At 60 fps the stereo right-channel switch remained ambiguous from frames 72 to 75 against target 75. These results cover two cells and the local encoder. Other cell combinations, codecs and rates can behave differently.
+
 ## Sound in one channel only
 
 For [a single active side](COMPOSITION.md#sound-in-one-channel-only), the verifier reads the side from the prompt. It requires two decoded channels. On the requested side it measures all five acoustic bins and applies the same continuity and transition checks as for unassigned sounds. On the opposite side, `channel_isolation` requires a peak of at most one sample unit over the entire signed 16-bit PCM stream. A mono delivery fails the stereo requirement even when the cell matches.

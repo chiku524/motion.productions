@@ -213,6 +213,14 @@ def mix_audio_to_video(
         # Route the entire bed after event accents so the other channel stays silent.
         audio = _isolate_channel(audio, pure_sounds, fps)
 
+    # Default AAC rates can introduce extra zero crossings in the quiet
+    # gaps between short pulses, particularly above 30 video frames/s.
+    bitrate = []
+    registry_bed = (not audio_path and sound_pairing in ("sequence", "stereo", "frame")
+                    and any(isinstance(s, dict) and s.get("space") == "sound.L1" for s in pure_sounds or []))
+    if fps > 30 and (sound_pairing == "isolated" or registry_bed):
+        bitrate = ["-b:a", "320k" if audio.channels == 2 else "192k"]
+
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         tmp_wav = f.name
     try:
@@ -222,8 +230,7 @@ def mix_audio_to_video(
                 # Keep every video packet. -shortest can discard the last reordered H.264 frame.
                 ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav,
                  "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                 # Preserve short gated tones through high-frame-rate channel changes.
-                 *(["-b:a", "320k"] if sound_pairing == "isolated" and fps > 30 else []),
+                 *bitrate,
                  "-af", f"apad,atrim=duration={duration:.6f}",
                  # moov atom at the front: browsers can start playback after the first range request.
                  "-movflags", "+faststart", str(output_path)],
