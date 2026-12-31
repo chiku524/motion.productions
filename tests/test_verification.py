@@ -126,6 +126,36 @@ def delivery(tmp_path_factory):
     return encode(tmp_path_factory.mktemp("delivery") / "reference.mp4")
 
 
+@pytest.mark.parametrize("shift", [-1.4, .4, 0])
+@pytest.mark.parametrize("rate", ["24", "30000/1001"])
+def test_video_timing_checks_presentation_order(tmp_path, rate, shift):
+    # Vary only presentation times, returning to the original clock after frame 16.
+    path = tmp_path / "clock.mp4"
+    filt = rf"settb=1/120000,setpts=PTS+({shift})*sin(PI*min(N\,16)/16)/(FR*TB)"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+                    "-i", f"color=blue:s=256x144:r={rate}:d=2", "-f", "lavfi",
+                    "-i", "anullsrc=r=44100:cl=mono:d=2", "-vf", filt, "-enc_time_base:v", "1:120000",
+                    "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", "0", "-c:a", "aac", str(path)],
+                   check=True)
+    result = verify_output(path, "A solid blue frame. No sound.", 2)
+    assert result["checks"]["video_frames"]["status"] == "pass"
+    timing = result["checks"]["video_timing"]
+    assert result["status"] == timing["status"] == ("fail" if shift else "pass")
+    if shift:
+        assert timing["observed"]["frame"] == 8
+        assert timing["observed"]["errorFrames"] == pytest.approx(abs(shift), abs=.001)
+        assert "silence" not in result["checks"]
+
+
+def test_missing_video_clock_cannot_pass(delivery, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError("ffprobe")
+
+    monkeypatch.setattr(subprocess, "run", unavailable)
+    result = verify_output(delivery, BRIEF, 2)
+    assert result["status"] == result["checks"]["video_timing"]["status"] == "unsupported"
+
+
 def test_measurements_come_from_media_and_prompt_not_planned_events(delivery):
     fake = [{"domain": "motion", "count": 7}, {"domain": "color", "name": "red", "rgb": [0, 0, 255]}]
     report = verify_output(delivery, BRIEF, 2, bindings=fake)

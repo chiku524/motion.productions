@@ -8,6 +8,14 @@ The Video AI lab shows checks with each procedural download. Open the measuremen
 
 A failure takes precedence over unsupported checks. Any unsupported check prevents a pass, including unrecognized prompt content. A verifier exception returns an error report. Missing video or audio is a failure, even for a silent request. Long clips over 60 seconds are unsupported. Reports include no raw prompt text.
 
+## Video presentation timing
+
+The verifier assumes constant cadence when relating frame numbers to motion, impacts and sound changes. It uses FFmpeg in passthrough mode to decode each frame once. The `video_timing` check uses ffprobe to read presentation timestamps from the first video stream. It sorts them into display order because H.264 can encode frames out of order. The packet count must match the decoded frame count. Relative to the stream's rational average frame rate, each presentation time must be within 0.1 frame of a uniform schedule starting at zero. The report identifies the largest deviation and its zero-based frame index.
+
+This check targets the project's H.264 MP4 format with one packet per frame. Variable-rate clips outside the tolerance fail. Missing timestamps or ffprobe leave timing unsupported. In either case the verifier stops before scoring prompt fidelity, so registry retries cannot be triggered by a misleading timeline. Use FFmpeg with `-fps_mode passthrough` support.
+
+We tested two-second solid blue clips with silent audio at 12, 24, 30, 60 and 30000/1001 fps. Three edits gradually advanced or delayed frames, reaching offsets of −1.4, +1.4 or +0.4 frames at frame eight and returning to the original clock by frame 16. Earlier checks passed 10 of these 15 edits. All 15 now fail timing despite retaining the expected frame count. All five controls passed. A separate sweep with B-frames enabled passed at all 49 integer rates from 12 to 60 fps and at 24000/1001, 30000/1001 and 60000/1001 fps. Uniform timestamps alone cannot detect a repeated image or prove that the requested event occurred.
+
 ## Registry alias checks
 
 The verifier resolves each explicit sound name against its complete cue, regardless of binding order. End the cue with a comma, semicolon, sentence punctuation or the end of the prompt. A single cue needs one matching sound.L1 binding with all five integer bins in range. Repeated cues may reuse a consistent mapping. A duplicate binding for a single cue yields `ambiguous_sound`. A missing or malformed cell leaves the cue unsupported. Words in that cue cannot supply a subject or color.
@@ -539,7 +547,7 @@ Six one-second H.264/AAC clips with silent mono and stereo tracks at 12, 24 and 
 
 ## Named sound continuity
 
-The verifier splits decoded audio at rounded sample offsets for each video frame. The `sound_cell` score covers the entire clip. The `sound_window` check reports the weakest window's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and a constant frame rate.
+The verifier splits decoded audio at rounded sample offsets for each video frame. The `sound_cell` score covers the entire clip. The `sound_window` check reports the weakest window's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and uses the [verified video clock](#video-presentation-timing).
 
 The mixer reads the encoded video's average frame rate for named sound synthesis, falling back to 24 fps when unavailable or outside the supported range. New Glass Chime renders at 24 and 30 fps matched all five bins in 48/48 and 90/90 decoded frames respectively. Muting the middle second of the 30 fps clip left 59/90 matches overall. The new check failed with 0/30 starting at frame 30. One of 19 previously passing local clips also failed on rescore. Its second half contained only 11/24 matches despite 27/48 overall. The new 24 fps render used the same brief and seed.
 

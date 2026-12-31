@@ -6,6 +6,7 @@ import logging
 import re
 import subprocess
 from collections import deque
+from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 
@@ -1386,8 +1387,41 @@ def _field_metrics(native, previous, rgb):
     return float(hits / (native.shape[0] * native.shape[1])), delta / native.size
 
 
+def _video_timing(path, frames, fps, check):
+    """Validate the presentation clock before interpreting frame indices as times."""
+    # MP4/H.264 packets arrive in decode order. Sort by presentation time to
+    # handle B-frames, retaining duplicates. One extra packet detects overflow.
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0",
+               "-read_intervals", f"%+#{frames+1}", "-show_entries",
+               "packet=pts:stream=avg_frame_rate,time_base", "-of", "json", str(path)]
+    try:
+        data = json.loads(subprocess.run(command, capture_output=True, timeout=15, check=True).stdout)
+        stream = data["streams"][0]
+        rate = float(Fraction(stream["avg_frame_rate"]))
+        tick = float(Fraction(stream["time_base"]))
+        pts = np.sort([float(p["pts"]) for p in data["packets"]]) * tick
+        if not np.isfinite(pts).all() or tick <= 0 or not 1 <= rate <= 120:
+            raise ValueError("invalid video timestamps")
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, ZeroDivisionError, OverflowError):
+        check("video_timing", None, None, "ffprobe presentation timestamps")
+        return False
+    # imageio reports fps rounded to two decimals. Use the rational stream
+    # rate for long fractional-rate clips to avoid accumulating rounding error.
+    if len(pts) != frames or abs(rate-fps) > .01:
+        check("video_timing", False, {"packets": len(pts), "fps": rate}, {"frames": frames, "fps": fps})
+        return False
+    error = np.abs(pts * rate - np.arange(frames))
+    worst = int(error.argmax())
+    ok = bool(error[worst] <= .1 + 1e-9)
+    check("video_timing", ok, {"frame": worst, "errorFrames": round(float(error[worst]), 5)},
+          "within 0.1 frame of constant cadence from time zero")
+    return ok
+
+
 def _video(path, wants):
-    reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"])
+    # Avoid silently duplicating or dropping frames to enforce a constant rate.
+    reader = imageio_ffmpeg.read_frames(str(path), input_params=["-xerror"],
+                                       output_params=["-map", "0:v:0", "-fps_mode", "passthrough"])
     rgb = np.asarray(wants.get("rgb", [0, 0, 0]), dtype=float)
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
@@ -2424,6 +2458,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if "fullFrame" in measurements:
         report["fullFrame"] = measurements["fullFrame"]
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
+    if not _video_timing(path, frames, fps, check):
+        return finish()
     if wants.get("skyline") or wants.get("mountain_range"):
         key = "skyline" if wants.get("skyline") else "mountain_range"
         evidence = "stepped roofs and distributed lit windows" if key == "skyline" else "three sloping peaks"
