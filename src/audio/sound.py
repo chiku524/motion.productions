@@ -215,11 +215,15 @@ def mix_audio_to_video(
 
     # Default AAC rates can introduce extra zero crossings in the quiet
     # gaps between short pulses, particularly above 30 video frames/s.
-    bitrate = []
-    registry_bed = (not audio_path and sound_pairing in ("sequence", "stereo", "frame")
+    aac_options = []
+    registry_bed = (not audio_path and sound_pairing in ("sequence", "stereo", "frame", "isolated")
                     and any(isinstance(s, dict) and s.get("space") == "sound.L1" for s in pure_sounds or []))
     if fps > 30 and (sound_pairing == "isolated" or registry_bed):
-        bitrate = ["-b:a", "320k" if audio.channels == 2 else "192k"]
+        aac_options = ["-b:a", "320k" if audio.channels == 2 else "192k"]
+        # With rapid channel changes the fast AAC quantizer preserves
+        # quiet gaps more reliably at the same stereo bitrate.
+        if registry_bed and sound_pairing in ("stereo", "isolated") and audio.channels == 2:
+            aac_options.extend(["-aac_coder", "fast"])
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
         tmp_wav = f.name
@@ -230,7 +234,7 @@ def mix_audio_to_video(
                 # Keep every video packet. -shortest can discard the last reordered H.264 frame.
                 ["ffmpeg", "-y", "-i", str(video_path), "-i", tmp_wav,
                  "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                 *bitrate,
+                 *aac_options,
                  "-af", f"apad,atrim=duration={duration:.6f}",
                  # moov atom at the front: browsers can start playback after the first range request.
                  "-movflags", "+faststart", str(output_path)],

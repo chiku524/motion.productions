@@ -750,6 +750,38 @@ def test_timed_channel_handoff_preserves_cell_and_switches(config, tmp_path, fps
     assert copied["sound_switch_1"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("isolated", [True, False])
+def test_rapid_channel_changes_at_60_fps(config, tmp_path, isolated):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=256, height=144, fps=60)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [SECOND, dict(ROWS["sound"], domain="sound")]
+    if isolated:
+        cues = ["Right channel only: sound named Glass Chime", "Left channel only: sound named Glass Chime"]*6
+        key = "sound_switch_5"
+    else:
+        cues = ["Left channel: sound named Glass Chime, right channel: sound named Copper Tone",
+                "Left channel: sound named Copper Tone, right channel: sound named Glass Chime"]*3
+        key = "sound_right_switch_2"
+    cuts = [round(120*i/len(cues)) for i in range(1, len(cues))]
+    prompt = cues[0] + "".join(f", then at {cut/60:.8f} seconds {cue}" for cut, cue in zip(cuts, cues[1:]))
+    prompt += ". A solid blue frame. No motion."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "rapid.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["frames"] == 120 and report["audioChannels"] == 2
+    frame = report["checks"][key]["expected"]["frame"]
+    late = prompt.replace(f"{frame/60:.8f} seconds", f"{(frame+3)/60:.8f} seconds")
+    assert verify_output(path, late, 2, bindings=shot.bindings)["checks"][key]["status"] == "fail"
+
+
 def test_isolated_wav_and_unresolved_cue(config, tmp_path):
     import wave
 

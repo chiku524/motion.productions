@@ -561,6 +561,14 @@ We tested two-second local H.264/AAC probes at every integer rate from 12 throug
 
 With the cells reversed, a 1.25-second switch and seed 16, 17 of 18 probes passed at 12, 15, 20, 24, 30, 42, 48, 50 and 60 fps. At 60 fps the stereo right-channel switch remained ambiguous from frames 72 to 75 against target 75. These results cover two cells and the local encoder. Other cell combinations, codecs and rates can behave differently.
 
+### Rapid stereo changes
+
+Above 30 fps the Python muxer now selects FFmpeg's fast AAC coder for generated registry stereo pairs and isolated channels at the existing 320 kbps target. The change leaves supplied audio files, mono encoding and the decoder's tolerances unchanged. In a 60 fps six-phase stereo swap the fourth phase improved from 10/20 joint matches to 20/20. In a twelve-phase handoff the highest inactive-channel sample magnitude outside the cut margins fell from 6 to 1 in 16-bit PCM. The fifth switch changed from an ambiguous range of 48–50 to exactly frame 50. Shifting the requested cut by three frames failed verification in both clips.
+
+All 98 initial sequence and stereo swap probes still passed. The reversed 1.25-second set improved from 17/18 to 18/18. The [longer sequences](DISCOVERY_FEEDBACK.md#consecutive-sound-transitions) improved from 22/24 to 24/24.
+
+A separate stress test at 32, 36, 40, 42, 45, 48, 50, 54, 56, 58, 59 and 60 fps used two, three and six equal-length stereo phases plus two, three, six and twelve isolated phases. The same two cells, two-second duration and seed 8 gave 72/84 passes with the default coder and 80/84 with the fast coder. The four remaining misses were six isolated phases at 56 fps and twelve at 54, 58 and 59 fps. Each reached an inactive-channel magnitude of 2 against a limit of 1. Increasing the bitrate alone to 512 kbps had left both the isolation and timing checks failing in the original twelve-phase 60 fps example. These measurements describe decoded cell fidelity with the local FFmpeg build. Perceptual quality and other registry cells remain untested in this comparison.
+
 ## Sound in one channel only
 
 For [a single active side](COMPOSITION.md#sound-in-one-channel-only), the verifier reads the side from the prompt. It requires two decoded channels. On the requested side it measures all five acoustic bins and applies the same continuity and transition checks as for unassigned sounds. On the opposite side, `channel_isolation` requires a peak of at most one sample unit over the entire signed 16-bit PCM stream. A mono delivery fails the stereo requirement even when the cell matches.
