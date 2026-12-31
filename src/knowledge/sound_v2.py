@@ -114,7 +114,7 @@ def record_clip_cells(
     """
     seen: dict[int, dict[str, Any]] = {}
     for seg in segments or []:
-        key = seg.get("v2_key") or K.sound_v2_from_segment(seg)
+        key = K.measured_sound_key(seg)
         if not key or not K.is_sound_v2_key(key):
             continue
         o = K.sound_v2_key_to_ordinal(key)

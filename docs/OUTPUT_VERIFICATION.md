@@ -531,6 +531,12 @@ For named sounds, precipitation, skylines, mountain ranges and starfields, the v
 
 In a 24 fps H.264 clip, blanking frames 18–29 left 70.8% and 73.9% of the two original starfield comparison groups intact. The sliding check failed with 11 of 24 comparisons passing. Brief interruptions can still pass if each window meets the threshold.
 
+## Silence and named sound evidence
+
+The five default measurements of digital silence map to `s2.00-0-3-0-0` (ordinal 48). A numeric match alone could therefore verify a named sound in an entirely silent video. The verifier now requires at least 256 samples and a peak magnitude above one signed 16-bit PCM unit on the channel being measured. A silent or short frame keeps its timing slot and fails every cell comparison. This applies to continuous names, timed changes and stereo assignments. Explicit silence retains its own check.
+
+Six one-second H.264/AAC clips with silent mono and stereo tracks at 12, 24 and 60 fps previously passed a request bound to ordinal 48 with 100% matches. All six now fail with zero matches. The [discovery extractor](DISCOVERY_FEEDBACK.md#silent-frames) previously counted all 192 video frames as observations and now counts none. A 24 fps ALAC control using ordinal 43 in the same lowest amplitude bin still passed. This test distinguishes digital silence from measurable samples. It cannot establish audibility or exclude all noise.
+
 ## Named sound continuity
 
 The verifier splits decoded audio at rounded sample offsets for each video frame. The `sound_cell` score covers the entire clip. The `sound_window` check reports the weakest window's zero-based start frame, joint matches and total frames. This assumes a continuous named sound and a constant frame rate.

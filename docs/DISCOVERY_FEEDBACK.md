@@ -151,6 +151,12 @@ A missed diameter, silhouette or travel direction on a sized ball can queue a tw
 
 The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subjects) when either subject is missing, the ordering is reversed, a subject drifts or the requested spacing fails. It stores both colors and shapes in prompt order, the spatial relation and any requested center spacing. The decoded probe must show both subjects, hold their positions and verify the same relation and any explicit spacing. Local probes passed for a ball above a cube at 40% separation and a cube to the right of a ball without a specified distance.
 
+### Silent frames
+
+[Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples after downmixing and marks ineligible frames so rounded features cannot reconstruct a key. Stereo channels with opposite polarities may cancel during discovery. Delivery verification measures the channels separately.
+
+Legacy observations with an explicit zero amplitude are skipped on ingestion even when they contain a key. This change leaves existing registry entries and evidence tiers intact. The numeric keyspace and the silence primitive remain available.
+
 ### Two-subject size probes
 
 For [individually sized pairs](STUDIO.md#sizing-two-subjects), failures in either dimension or in the placement or following checks produce a single balanced retry. The target keeps both fractions, the engine choice, the two colors and shapes, and any direction and spacing. Incomplete dimensions and insufficient edge clearance do not generate sized retries. A hit requires both requested dimensions to match the decoded checks, a fixed background and all applicable group checks.

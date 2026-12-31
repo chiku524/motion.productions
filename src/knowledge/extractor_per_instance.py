@@ -8,7 +8,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
-from ..audio.features import measure_audio_frame
+from ..audio.features import has_cell_signal, measure_audio_frame, to_mono
 from .evidence import DECLARED, OBSERVED
 from ..analysis.metrics import (
     brightness_and_contrast,
@@ -117,7 +117,7 @@ def _extract_audio_segments(
         return []
     try:
         # pydub can read mp4 and extract audio via ffmpeg
-        audio = AudioSegment.from_file(str(path))
+        audio = AudioSegment.from_file(str(path)).set_sample_width(2)
     except Exception:
         return []
     if audio.frame_count() == 0:
@@ -137,7 +137,8 @@ def _extract_audio_segments(
             continue
         # One shared measurement (also used by the sound v2 synth to aim at a cell): RMS amplitude, peak_hz,
         # spectral flatness, attack ratio, zcr. Stereo is mixed down; the FFT axis uses the real chunk length.
-        m = measure_audio_frame(samples, segment.frame_rate, segment.channels)
+        mono = to_mono(samples, segment.channels)
+        m = measure_audio_frame(mono, segment.frame_rate)
         amplitude = m["amplitude"]
         weight = amplitude
         tone = "silent" if amplitude < 0.01 else "mid"
@@ -148,7 +149,7 @@ def _extract_audio_segments(
         if peak_hz > 0:
             tone = "low" if peak_hz < 200 else ("mid" if peak_hz < 2000 else "high")
         v2_key = None
-        if len(samples) // max(1, segment.channels) >= 256:
+        if has_cell_signal(mono):
             from .keyspace import sound_v2_key  # binned from the unrounded measurement
             v2_key = sound_v2_key(amplitude, peak_hz, spectral_flatness, attack_ratio, zcr)
         from .blend_depth import classify_sound_primitive
@@ -169,7 +170,7 @@ def _extract_audio_segments(
             "zcr": round(zcr, 3),
             "peak_hz": round(peak_hz, 1),
             # Sound v2 cell measured from THIS decoded frame (evidence tier: observed).
-            **({"v2_key": v2_key, "evidence_tier": OBSERVED} if v2_key else {}),
+            **({"v2_key": v2_key, "evidence_tier": OBSERVED} if v2_key else {"v2_eligible": False}),
         })
     return out
 

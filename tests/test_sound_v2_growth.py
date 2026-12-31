@@ -1,4 +1,4 @@
-﻿"""Sound v2 store, recorder, sampler, growth wiring and POST budget."""
+"""Sound v2 store, recorder, sampler, growth wiring and POST budget."""
 from __future__ import annotations
 
 import random
@@ -26,6 +26,18 @@ def _seg(ordinal: int) -> dict:
     return {"amplitude": c["amplitude"], "weight": c["amplitude"], "peak_hz": c["peak_hz"], "v2_key": key,
             "spectral_flatness": c["spectral_flatness"], "attack_ratio": c["attack_ratio"], "zcr": c["zcr"],
             "evidence_tier": "observed"}
+
+
+def test_invalid_frame_cannot_promote_sound_or_satisfy_retry(cfg, monkeypatch):
+    from src.knowledge import feedback
+
+    invalid = [dict(_seg(48), amplitude=0.), dict(_seg(48), v2_eligible=False)]
+    assert V.record_clip_cells(invalid, config=cfg, targets=[48])["cells"] == {}
+    results = []
+    monkeypatch.setattr(feedback, "finish", lambda role, target, hit: results.append(hit))
+    feedback.sound_result("48", invalid)
+    feedback.sound_result("48", [_seg(48)])
+    assert results == [False, True]
 
 
 def test_record_observed_then_verified_on_reobservation(cfg):

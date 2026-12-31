@@ -183,6 +183,42 @@ def test_invalid_alias_values_cannot_become_motion_or_color_targets():
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
+@pytest.mark.parametrize("channels,ordinal", [(1, 48), (2, 48), (1, 43)])
+def test_silent_pcm_cannot_supply_named_sound(config, tmp_path, channels, ordinal):
+    from src.analysis.verification import verify_output
+    from src.audio.v2_synth import synth_v2_cells
+    from src.knowledge.extractor_per_instance import _extract_audio_segments
+
+    config.pop("api_base")
+    key = keyspace.sound_v2_ordinal_to_key(ordinal)
+    config["registry_mappings"] = [dict(domain="sound", name="Mist Whisper", key=key)]
+    prompt = "A solid blue frame. Sound named Mist Whisper."
+    shot = plan.compile_scene_plan(prompt, 1, config=config, seed=42)
+    if ordinal == 48:
+        # Default feature values for digital silence collide with this cell.
+        pcm = bytes(44100 * 2 * channels)
+    else:
+        # Another cell in the lowest amplitude bin contains a real signal.
+        pcm = synth_v2_cells([ordinal], 1000, seed=42)[0].raw_data
+    path = tmp_path / "quiet.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=256x144:r=24:d=1",
+                    "-f", "s16le", "-ar", "44100", "-ac", str(channels), "-i", "-",
+                    "-c:v", "libx264", "-c:a", "aac" if ordinal == 48 else "alac", str(path)],
+                   input=pcm, check=True)
+    report = verify_output(path, prompt, 1, bindings=shot.bindings)
+    segments = _extract_audio_segments(path, 24, 24)
+    assert len(segments) == 24
+    if ordinal == 48:
+        for check in ("sound_cell", "sound_window"):
+            assert report["checks"][check]["status"] == "fail"
+        assert all(keyspace.measured_sound_key(s) is None for s in segments)
+        assert verify_output(path, "A solid blue frame. No sound.", 1)["status"] == "pass"
+    else:
+        assert report["status"] == "pass", report
+        assert sum(keyspace.measured_sound_key(s) == key for s in segments) > 12
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs decoded audio and video")
 def test_delivered_clip_keeps_named_rgb_and_acoustic_cell(config, tmp_path):
     from src.pipeline import generate_full_video
     from src.procedural.generator import ProceduralVideoGenerator

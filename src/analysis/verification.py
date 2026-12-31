@@ -13,7 +13,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
-from ..audio.features import measure_audio_frame
+from ..audio.features import has_cell_signal, measure_audio_frame
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -1932,6 +1932,10 @@ def _measured_bins(samples, fps, frames):
     measured = []
     for i in range(frames):
         x = samples[round(i * RATE / fps):round((i + 1) * RATE / fps)]
+        if not has_cell_signal(x):
+            # Keep the time slot but make it impossible to match any registered cell.
+            measured.append((-1,) * len(SOUND_V2_FIELDS))
+            continue
         m = measure_audio_frame(x, RATE)
         measured.append(sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"],
                                       m["attack_ratio"], m["zcr"]))

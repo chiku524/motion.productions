@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from ..knowledge import keyspace as K
-from .features import FFT_MAX, measure_audio_frame
+from .features import FFT_MAX, has_cell_signal, measure_audio_frame
 
 PEAK_CEILING = 10 ** (-1.0 / 20.0)  # -1 dBFS
 _TRIALS = 3
@@ -108,7 +108,10 @@ def render_frame(
 
 
 def _hit(x: np.ndarray, sr: int, ordinal: int) -> bool:
-    m = measure_audio_frame(np.round(x), sr)
+    pcm = np.round(x)
+    if not has_cell_signal(pcm):
+        return False
+    m = measure_audio_frame(pcm, sr)
     key = K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
     return K.sound_v2_key_to_ordinal(key) == ordinal
 

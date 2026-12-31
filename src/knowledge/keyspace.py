@@ -209,14 +209,25 @@ def sound_v2_cell_summary(key: str) -> dict[str, Any]:
     }
 
 
+def measured_sound_key(sound: dict[str, Any]) -> str | None:
+    """Prefer the unrounded key, excluding invalid PCM and legacy zero-amplitude observations."""
+    amplitude = sound.get("amplitude")
+    if amplitude is None:
+        amplitude = sound.get("weight")
+    if sound.get("v2_eligible") is False or (amplitude is not None and _num(amplitude) <= 0):
+        return None
+    return sound.get("v2_key") or sound_v2_from_segment(sound)
+
+
 def sound_v2_from_segment(sound: dict[str, Any]) -> str | None:
     """v2 key for one extracted audio segment; None if the segment lacks the measured features."""
     if not sound or "spectral_flatness" not in sound or "attack_ratio" not in sound or "zcr" not in sound:
         return None
-    if "peak_hz" not in sound:
+    amplitude = sound.get("amplitude") if sound.get("amplitude") is not None else sound.get("weight")
+    if "peak_hz" not in sound or sound.get("v2_eligible") is False or _num(amplitude) <= 0:
         return None
     return sound_v2_key(
-        sound.get("amplitude") if sound.get("amplitude") is not None else sound.get("weight"),
+        amplitude,
         sound.get("peak_hz"),
         sound.get("spectral_flatness"),
         sound.get("attack_ratio"),

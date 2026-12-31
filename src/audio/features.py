@@ -22,6 +22,11 @@ def to_mono(samples: Any, channels: int = 1) -> np.ndarray:
     return x
 
 
+def has_cell_signal(mono: np.ndarray) -> bool:
+    """Require enough signed 16-bit PCM for features and a peak above the silence tolerance."""
+    return mono.size >= MIN_FFT_SAMPLES and (mono.min() < -1 or mono.max() > 1)
+
+
 def measure_audio_frame(samples: Any, sample_rate: int, channels: int = 1) -> dict[str, float]:
     """amplitude (RMS 0..1), peak_hz, spectral_flatness, attack_ratio, zcr for one frame of audio."""
     x = to_mono(samples, channels)
