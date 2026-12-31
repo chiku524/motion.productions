@@ -69,8 +69,9 @@ def _group_checks(kind, count, windows=(), routes=()):
         required = {"two_subjects", "motion_timing"}
         required.update(("direction_" if "direction" in r else "waypoints_") + str(i+1)
                         for i, r in enumerate(routes))
-    elif kind == "collision" and count == 3:
-        required = (_GROUP_CHECKS[kind] - {"two_subjects"}) | {"three_subjects"}
+    elif kind == "collision" and count >= 3:
+        visibility = "three_subjects" if count == 3 else "group_visibility"
+        required = (_GROUP_CHECKS[kind] - {"two_subjects"}) | {visibility}
     elif kind == "tracks" and count > 2:
         required = {"group_visibility", "motion_timing"} | {f"direction_{i+1}" for i in range(count)}
     else:
@@ -624,9 +625,10 @@ def _probe_prompt(fields):
                 actions.append(f", then at {fields['cuts'][windows[i]-1]/24:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
-    if kind == "collision" and len(colors) == 3:
+    if kind == "collision" and len(colors) >= 3:
         sound = " with impact sounds" if fields["impact"] else ""
-        return f"A {colors[0]} ball hits a {colors[1]} ball, which then hits a {colors[2]} ball{sound}."
+        rest = "".join(f", which then hits a {color} ball" for color in colors[2:])
+        return f"A {colors[0]} ball hits a {colors[1]} ball{rest}{sound}."
     first, second = colors
     left, right = shapes
     if kind == "orbit":

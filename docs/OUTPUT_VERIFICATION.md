@@ -336,6 +336,16 @@ Each ball must move more than 10% of the frame width in its turn. The two contac
 
 All eight two-second 320×192 procedural and studio clips passed at 12, 24, 30 and 60 fps. Reversing the first and last colors failed all eight. On a 1280×720 H.264/AAC studio clip with Bright Ember, green and Deep Ocean Blue, all three subjects were visible in 48/48 frames. Contact occurred at frames 16 and 32, with measured gaps of 0.20% and 0.08% of width. Impact offsets were 0.16 and 0.08 frames. Muting the clip yielded zero onsets. A 125 ms delay failed synchronization at offsets of 2.96 and 2.80 frames.
 
+### Longer collision chains
+
+The same checks now cover two through six balls. The verifier resolves quoted roles from the prompt before it tracks the colors. It reports visibility under `two_subjects`, `three_subjects` or, for larger groups, `group_visibility`. Each move needs at least three frames of total clip budget per ball and at least two measured frame intervals between contacts or endpoints. Minimum horizontal travel is 10% of frame width for pairs and triples, then 30% divided by the number of balls for larger groups. The slowest measured speed must reach 65% of the fastest. Both the linearity and hold checks apply to pairs too.
+
+In five independent 256×144 two-ball H.264 fixtures at 24 fps, contact stayed at frame 24. The clean transfer passed. The old check also accepted a jump directly to contact, a 25-pixel vertical jump and an outgoing ball traveling at half speed. All three now fail. A ball that moved again after transferring its speed failed both versions.
+
+At 320×192, 23 of 24 two-second clips passed across four to six balls, both renderers and 12, 24, 30 and 60 fps. The five-ball procedural clip at 30 fps tracked the full group in 59 of 60 frames and failed. All 24 incorrect color orders failed. In the [named four-ball example](COMPOSITION.md#longer-chains-and-named-participants), both renderers produced contacts at frames 12, 24 and 36 at 24 fps.
+
+A 720p studio clip with Bright Ember, green, blue, yellow, cyan and magenta passed all 48 frames. The five contacts landed at frames 8, 16, 24, 32 and 40. All five impact sounds were within 0.16 frames. Substituting Deep Ocean Blue for blue made its hue too close to cyan to distinguish independently and left the interaction unsupported.
+
 ## Hard and soft studio shadows
 
 The `shadow_softness` check looks beside a single tracked ball or box, opposite the requested light. It measures a vertical brightness profile across a narrow strip of floor. The baseline interpolates between the median brightness at each end of the strip. A shadow needs a dip of at least ten RGB levels near the subject's base and one connected interval at half that depth. The verifier interpolates the two crossings and divides the width by the larger tracked dimension. An absent shadow fails. A clipped strip, a lost track or a subject under 20 sampled pixels tall leaves the check unsupported.

@@ -104,6 +104,8 @@ def _resolve_subjects(text, palette, terms, wants, unsupported):
     actions = text[intro.end():]
     refs = re.findall(r'["“]([\w-]+)["”]', actions)
     if 3 <= len(refs) <= 6 and set(refs) == set(names):
+        if len(refs) == len(names) and re.search(r"\b(?:hits|strikes|collides with|bumps into)\b", actions):
+            return re.sub(r'["“]([\w-]+)["”]', lambda m: names[m[1]], actions)
         beat = (r'["“]([\w-]+)["”]\s+(?:moves?|slides?|rolls?)\s+'
                 r'(?:to (?:the )?)?(left|right|up|down)\b')
         moves = list(re.finditer(beat, actions))
@@ -335,7 +337,8 @@ def _requirements(prompt, bindings):
                 wants["directions"] = [pair["dir1"], pair["dir2"]]
     strike = r"(?:hits|strikes|collides with|bumps into) (?:(?:an?|the) )?"
     sphere = rf"({palette}) (?:ball|sphere)"
-    collision = take(rf"{sphere} {strike}{sphere}(?:,? which (?:then )?{strike}{sphere})?")
+    link = rf",? which (?:then )?{strike}{sphere}"
+    collision = take(rf"{sphere} {strike}{sphere}" + f"(?:{link})?"*4)
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
@@ -1583,10 +1586,11 @@ def _orbit(paired, frames, wants, check):
         check("orbit_direction", direction == wants["rotation"], direction, wants["rotation"])
 
 
-def _chain_contacts(paired, frames, check):
-    """Infer each contact from decoded gaps and test all three motion intervals."""
-    check("three_subjects", len(paired) == frames, len(paired), frames)
-    if len(paired) != frames or frames < 9:
+def _chain_contacts(paired, frames, check, count=3):
+    """Infer every contact from decoded gaps and check the ordered motion intervals."""
+    visibility = {2: "two_subjects", 3: "three_subjects"}.get(count, "group_visibility")
+    check(visibility, len(paired) == frames, len(paired), frames)
+    if len(paired) != frames or frames < 3*count:
         check("motion_transfer", None)
         return []
     x = np.array([[p[0] for p in group] for group, _ in paired])
@@ -1600,10 +1604,12 @@ def _chain_contacts(paired, frames, check):
     hits = [int(i) for i in gaps.argmin(axis=0)]
     closest = [float(gaps[t, i]) for i, t in enumerate(hits)]
     aligned = np.ptp(y) <= .05
+    measured = [round(g, 4) for g in closest]
     check("contact", aligned and all(abs(g) <= .025 for g in closest),
-          [round(g, 4) for g in closest], "two aligned contacts within 2.5% of frame width")
+          measured[0] if count == 2 else measured, "aligned contacts within 2.5% of frame width")
     edges = [0, *hits, frames-1]
     transfer = True
+    speeds = []
     for i, (start, end) in enumerate(zip(edges, edges[1:])):
         if end-start < 2:
             transfer = False
@@ -1611,30 +1617,16 @@ def _chain_contacts(paired, frames, check):
         track = sign*x[:, i]
         run = track[start:end+1]
         deviation = np.max(np.abs(run-np.linspace(run[0], run[-1], len(run))))
-        if (deviation > .025 or run[-1]-run[0] <= .1 or np.ptp(track[:start+1]) > .035
+        speeds.append((run[-1]-run[0])/(end-start))
+        if (deviation > .025 or run[-1]-run[0] <= min(.1, .30/count) or np.ptp(track[:start+1]) > .035
                 or np.ptp(track[end:]) > .035):
             transfer = False
-    check("motion_transfer", transfer, hits, "ordered travel with stationary holds outside each turn")
+    # Equal masses should transfer speed as well as direction. Leave
+    # room for frame rounding and subpixel uncertainty at each contact.
+    transfer = transfer and min(speeds) >= .65*max(speeds)
+    check("motion_transfer", transfer, hits[0] if count == 2 else hits,
+          "ordered linear travel at comparable speeds with stationary holds")
     return hits
-
-
-def _collision(paired, frames, check):
-    """Find closest approach and test transfer of motion, independent of authored poses."""
-    check("two_subjects", len(paired) == frames, len(paired), frames)
-    if len(paired) != frames:
-        return []
-    a, b = np.asarray([[actor[0] for actor in pair] for pair, _ in paired]).T
-    gaps = [abs(p[0][0] - p[1][0]) - (p[0][2][2] + p[1][2][2]) / (2 * width)
-            for p, width in paired]
-    i = int(np.argmin(gaps))
-    contact = paired[i][0]
-    aligned = abs(contact[0][1] - contact[1][1]) <= .05
-    check("contact", aligned and abs(gaps[i]) <= .025, round(gaps[i], 3), "horizontal gap <= 2.5%")
-    sign = np.sign(b[0] - a[0])
-    moved = (sign * (a[i] - a[0]) > .1 and sign * (b[-1] - b[i]) > .1 and
-             np.ptp(b[:i+1]) < .035 and np.ptp(a[i:]) < .035)
-    check("motion_transfer", moved, i, "incoming subject stops and target departs")
-    return [i]
 
 
 def _audio_channels(path):
@@ -2184,8 +2176,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
         _paired_paths(wants, paired, frames, fps, duration, check, drift, report)
     if wants.get("collision"):
-        measure = _chain_contacts if len(wants["collision"]) == 3 else _collision
-        hits = measure(paired, frames, check)
+        count = len(wants["collision"])
+        hits = _chain_contacts(paired, frames, check, count)
         report["contactFrames"] = hits
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None

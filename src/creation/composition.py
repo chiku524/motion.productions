@@ -211,27 +211,35 @@ def _jump(layer, start, end, x, dest, count, events):
 
 
 def _collision_chain(prompt, mentions, actors):
-    if len(actors) != 3 or len(mentions) != 3 or any(a.kind != "circle" for a in actors):
-        return False
+    count = len(actors)
+    if count < 3 or any(a.kind != "circle" for a in actors):
+        return []
+    if len(mentions) == 2*count and all(a.label for a in actors):
+        mentions = mentions[count:]
+    if len(mentions) != count or len({m[2].key for m in mentions}) != count:
+        return []
     strike = r"(?:hits|strikes|bumps into|collides with)\s+(?:(?:an?|the)\s+)?"
-    first, middle, last = mentions
-    return (re.fullmatch(r"\s+" + strike, prompt[first[1]:middle[0]], re.I)
-            and re.fullmatch(r"\s*,?\s*which\s+(?:then\s+)?" + strike, prompt[middle[1]:last[0]], re.I))
+    for i, (before, after) in enumerate(zip(mentions, mentions[1:])):
+        link = r"\s*,?\s*which\s+(?:then\s+)?" if i else r"\s+"
+        if not re.fullmatch(link + strike, prompt[before[1]:after[0]], re.I):
+            return []
+    return [m[2] for m in mentions]
 
 
-def _transfer_chain(actors, layers, duration):
+def _transfer_chain(actors, layers, duration, radius):
     """Equal masses transfer one constant horizontal velocity at each contact."""
-    step = (.76 - 4*_RADIUS) / 3
+    count = len(actors)
+    step = (.76 - 2*radius*(count-1)) / count
     actions, events = [], []
     for i, actor in enumerate(actors):
         layer = layers[actor.key]
-        x = .12 + i*(step + 2*_RADIUS)
-        start, stop = i*duration/3, (i+1)*duration/3
+        x = .12 + i*(step + 2*radius)
+        start, stop = i*duration/count, (i+1)*duration/count
         _put(layer, 0., x, actor.y)
         _put(layer, start, x, actor.y)
         _put(layer, stop, x+step, actor.y)
         _put(layer, duration, x+step, actor.y)
-        if i < 2:
+        if i+1 < count:
             actions.append(dict(subject=actor.key, object=actors[i+1].key, verb="collision",
                                 start=start, contact=stop, end=duration))
             events.append(dict(kind="impact", layer_id=actor.key, t_sec=stop, strength=.9))
@@ -300,7 +308,9 @@ def compose(plan, motion_prompt=None):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}
     controls = {a.key: {} for a in actors}
-    actions, events = _transfer_chain(actors, layers, duration) if chain else ([], [])
+    # Reserve space for travel as well as the resting diameters.
+    radius = min(_RADIUS, .20/len(chain)) if chain else _RADIUS
+    actions, events = _transfer_chain(chain, layers, duration, radius) if chain else ([], [])
     for left, right, start, end in intervals:
         entries = [(i, j, a) for i, j, a in mentions if left <= i < right]
         if not entries:
@@ -441,7 +451,7 @@ def compose(plan, motion_prompt=None):
             if layer.keyframes[-1].t < end:
                 _put(layer, end, actor.x, actor.y)
     spec, inst = plan.spec, plan.instruction
-    spec.scene_layers = [{**layer.to_dict(), "width_radius": _RADIUS, "linear": True} for layer in layers.values()]
+    spec.scene_layers = [{**layer.to_dict(), "width_radius": radius, "linear": True} for layer in layers.values()]
     for actor, layer in zip(actors, spec.scene_layers):
         for keyframe in layer["keyframes"]:
             if keyframe["t"] in controls[actor.key]:

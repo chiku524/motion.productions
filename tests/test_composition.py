@@ -95,6 +95,45 @@ def test_three_ball_chain_transfers_motion_and_both_impacts(config, tmp_path, en
     assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_named_collision_chain_uses_action_order(config, tmp_path, engine):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = ('A yellow ball named "Dot", a green ball named "Kit", a red ball named "Pip" and '
+              'a blue ball named "Sky". "Pip" hits "Kit", which then hits "Sky", which then hits '
+              '"Dot" with impact sounds. Fixed camera.')
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "chain.mp4")
+    assert [(a["subject"], a["object"]) for a in plan.spec.instance["actions"]] == [
+        ("actor2", "actor1"), ("actor1", "actor3"), ("actor3", "actor0")]
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    assert result["contactFrames"] == pytest.approx([12, 24, 36], abs=1)
+    assert result["checks"]["group_visibility"]["observed"] == 48
+    wrong = prompt.replace('"Pip" hits "Kit"', '"Kit" hits "Pip"')
+    assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
+
+
+def test_pair_transfer_rejects_teleport_and_speed_loss():
+    from src.analysis.verification import _chain_contacts
+
+    for change in ("smooth", "jump", "slow"):
+        pairs = []
+        for t in range(48):
+            x = .14 if change == "jump" and t < 24 else .14 + .012*min(t, 24)
+            y = .55 + (.006 if change == "slow" else .012)*max(0, t-24)
+            pairs.append(([(cx, .5, (0, 0, 120, 120)) for cx in (x, y)], 1000))
+        results = {}
+
+        def record(key, status, *args):
+            results[key] = bool(status)
+
+        assert _chain_contacts(pairs, 48, record, 2) == [24]
+        assert results["contact"]
+        assert results["motion_transfer"] == (change == "smooth")
+
+
 def test_chain_contacts_use_centers_and_reject_jumps_and_early_departures():
     from src.analysis.verification import _chain_contacts
 
