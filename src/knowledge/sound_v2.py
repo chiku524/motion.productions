@@ -113,10 +113,7 @@ def record_clip_cells(
     Returns {"cells": {key: tier}, "new": n, "payloads": [...]} - payloads are capped per clip.
     """
     seen: dict[int, dict[str, Any]] = {}
-    for seg in segments or []:
-        key = K.measured_sound_key(seg)
-        if not key or not K.is_sound_v2_key(key):
-            continue
+    for key, seg in K.sound_observations(segments or []):
         o = K.sound_v2_key_to_ordinal(key)
         cur = seen.setdefault(o, {"n": 0, "seg": seg})
         cur["n"] += 1

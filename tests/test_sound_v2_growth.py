@@ -40,6 +40,26 @@ def test_invalid_frame_cannot_promote_sound_or_satisfy_retry(cfg, monkeypatch):
     assert results == [False, True]
 
 
+def test_channel_growth_uses_per_channel_metadata_once_per_clip(cfg, monkeypatch):
+    from src.knowledge import feedback
+
+    first, second = _seg(746), _seg(2015)
+    frames = [dict(_seg(100), v2_channels=[first, first, second])] * 24
+    rows = []
+    assert G.grow_sound_v2_from_segments(frames, config=cfg, out_sound=rows, targets=[2015]) == 2
+    by_key = {row["key"]: row for row in rows}
+    assert set(by_key) == {first["v2_key"], second["v2_key"]}
+    assert by_key[first["v2_key"]]["evidence_tier"] == "observed"
+    assert by_key[second["v2_key"]]["evidence_tier"] == "verified"
+    for seg in (first, second):
+        assert by_key[seg["v2_key"]]["amplitude"] == round(seg["amplitude"], 5)
+    hits = []
+    monkeypatch.setattr(feedback, "finish", lambda role, target, hit: hits.append(hit))
+    for ordinal in (100, 746, 2015):
+        feedback.sound_result(str(ordinal), frames)
+    assert hits == [False, True, True]
+
+
 def test_record_observed_then_verified_on_reobservation(cfg):
     r1 = V.record_clip_cells([_seg(100), _seg(100), _seg(200)], config=cfg, source_prompt="clip 1")
     assert r1["new"] == 2 and set(r1["cells"].values()) == {"observed"}

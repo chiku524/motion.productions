@@ -153,9 +153,17 @@ The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subject
 
 ### Silent frames
 
-[Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples after downmixing and marks ineligible frames so rounded features cannot reconstruct a key. Stereo channels with opposite polarities may cancel during discovery. Delivery verification measures the channels separately.
+[Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples on each decoded channel and marks ineligible frames so rounded features cannot reconstruct a key.
 
 Legacy observations with an explicit zero amplitude are skipped on ingestion even when they contain a key. This change leaves existing registry entries and evidence tiers intact. The numeric keyspace and the silence primitive remain available.
+
+### Sound cells across channels
+
+The sound loop and blended workflow now record v2 cells separately for each active channel. This preserves tones that cancel in a mono mix and excludes cells produced only by averaging speakers. The older v1 tone and timbre descriptors still use the mono mix. A retry can hit on any channel. Specific assignments and continuity remain the responsibility of [delivery verification](OUTPUT_VERIFICATION.md#named-sounds-without-a-channel-assignment).
+
+The recorder uses the amplitude and peak from the channel that supplied the key. Duplicating a signal across speakers or frames supplies only one observation of that cell per clip. Existing per-clip publication limits still apply. Additional active channels require more feature measurements.
+
+We compared ten one-second 44.1 kHz clips at 24 fps, encoding each layout with AAC and ALAC. Layouts included opposite polarities, a different tone on each side, duplicated mono, a six-channel arrangement and stereo with opposing noise. Discovery and independent delivery analysis agreed on the set of sound keys in 240 of 240 frames, up from 48. The noisy stereo downmix previously produced 24 false target matches in ALAC and six in AAC. Neither now registers any. Other sample rates, channel layouts and decoder versions can produce different results.
 
 ### Two-subject size probes
 

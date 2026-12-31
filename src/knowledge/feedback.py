@@ -597,7 +597,7 @@ def sound_result(target, segments):
     if target is None:
         return
     key = K.sound_v2_ordinal_to_key(int(target))
-    finish("sound", target, any(K.measured_sound_key(s) == key for s in segments))
+    finish("sound", target, any(cell == key for cell, _ in K.sound_observations(segments)))
 
 
 def semantic_probe(generated, avoid):

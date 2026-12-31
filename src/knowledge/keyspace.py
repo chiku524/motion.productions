@@ -209,6 +209,15 @@ def sound_v2_cell_summary(key: str) -> dict[str, Any]:
     }
 
 
+def sound_observations(segments):
+    """Yield the measured key and its own channel metadata, including legacy mono frames."""
+    for frame in segments:
+        for observation in frame.get("v2_channels", (frame,)):
+            key = measured_sound_key(observation)
+            if key and is_sound_v2_key(key):
+                yield key, observation
+
+
 def measured_sound_key(sound: dict[str, Any]) -> str | None:
     """Prefer the unrounded key, excluding invalid PCM and legacy zero-amplitude observations."""
     amplitude = sound.get("amplitude")

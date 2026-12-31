@@ -947,6 +947,7 @@ def test_named_sound_fields_cannot_be_assembled_from_different_channels(monkeypa
 @pytest.mark.parametrize("codec", ["aac", "alac"])
 def test_unassigned_sound_needs_all_bins_in_one_delivered_channel(config, tmp_path, sequence, codec):
     from src.analysis.verification import _audio, verify_output
+    from src.knowledge.extractor_per_instance import _extract_audio_segments
     from src.pipeline import generate_full_video
     from src.procedural.generator import ProceduralVideoGenerator
 
@@ -985,6 +986,13 @@ def test_unassigned_sound_needs_all_bins_in_one_delivered_channel(config, tmp_pa
         assert report["audioChannels"] == pcm.shape[1]
         counts = np.asarray(report["soundChannelMatches"])
         assert counts.shape == (2 if sequence else 1, pcm.shape[1])
+        # Discovery must neither invent the clean downmix nor lose opposing channels.
+        segments = _extract_audio_segments(out, 24, 48)
+        assert len(segments) == 48
+        assert all(keyspace.measured_sound_key(s) is None for s in segments)
+        channels = {obs["channel"] for key, obs in keyspace.sound_observations(segments)
+                    if key in (KEY, SECOND["key"])}
+        assert channels == {"moved": {1, 4}, "opposite": {0, 1}, "noisy": set()}[name]
         if name == "moved":
             assert counts[:, 1].sum() >= 29 and counts[:, 4].sum() >= 17
             assert not counts[:, [0, 2, 3, 5]].any()

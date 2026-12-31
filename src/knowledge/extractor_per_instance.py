@@ -95,6 +95,25 @@ def _read_frames(
     return frames, fps, w, h
 
 
+def _frame_cells(samples, channels, rate, mono_features):
+    """Keep v1 downmix metadata separate from evidence on each delivered channel."""
+    from .keyspace import sound_v2_key
+
+    observations = []
+    for index, pcm in enumerate(samples.reshape(-1, channels).T):
+        if not has_cell_signal(pcm):
+            continue
+        features = mono_features if channels == 1 else measure_audio_frame(pcm, rate)
+        key = sound_v2_key(features["amplitude"], features["peak_hz"], features["spectral_flatness"],
+                           features["attack_ratio"], features["zcr"])
+        if channels == 1:
+            return {"v2_key": key, "evidence_tier": OBSERVED}
+        observations.append({"channel": index, "v2_key": key, "evidence_tier": OBSERVED,
+                             "amplitude": features["amplitude"], "peak_hz": features["peak_hz"]})
+    # Never fall back to re-binning the downmix, even when all channels were silent.
+    return {"v2_eligible": False, "v2_channels": observations}
+
+
 def _extract_audio_segments(
     video_path: str | Path,
     fps: float,
@@ -148,10 +167,6 @@ def _extract_audio_segments(
         zcr = m["zcr"]
         if peak_hz > 0:
             tone = "low" if peak_hz < 200 else ("mid" if peak_hz < 2000 else "high")
-        v2_key = None
-        if has_cell_signal(mono):
-            from .keyspace import sound_v2_key  # binned from the unrounded measurement
-            v2_key = sound_v2_key(amplitude, peak_hz, spectral_flatness, attack_ratio, zcr)
         from .blend_depth import classify_sound_primitive
         primitive = classify_sound_primitive(
             amplitude, tone,
@@ -169,8 +184,7 @@ def _extract_audio_segments(
             "attack_ratio": round(attack_ratio, 3),
             "zcr": round(zcr, 3),
             "peak_hz": round(peak_hz, 1),
-            # Sound v2 cell measured from THIS decoded frame (evidence tier: observed).
-            **({"v2_key": v2_key, "evidence_tier": OBSERVED} if v2_key else {"v2_eligible": False}),
+            **_frame_cells(samples, segment.channels, segment.frame_rate, m),
         })
     return out
 

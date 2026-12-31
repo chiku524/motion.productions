@@ -844,7 +844,7 @@ def grow_sound_v2_from_segments(
     Additive: v1 growth is untouched. Payloads (capped per clip) are appended to out_sound as ordinary
     static_sound rows with an ``s2.`` key, so the Worker needs no new table and no extra POST.
     """
-    if not any(isinstance(s, dict) and s.get("v2_key") for s in sounds or []):
+    if not any(isinstance(s, dict) and (s.get("v2_key") or s.get("v2_channels")) for s in sounds or []):
         return 0
     from . import sound_v2
 
