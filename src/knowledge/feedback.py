@@ -185,6 +185,7 @@ def _sound_ordinal(bins):
 
 
 _AUDIO_RATES = range(12, 61)
+_AUDIO_PROBES = ("mono_mix", "stereo", "sequence", "isolated", "single_sound")
 
 
 def _audio_target(fields, fps):
@@ -279,8 +280,15 @@ def _targets(prompt, plan, report):
         for cell in cells:
             yield _audio_target({"isolated": [_sound_ordinal(cell)], "side": wants["isolated"]}, fps)
     if not routing and "acoustics" in wants and failed & {"sound_cell", "sound_window"}:
-        bins = wants["acoustics"]
-        yield "sound", str(_sound_ordinal(bins))
+        ordinal = _sound_ordinal(wants["acoustics"])
+        yield "sound", str(ordinal)
+        # The WAV survey tests reachability. Recheck the encoded delivery
+        # separately when the decoder supplied a reproducible frame rate.
+        if fps and "fps" in report:
+            if "isolated" in wants:
+                yield _audio_target({"isolated": [ordinal], "side": wants["isolated"]}, fps)
+            else:
+                yield _audio_target({"single_sound": [ordinal]}, fps)
     if fps:
         yield from _switch_targets(wants, plan.duration, checks, failed, fps)
     stereo = wants.get("stereo", [])
@@ -557,13 +565,14 @@ def _audio_cuts(fields):
 
 
 def _probe_prompt(fields):
-    if "isolated" in fields or "stereo" in fields or "sequence" in fields:
-        stereo = "stereo" in fields
-        ids = fields["isolated" if "isolated" in fields else "stereo" if stereo else "sequence"]
+    pairing = next((k for k in _AUDIO_PROBES if k in fields), None)
+    if pairing and pairing != "mono_mix":
+        stereo = pairing == "stereo"
+        ids = fields[pairing]
         cuts = _audio_cuts(fields)
         fps = fields.get("fps", 24)
         edges = [0, *cuts, 2*fps]
-        if (len(ids) > 12 or len(ids) != (2 if stereo else 1) * (len(cuts)+1)
+        if ((pairing == "single_sound" and cuts) or len(ids) > 12 or len(ids) != (2 if stereo else 1) * (len(cuts)+1)
                 or any(b-a < 4 for a, b in zip(edges, edges[1:]))):
             raise ValueError("Invalid sound probe phase count")
         names = _sound_names(ids)
@@ -677,7 +686,7 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
-    if any(k in fields for k in ("mono_mix", "stereo", "sequence", "isolated")):
+    if any(k in fields for k in _AUDIO_PROBES):
         fps = fields.get("fps", 24)
         if result.get("fps") != fps or result.get("frames") != 2*fps:
             return False
@@ -687,7 +696,17 @@ def _probe_hit(fields, result):
         phases = range(1, len(cuts)+2)
         if "isolated" in fields:
             required.update(("stereo_channels", "channel_isolation"))
-        if "isolated" in fields and not cuts:
+        if "single_sound" in fields:
+            if cuts or len(fields["single_sound"]) != 1:
+                return False
+            bins = K.decode_sound_v2_ordinal(fields["single_sound"][0])
+            for field, value in zip(K.SOUND_V2_FIELDS, bins):
+                name = "sound_" + field
+                if checks.get(name, {}).get("expected", {}).get("bin") != value:
+                    return False
+                required.add(name)
+            required.update(("sound_cell", "sound_window"))
+        elif "isolated" in fields and not cuts:
             required.update(("sound_cell", "sound_window"))
         elif "sequence" in fields or "isolated" in fields:
             required.update(f"sound_phase_{i}" for i in phases)
@@ -774,7 +793,7 @@ def balanced_probe(cycle):
             surface = _SURFACE_CHECKS.intersection(fields)
             if mirror or surface:
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
-            pairing = next((k for k in ("mono_mix", "stereo", "sequence", "isolated") if k in fields), None)
+            pairing = next((k for k in _AUDIO_PROBES if k in fields), None)
             if pairing:
                 cfg["registry_mappings"] = [
                     dict(domain="sound", key=K.sound_v2_ordinal_to_key(ordinal), name=name)
@@ -788,7 +807,8 @@ def balanced_probe(cycle):
             plan = generator.prepare(prompt, 2, seed=cycle)
             if pairing:
                 keys = [b["key"] for b in plan.bindings if b["domain"] == "sound"]
-                if plan.spec.sound_pairing != pairing or keys != [K.sound_v2_ordinal_to_key(o) for o in fields[pairing]]:
+                mode = "frame" if pairing == "single_sound" else pairing
+                if plan.spec.sound_pairing != mode or keys != [K.sound_v2_ordinal_to_key(o) for o in fields[pairing]]:
                     finish("balanced", target, False, measured=False)
                     return
             studio = plan.spec.instance.get("studio") or {}

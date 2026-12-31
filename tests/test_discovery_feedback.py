@@ -93,6 +93,66 @@ def test_decoded_followup_after_color_survey(tmp_path, monkeypatch):
              awaiting=0, measured=1, failed=0, passed=1, unsupported=0)]
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("fps", [12, 24, 60])
+def test_decoded_single_sound_followup(tmp_path, monkeypatch, fps):
+    import subprocess
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    key = "s2.08-4-0-1-0"
+    ordinal = keyspace.sound_v2_key_to_ordinal(key)
+    config = {"output": {"dir": str(tmp_path / "output"), "width": 256, "height": 144, "fps": fps},
+              "generation_mode": "production", "render": {"engine": "procedural"},
+              "registry_mappings": [dict(domain="sound", key=key, name="Private Bell")]}
+    prompt = "Sound named Private Bell. A solid blue frame. No motion."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "bell.mp4")
+    clean = generator.last_verification
+    assert clean["status"] == "pass", clean
+    muted = tmp_path / "muted.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", "volume=0",
+                    "-c:a", "aac", str(muted)], check=True)
+    report = verify_output(muted, prompt, 2, bindings=plan.bindings)
+    assert report["checks"]["sound_window"]["status"] == "fail"
+    feedback.capture(prompt, plan, report)
+    rows = {r["role"]: r["target"] for r in feedback.priorities()}
+    assert rows["sound"] == str(ordinal)
+    fields = json.loads(rows["balanced"])
+    assert fields == ({"single_sound": [ordinal]} if fps == 24 else {"single_sound": [ordinal], "fps": fps})
+    assert "Private" not in feedback._probe_prompt(fields)
+    assert feedback._probe_hit(fields, clean)
+    assert not feedback._probe_hit(dict(fields, single_sound=[ordinal+1]), clean)
+    assert not feedback._probe_hit(fields, dict(clean, fps=fps+1))
+    checks = {k: v for k, v in clean["checks"].items() if k != "sound_window"}
+    assert not feedback._probe_hit(fields, dict(clean, checks=checks))
+    feedback.balanced_probe(8)
+    assert {r["role"]: r["outcome"] for r in feedback.priorities()} == {"sound": "pending", "balanced": "hit"}
+    assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+    feedback.capture(prompt, plan, clean)
+    assert feedback.delivery_outcomes() == [
+        dict(role="balanced", baseline="fail", probe="hit", total=1,
+             awaiting=0, measured=1, failed=0, passed=1, unsupported=0)]
+
+
+def test_single_sound_probe_preserves_side_and_requires_known_rate():
+    key = "s2.08-4-0-1-0"
+    bindings = [dict(domain="sound", text="Bell", recipe=keyspace.sound_v2_cell_summary(key))]
+    plan = SimpleNamespace(bindings=bindings, duration=2, warnings=[], spec=SimpleNamespace(render_engine="procedural"))
+    prompt = "Left channel only: sound named Bell."
+    report = {"status": "fail", "checks": {"sound_cell": {"status": "fail"}}}
+    for fps in (None, 11, 29.97, 61):
+        feedback.capture(prompt, plan, report if fps is None else dict(report, fps=fps))
+    row, = feedback.priorities()
+    assert row["role"] == "sound"
+    feedback.capture(prompt, plan, dict(report, fps=48))
+    target, = [json.loads(r["target"]) for r in feedback.priorities() if r["role"] == "balanced"]
+    assert target == {"isolated": [keyspace.sound_v2_key_to_ordinal(key)], "side": "left", "fps": 48}
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)
