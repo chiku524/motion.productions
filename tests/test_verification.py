@@ -553,6 +553,7 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
     *[(texture, direction, width, shift)
       for texture, direction in [("diamond", "right"), ("vertical_diamond", "down")]
       for width, shift in [(12, 0), (14, 0), (12, 32)]],
+    ("diamond", "right", 14, 20), ("vertical_diamond", "down", 14, 20),
     ("tilt", "right", 16, 0), ("reverse_tilt", "right", 16, 0),
 ])
 def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width, shift):
@@ -616,6 +617,23 @@ def test_grid_run_rejects_jump_or_size_change():
     assert not _consistent_grid_run(start, [end], end, shape)
     assert not _consistent_grid_run(start, [large], end, shape)
     assert not _consistent_grid_run(start, [middle], large, shape)
+
+
+@pytest.mark.parametrize("texture,shift,box,frame", [
+    ("vertical_diamond", 32, False, 7),
+    ("vertical_diamond", 52, False, 0),
+    ("diamond", 48, False, 45),
+    ("diamond", 56, True, 0),
+])
+def test_diagonal_grid_compression_fringe(tmp_path, texture, shift, box, frame):
+    direction = "down" if texture == "vertical_diamond" else "right"
+    shape = "cube" if box else "ball"
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    for change in (None, frame):
+        path = encode(tmp_path / f"edge-{change}.mp4", texture=texture, grid_width=14, grid_shift=shift,
+                      box=box, swap_at=change)
+        report = verify_output(path, prompt, 2)
+        assert report["status"] == ("pass" if change is None else "fail"), report
 
 
 def test_shifted_tilted_grid_cannot_turn_a_ball_into_a_box(tmp_path):

@@ -791,8 +791,7 @@ def _angled_bands(frame, x, y, box, slope, candidates=None):
             return None
         # Near a corner the reliable region can start or end in a stripe.
         # Include a fringe for chroma bleed from that clipped band.
-        if k > 1:
-            reliable &= lengths >= max(16, lengths.max()//4) + 3
+        reliable &= lengths >= max(16, lengths.max()//4) + 3
         bands.append((lines, reliable))
     yy, xx = np.ogrid[:h, :w]
     if slope < 0:
@@ -814,9 +813,22 @@ def _angled_bands(frame, x, y, box, slope, candidates=None):
     # Recover edge detail, skipping weak compression fringes.
     # Keep every original observation, including contradictory pixels.
     strength = np.ptp(frame[y, x], axis=1)
-    near = exposed(1)
-    near[y, x] &= strength >= (.65 if k == 1 else .9)*np.median(strength)
-    return _visible_shape(visible | near, x, y, box, candidates)
+    median = np.median(strength)
+    # On 45-degree stripes, chroma bleed can overwhelm the fit. Retry
+    # with stronger edge pixels, then exclude the nearest line as well.
+    margins = ((1, .65), (1, .9), (2, .9)) if k == 1 else ((1, .9),)
+    provisional = []
+    for margin, cutoff in margins:
+        near = exposed(margin)
+        near[y, x] &= strength >= cutoff*median
+        near |= visible
+        point = _visible_shape(near, x, y, box, provisional)
+        if point or _visible_shape(near, x, y, not box):
+            return point
+    if candidates is not None:
+        # Multiple measurements of the same stripes count as one candidate.
+        candidates.extend(provisional[:1])
+    return None
 
 
 def _visible_shape(visible, x, y, box, candidates=None):
