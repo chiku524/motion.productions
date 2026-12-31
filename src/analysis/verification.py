@@ -337,8 +337,9 @@ def _requirements(prompt, bindings):
                 wants["directions"] = [pair["dir1"], pair["dir2"]]
     strike = r"(?:hits|strikes|collides with|bumps into) (?:(?:an?|the) )?"
     sphere = rf"({palette}) (?:ball|sphere)"
-    link = rf",? which (?:then )?{strike}{sphere}"
-    collision = take(rf"{sphere} {strike}{sphere}" + f"(?:{link})?"*4)
+    impact_target = sphere + r"(?: at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\b)?"
+    link = rf",? which (?:then )?{strike}{impact_target}"
+    collision = take(rf"{sphere} {strike}{impact_target}" + f"(?:{link})?"*4)
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
@@ -382,7 +383,12 @@ def _requirements(prompt, bindings):
         else:
             unsupported.append("indistinct_subjects")
     elif collision:
-        wants["collision"] = [terms[color] for color in collision.groups() if color]
+        groups = collision.groups()
+        contacts = [(terms[color], float(t) if t else None)
+                    for color, t in zip(groups[1::2], groups[2::2]) if color]
+        wants["collision"] = [terms[groups[0]], *(color for color, _ in contacts)]
+        if any(t is not None for _, t in contacts):
+            wants["contact_times"] = [t for _, t in contacts]
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
@@ -2242,6 +2248,15 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         count = len(wants["collision"])
         hits = _chain_contacts(paired, frames, check, count)
         report["contactFrames"] = hits
+        if "contact_times" in wants:
+            targets = [round(min(t, duration)*fps) if t is not None else None
+                       for t in wants["contact_times"]]
+            anchors = [0, *(t for t in targets if t is not None), frames]
+            if not hits or anchors[-2] >= round(duration*fps) or any(a >= b for a, b in zip(anchors, anchors[1:])):
+                check("contact_timing", None, hits, targets)
+            else:
+                check("contact_timing", all(t is None or abs(i-t) <= 1 for i, t in zip(hits, targets)),
+                      hits, targets)
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)

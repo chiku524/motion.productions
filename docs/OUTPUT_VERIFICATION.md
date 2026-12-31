@@ -332,7 +332,7 @@ A two-second 720p studio render using the Bright Ember registry alias followed (
 
 For a [three-ball chain](COMPOSITION.md#three-ball-collisions), the verifier identifies three distinct hues in prompt order. It requires all three balls in every frame and at least nine frames. For each neighboring pair it finds the minimum horizontal separation along the initial direction of travel. Median decoded radii keep a one-pixel change in the outline from shifting the estimated contact frame. Both surface gaps must be within 2.5% of the frame width of zero and the vertical spread of all centers must stay within 5% of frame height.
 
-Each ball must move more than 10% of the frame width in its turn. The two contacts must occur in order, leaving at least two frame intervals for each move. The active track must stay within 2.5% of frame width of a straight line over time. Before and after that move the horizontal range may reach 3.5%. The verifier uses no authored contact times. It checks the two audio onsets against the measured contacts when impacts are requested. These tests cannot establish exact conservation of momentum.
+Each ball must move more than 10% of the frame width in its turn. The two contacts must occur in order, leaving at least two frame intervals for each move. The active track must stay within 2.5% of frame width of a straight line over time. Before and after that move the horizontal range may reach 3.5%. The verifier locates contacts independently of any schedule. It checks the two audio onsets against the measured contacts when impacts are requested. These tests cannot establish exact conservation of momentum.
 
 All eight two-second 320×192 procedural and studio clips passed at 12, 24, 30 and 60 fps. Reversing the first and last colors failed all eight. On a 1280×720 H.264/AAC studio clip with Bright Ember, green and Deep Ocean Blue, all three subjects were visible in 48/48 frames. Contact occurred at frames 16 and 32, with measured gaps of 0.20% and 0.08% of width. Impact offsets were 0.16 and 0.08 frames. Muting the clip yielded zero onsets. A 125 ms delay failed synchronization at offsets of 2.96 and 2.80 frames.
 
@@ -355,6 +355,12 @@ For timing, the verifier compares the minimum gap with the neighboring frames us
 The 320×192 five-ball example at 30 fps recovered frame 12 and passed with 60/60 detections. Covering the first ball at that frame reduced visibility to 59/60 and failed. Delaying the audio by 125 ms left all detections intact and failed sync by 3.6 frames at each contact.
 
 In six-ball procedural clips at 256×144, the second contact moved from frame 33 to 32 at 48 fps and from 41 to 40 at 60 fps. The respective sound offsets fell from 1.32 and 1.40 frames to 0.32 and 0.40. All 48 two-second clips passed across both renderers and four, five and six balls. Tests used 12, 24, 30 and 60 fps at 320×192 and 24, 30, 48 and 60 fps at 256×144. All 48 incorrect color orders failed. Longer occlusions and indistinguishable hues remain outside this check.
+
+### Requested contact times
+
+For [scheduled collisions](COMPOSITION.md#scheduling-collisions), `contact_timing` compares each requested time rounded to the nearest video frame with the corresponding decoded closest approach. One frame of error is allowed. Unspecified entries in the expected list are null. Invalid ordering, times at clip edges and missing tracks cannot earn a timing pass. Short phases may still fail motion transfer if the movement is too small to establish a handoff. Audio onsets are checked against visible contact separately.
+
+In two-second 320×192 procedural and studio clips at 12, 24, 30 and 60 fps, requests at 0.5 and 1.4 seconds produced contact frames [6, 17], [12, 34], [15, 42] and [30, 84] respectively in both engines. All eight clips failed when rescored with the first hit requested at 0.8 seconds. A 1280×720 studio run at 24 fps with local Bright Ember and Deep Ocean Blue color bindings measured frames 12 and 34 and AAC onsets at 0.5 and 1.4 seconds.
 
 ## Hard and soft studio shadows
 

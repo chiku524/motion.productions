@@ -210,31 +210,48 @@ def _jump(layer, start, end, x, dest, count, events):
     layer.bounce = True
 
 
-def _collision_chain(prompt, mentions, actors):
+def _collision_chain(prompt, mentions, actors, duration):
     count = len(actors)
-    if count < 3 or any(a.kind != "circle" for a in actors):
-        return []
+    if count < 2 or any(a.kind != "circle" for a in actors):
+        return [], []
     if len(mentions) == 2*count and all(a.label for a in actors):
         mentions = mentions[count:]
     if len(mentions) != count or len({m[2].key for m in mentions}) != count:
-        return []
+        return [], []
+    arrivals = {}
     strike = r"(?:hits|strikes|bumps into|collides with)\s+(?:(?:an?|the)\s+)?"
-    for i, (before, after) in enumerate(zip(mentions, mentions[1:])):
+    offset = mentions[0][1]
+    for i, after in enumerate(mentions[1:]):
         link = r"\s*,?\s*which\s+(?:then\s+)?" if i else r"\s+"
-        if not re.fullmatch(link + strike, prompt[before[1]:after[0]], re.I):
-            return []
-    return [m[2] for m in mentions]
+        if not re.fullmatch(link + strike, prompt[offset:after[0]], re.I):
+            return [], []
+        offset = after[1]
+        arrival = _ARRIVAL.match(prompt, offset)
+        if arrival:
+            arrivals[i+1] = float(arrival[1])
+            offset = arrival.end()
+        elif re.match(r"\s+at\s+[-.\d]", prompt[after[1]:], re.I):
+            raise ValueError("Specify contact times in seconds, for example at 0.75s.")
+    if count == 2 and not arrivals:
+        return [], []
+    try:
+        times = _path_times(count+1, arrivals, 0., duration)
+    except ValueError as exc:
+        raise ValueError("Contact times must increase strictly inside the clip.") from exc
+    return [m[2] for m in mentions], times
 
 
-def _transfer_chain(actors, layers, duration, radius):
+def _transfer_chain(actors, layers, times, radius):
     """Equal masses transfer one constant horizontal velocity at each contact."""
     count = len(actors)
-    step = (.76 - 2*radius*(count-1)) / count
+    duration = times[-1]
+    speed = (.76 - 2*radius*(count-1)) / duration
     actions, events = [], []
     for i, actor in enumerate(actors):
         layer = layers[actor.key]
-        x = .12 + i*(step + 2*radius)
-        start, stop = i*duration/count, (i+1)*duration/count
+        start, stop = times[i:i+2]
+        x = .12 + 2*i*radius + speed*start
+        step = speed*(stop-start)
         _put(layer, 0., x, actor.y)
         _put(layer, start, x, actor.y)
         _put(layer, stop, x+step, actor.y)
@@ -272,7 +289,11 @@ def compose(plan, motion_prompt=None):
     if len(actors) > 6 or not mentions:
         plan.warnings.append("Directed groups require two to six individually colored primitives.")
         return False
-    chain = _collision_chain(prompt, mentions, actors)
+    try:
+        chain, contact_times = _collision_chain(prompt, mentions, actors, duration)
+    except ValueError as exc:
+        plan.warnings.append(str(exc))
+        return False
     intervals = [] if chain else _intervals(prompt, duration)
     if not intervals and not chain:
         plan.warnings.append("Sequence boundaries must increase within the clip.")
@@ -310,7 +331,7 @@ def compose(plan, motion_prompt=None):
     controls = {a.key: {} for a in actors}
     # Reserve space for travel as well as the resting diameters.
     radius = min(_RADIUS, .20/len(chain)) if chain else _RADIUS
-    actions, events = _transfer_chain(chain, layers, duration, radius) if chain else ([], [])
+    actions, events = _transfer_chain(chain, layers, contact_times, radius) if chain else ([], [])
     for left, right, start, end in intervals:
         entries = [(i, j, a) for i, j, a in mentions if left <= i < right]
         if not entries:

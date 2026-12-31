@@ -135,7 +135,13 @@ The planner calculates a continuous velocity at each turn using the surrounding 
 
 Use three distinct colors in impact order. The middle ball receives the first hit and delivers the second. “Strikes”, “bumps into” and “collides with” also work. A registry color name can replace any of the three primitive colors.
 
-Both procedural and studio rendering use the same horizontal keyframes. The planner assumes three equal masses on one line. Each ball moves at the same constant speed for one third of the clip, stopping as it transfers its speed to the next ball. The last ball moves until the end. The two contacts trigger separate impact events. This construction covers a straight chain with no friction or rebound. Angled impacts, unequal masses and explicit contact times need further work.
+Both procedural and studio rendering use the same horizontal keyframes. The planner assumes three equal masses on one line. By default each ball moves at the same constant speed for one third of the clip, stopping as it transfers its speed to the next ball. The last ball moves until the end. The two contacts trigger separate impact events. This construction covers a straight chain with no friction or rebound. Angled impacts and unequal masses need further work.
+
+### Scheduling collisions
+
+> A red ball hits a green ball at 0.5s, which then hits a blue ball at 1.4s with impact sounds. Fixed camera.
+
+For two to six balls, put an absolute time in seconds after any struck ball. Times must increase strictly between the start and end of the clip. For omitted times the planner divides the interval between anchors evenly, counting the clip edges as anchors. For example, specifying only the second hit at 1.4s places the first at 0.7s. The planner adjusts starting distances to preserve constant speed and schedules the sounds at contact. Allow enough time for each ball to move a [measurable distance](OUTPUT_VERIFICATION.md#requested-contact-times).
 
 The [decoded contact checks](OUTPUT_VERIFICATION.md#three-ball-collisions) measure both transfers and compare the requested sounds to the visible contacts.
 
@@ -147,7 +153,7 @@ The quoted references determine impact order. Introduce each ball once, then ref
 
 > A red ball hits a green ball, which hits a blue ball, which hits a yellow ball, which hits a cyan ball, which hits a magenta ball with impact sounds. Fixed camera.
 
-Chains can have three to six balls. Each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
+Chains can have three to six balls. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
 
 ## Other directions
 

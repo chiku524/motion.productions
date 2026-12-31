@@ -557,6 +557,8 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
 @pytest.mark.parametrize("prompt,reason,kind", [
     ("A red ball orbits a blue ball twice counterclockwise.", "orbit_turns", "orbit"),
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
+    ("A red ball hits a green ball at 1s, which hits a blue ball at 2.8s with impact sounds.",
+     "contact_timing", "collision"),
     ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
     ("A red ball strikes a green ball, which hits a blue ball with impact sounds.", "three_subjects", "collision"),
     ("A red ball hits a green ball, which hits a blue ball, which hits a yellow ball, "
@@ -582,6 +584,8 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
         assert fields["boxes"] == ["red cube" in prompt, "blue cube" in prompt]
         assert feedback._probe_prompt(fields).count("box") == prompt.count("cube")
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    if reason == "contact_timing":
+        assert fields["contacts"] == [12, 34]
     if "1.5 seconds" in prompt:
         assert fields["frame"] == 18
     feedback.balanced_probe(8)

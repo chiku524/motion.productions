@@ -97,6 +97,37 @@ def test_three_ball_chain_transfers_motion_and_both_impacts(config, tmp_path, en
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("action,times,targets", [
+    ("hits a blue ball at 0.75s", [.75], [18]),
+    ("hits a green ball at 0.5s, which then hits a blue ball at 1.4 seconds", [.5, 1.4], [12, 34]),
+    ("strikes a green ball, which hits a blue ball at 1.25s", [.625, 1.25], [None, 30]),
+])
+def test_contact_timing(config, tmp_path, engine, action, times, targets):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = f"A red ball {action} with impact sounds. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert [e["t_sec"] for e in plan.spec.sfx_events] == pytest.approx(times)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "timed.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["contact_timing"]["expected"] == targets
+    assert report["contactFrames"] == pytest.approx([round(t*24) for t in times], abs=1)
+    shifted = prompt.replace(f"at {times[-1]}", f"at {times[-1] + .25}")
+    checks = verify_output(path, shifted, 2)["checks"]
+    assert checks["contact_timing"]["status"] == "fail"
+    assert checks["impact_sync"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("second", [0, .5, .75, 2, 3])
+def test_invalid_contact_times(config, second):
+    prompt = f"A red ball hits a green ball at 0.75s, which hits a blue ball at {second}s."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("Contact times" in warning for warning in plan.warnings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
 def test_named_collision_chain_uses_action_order(config, tmp_path, engine):
     config["render"].update(engine=engine, upgrade_resolution=False)
     prompt = ('A yellow ball named "Dot", a green ball named "Kit", a red ball named "Pip" and '

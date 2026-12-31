@@ -116,6 +116,8 @@ def _group_target(wants, failed, duration):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
+    if kind == "collision" and "contact_times" in wants:
+        required = required | {"contact_timing"}
     pan = wants.get("pan") if kind in ("tracks", "paths") else None
     if pan:
         setting = "skyline" if wants.get("skyline") else "mountain_range"
@@ -161,6 +163,20 @@ def _group_target(wants, failed, duration):
         fields["front"] = wants["front"]
     elif kind == "collision":
         fields["impact"] = bool(wants.get("impacts") or wants.get("quieter"))
+        if "contact_times" in wants:
+            if duration <= 0:
+                return None
+            values = wants["contact_times"]
+            if any(t is not None and not 0 < t < duration for t in values):
+                return None
+            contacts = [round(48*(t/duration)) if t is not None else None for t in values]
+            last, frame = 0, 0
+            for index, anchor in enumerate([*contacts, 48], 1):
+                if anchor is not None:
+                    if anchor-frame < 3*(index-last):
+                        return None
+                    last, frame = index, anchor
+            fields["contacts"] = contacts
     return json.dumps(fields, sort_keys=True)
 
 
@@ -625,10 +641,15 @@ def _probe_prompt(fields):
                 actions.append(f", then at {fields['cuts'][windows[i]-1]/24:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
-    if kind == "collision" and len(colors) >= 3:
-        sound = " with impact sounds" if fields["impact"] else ""
-        rest = "".join(f", which then hits a {color} ball" for color in colors[2:])
-        return f"A {colors[0]} ball hits a {colors[1]} ball{rest}{sound}."
+    if kind == "collision":
+        sound = " with impact sounds" if len(colors) > 2 else " with an impact sound"
+        contacts = fields.get("contacts", [None]*(len(colors)-1))
+        prompt = f"A {colors[0]} ball"
+        for i, color in enumerate(colors[1:]):
+            prompt += (", which then" if i else "") + f" hits a {color} ball"
+            if contacts[i] is not None:
+                prompt += f" at {contacts[i]/24:.8f} seconds"
+        return prompt + (sound if fields["impact"] else "") + "."
     first, second = colors
     left, right = shapes
     if kind == "orbit":
@@ -649,9 +670,6 @@ def _probe_prompt(fields):
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         return f"A {first} {left} passes {relation} a {second} {right}."
-    if kind == "collision":
-        sound = " with an impact sound" if fields["impact"] else ""
-        return f"A {first} ball hits a {second} ball{sound}."
     raise ValueError("Unknown group probe")
 
 
@@ -720,6 +738,11 @@ def _probe_hit(fields, result):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
+    if kind == "collision" and "contacts" in fields:
+        if (result.get("fps") != 24 or result.get("frames") != 48
+                or checks.get("contact_timing", {}).get("expected") != fields["contacts"]):
+            return False
+        required = required | {"contact_timing"}
     if kind == "collision" and not fields["impact"]:
         required = required - {"audible_impacts", "impact_sync"}
     return all(checks.get(name, {}).get("status") == "pass" for name in required)
