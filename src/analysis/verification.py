@@ -452,7 +452,8 @@ def _requirements(prompt, bindings):
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
-    if wants.get("box"):
+    mixed = (wants.get("position") in ("left of", "right of") and sum(wants["pair_boxes"]) == 1)
+    if wants.get("box") or mixed:
         width = take(r"width (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if width:
             value = float(width[1])/100
@@ -460,7 +461,7 @@ def _requirements(prompt, bindings):
                 wants["box_width"] = value
             else:
                 unsupported.append("box_width")
-    if wants.get("ball"):
+    if wants.get("ball") or mixed:
         diameter = take(r"diameter (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if diameter:
             value = float(diameter[1])/100
@@ -468,6 +469,9 @@ def _requirements(prompt, bindings):
                 wants["diameter"] = value
             else:
                 unsupported.append("ball_diameter")
+    if mixed and ("diameter" in wants) != ("box_width" in wants):
+        unsupported.append("incomplete_pair_dimensions")
+    if wants.get("ball"):
         finish = take(r"matte|glossy|polished")
         if finish:
             wants["finish"] = finish[0]
@@ -1517,6 +1521,11 @@ def _video(path, wants):
                     paired.append((pair, None))
                 elif wants.get("placement") and all(pair):
                     paired.append((pair, frame.shape[1::-1]))
+                    for is_box, bounds in zip(shapes, pair_boxes):
+                        if is_box and "box_width" in measurements:
+                            measurements["box_width"].append(bounds[2]/frame.shape[1])
+                        if not is_box and "diameter" in measurements:
+                            measurements["diameter"].append([span/frame.shape[1] for span in bounds[2:]])
                 elif wants.get("collision"):
                     paired.append((pair, frame.shape[1]))
                 elif all(pair):
@@ -2496,6 +2505,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+    if "box_width" in wants or "diameter" in wants:
+        if wants.get("placement"):
+            visible = len(paired) == frames
         if "box_width" in wants:
             widths = np.asarray(measurements["box_width"])
             if visible and len(widths) == frames:
@@ -2517,6 +2529,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                        "worstFrame": int(error.argmax()//2)}, wants["diameter"])
             else:
                 check("diameter", None)
+    if wants.get("ball") or wants.get("box"):
         if "finish" in wants:
             _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
         if "shadow_softness" in wants:

@@ -159,6 +159,36 @@ def test_pair_placement(config, tmp_path, engine, relation, opposite):
         assert result["checks"][check]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("first,second", [("cube", "ball"), ("ball", "cube")])
+def test_mixed_placement_dimensions(config, tmp_path, engine, first, second):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
+    prompt = (f"A red {first} right of an Emerald Leaf {second} with centers 40% apart. "
+              "Diameter 12% of frame width. Width 23% of frame width. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    subjects = {layer["kind"]: layer["id"] for layer in plan.spec.scene_layers}
+    assert {b["key"]: b["subject"] for b in plan.bindings if b["domain"] == "geometry"} == {
+        "diameter": subjects["circle"], "width": subjects["rect"]}
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "pair.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for size, key, unchanged in [("12%", "diameter", "box_width"), ("23%", "box_width", "diameter")]:
+        checks = verify_output(path, prompt.replace(size, "17%"), 2, bindings=plan.bindings)["checks"]
+        assert checks[key]["status"] == "fail"
+        assert checks[unchanged]["status"] == "pass"
+
+
+@pytest.mark.parametrize("gap,width", [(20, 22), (50, 27)])
+def test_mixed_placement_dimensions_rejected_together(config, gap, width):
+    prompt = (f"A red ball left of a blue cube with centers {gap}% apart. "
+              f"Diameter 20% of frame width. Width {width}% of frame width.")
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert plan.warnings
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
+
+
 @pytest.mark.parametrize("relation,gap", [("above", 29), ("below", 61), ("left of", 19), ("right of", 71)])
 def test_placement_spacing_bounds(config, relation, gap):
     prompt = f"A red cube {relation} a blue ball with centres {gap}% apart."

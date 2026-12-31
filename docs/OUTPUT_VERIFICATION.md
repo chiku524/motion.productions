@@ -467,6 +467,12 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
+## Two-subject dimensions
+
+For a [sized horizontal pair](STUDIO.md#sizing-two-subjects), the verifier associates each hue with the shape requested in the prompt. It measures the box width and both ball spans independently with the single-subject tolerances below. Both silhouettes must be found in every frame. Center spacing, order and stillness are checked separately.
+
+At 320×192 and 24 fps, both engines rendered two-second clips with the red subject left of the blue one, centers 40% apart. Swapping the shapes between the colors and pairing widths of 10%, 16%, 20% and 26% with diameters of 26%, 20%, 16% and 10% gave 16 passing deliveries. All 16 failed the width check when rescored at 13%. The largest observed ball span error was 1.25 percentage points.
+
 ## Measuring box width
 
 For a [projected width request](STUDIO.md#projected-box-width), the verifier measures the detected box’s horizontal extent in each decoded frame. It divides that span by the sampled frame width and compares it to the percentage in the prompt. Every frame must be within 1.5 percentage points. Missing silhouettes leave the size check unsupported. The report records minimum and maximum width and the frame with the greatest error.

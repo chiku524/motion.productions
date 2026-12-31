@@ -479,21 +479,34 @@ def compile_scene_plan(
             _counted_bounces(plan, bounce)
         if sizes:
             layers = spec.scene_layers or []
+            actions = spec.instance.get("actions") or []
+            dimensions = {s[1].lower(): float(s[2])/100 for s in sizes}
+            mixed = (len(layers) == 2 and {layer["kind"] for layer in layers} == {"circle", "rect"}
+                     and len(actions) == 1 and actions[0]["verb"] in ("left of", "right of")
+                     and set(dimensions) == {"width", "diameter"} and len(sizes) == 2)
             measure = sizes[0][1].lower()
-            fraction = float(sizes[0][2])/100
             shape, label = ("circle", "ball") if measure == "diameter" else ("rect", "box")
-            if len(sizes) != 1 or not .10 <= fraction <= .26:
-                plan.warnings.append(f"Specify one {measure} between 10% and 26% of frame width.")
-            elif len(layers) != 1 or layers[0]["kind"] != shape or layers[0].get("bounce"):
+            if (not mixed and len(sizes) != 1) or any(not .10 <= f <= .26 for f in dimensions.values()):
+                plan.warnings.append(f"Specify one {measure} between 10% and 26% of frame width."
+                                     if not mixed else "Both width and diameter must be 10% to 26% of frame width.")
+            elif mixed and actions[0].get("separation", .5) < sum(dimensions.values())/2 + .03:
+                plan.warnings.append("Leave at least 3% of frame width between the ball and box edges.")
+            elif not mixed and (len(layers) != 1 or layers[0]["kind"] != shape or layers[0].get("bounce")):
                 plan.warnings.append(f"A fixed {measure} requires a single non-bouncing {label}.")
             else:
-                layers[0]["width_radius"] = fraction/2
-                # A missing form kind would trigger randomized procedural sizing.
-                layers[0]["form"] = {**(layers[0].get("form") or {}), "kind": shape, "radius_mul": 1.0}
-                for frame in layers[0]["keyframes"]:
-                    frame["scale"] = 1.
-                plan.bindings.append({"domain": "geometry", "key": measure, "fraction": fraction,
-                                      "source": "instruction", "locked": True, "span": list(sizes[0].span())})
+                for size in sizes:
+                    measure = size[1].lower()
+                    fraction = dimensions[measure]
+                    shape = "circle" if measure == "diameter" else "rect"
+                    layer = next(layer for layer in layers if layer["kind"] == shape)
+                    layer["width_radius"] = fraction/2
+                    # A missing form kind would trigger randomized procedural sizing.
+                    layer["form"] = {**(layer.get("form") or {}), "kind": shape, "radius_mul": 1.0}
+                    for frame in layer["keyframes"]:
+                        frame["scale"] = 1.
+                    plan.bindings.append({"domain": "geometry", "key": measure, "fraction": fraction,
+                                          "subject": layer["id"], "source": "instruction",
+                                          "locked": True, "span": list(size.span())})
         _direct_audio(plan)
         _language_bindings(plan)
         if spec.render_engine in ("photoreal", "realistic"):

@@ -76,7 +76,8 @@ def prepare(plan):
             # Project all three local half-axes onto the screen's x axis.
             # A rotated cube spans more pixels than its unrotated edge.
             extent = float(np.abs(_BOX_AXES[:, 0]).sum())
-            layers[0]["width_radius"] = binding["fraction"]/(2*extent)
+            box = next(layer for layer in layers if layer["kind"] == "rect")
+            box["width_radius"] = binding["fraction"]/(2*extent)
         if binding["domain"] != "color" or not binding.get("span"):
             continue
         prefix = plan.prompt[:binding["span"][0]].rstrip()

@@ -23,6 +23,14 @@ The camera uses orthographic projection. View rays intersect analytic spheres an
 
 For a single non-bouncing ball, set a diameter from 10% to 26% of frame width. At 1280×720 a 20% request sets the sphere radius to 128 pixels. The planner records the fraction as a geometry binding and holds the scale constant. The procedural renderer uses the same width and disables random radius variation for that ball. The studio uses the radius for shading and shadow projection. Pick a saturated color or registry alias for [decoded size verification](OUTPUT_VERIFICATION.md#measuring-ball-diameter). Keep the ball in frame throughout its route.
 
+## Sizing two subjects
+
+`A red ball left of a blue cube with centers 40% apart. Diameter 20% of frame width. Width 16% of frame width. Fixed camera.`
+
+For a static horizontal arrangement of one ball and one box, give both dimensions in either order. Each can span 10% to 26% of frame width. Diameter binds to the ball and width to the box by subject ID. The studio compensates for box rotation even when the box appears second. Both engines preserve the requested center spacing. Leave at least 3% of frame width between edges so the silhouettes stay distinct. If the sizes would bring the edges too close, the planner warns and applies neither override.
+
+Vertical arrangements, moving pairs and pairs of the same shape still use default sizes. See [decoded measurements](OUTPUT_VERIFICATION.md#two-subject-dimensions).
+
 ## Projected box width
 
 > A blue cube moves right. Width 20% of frame width. Fixed camera.
