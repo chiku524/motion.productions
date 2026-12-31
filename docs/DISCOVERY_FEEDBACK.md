@@ -8,7 +8,7 @@ The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer l
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
 | Sound | One slot per v2 survey can target a failed sound cell or a missed [sliding window](OUTPUT_VERIFICATION.md#continuity-across-window-boundaries) within a sound phase. With no failure it can revisit an observed cell with few attempts. Other slots continue exploring unseen cells. | Check decoded WAV segments. Existing registry tier rules and per-clip caps still apply. |
-| Balanced | At most once every eight loop iterations run one two-second 256×144 motion, weather or audio probe. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
+| Balanced | At most once every eight loop iterations run one two-second 256×144 motion, color edit, weather or audio probe. | Inspect the muxed file with the same verifier. No upload, recursion or remote model calls. |
 | Interpret | Prioritize pending or backfill prompts matching a local fingerprint. Substitute one controlled setting or theme test into an existing generated language batch. | Retire processed priorities and check the resulting instruction against the selected primitive. |
 
 A probe hit means the focused test succeeded. It does not certify the original video, fix an encoder, verify narrative fidelity or directly promote a registry entry. An unattainable cell can still fail. The normal color queue, underfilled-family weighting, unseen sound survey, cross-axis pairing, novelty gates, discovery/production split and D1 write limits remain active.
@@ -20,6 +20,8 @@ Inspect locally with `docker compose -f docker-compose.local.yml --profile free 
 ## Weather feedback
 
 Rain and snow are named setting primitives in both the narrative and linguistic catalogs. Worker coverage now has 27 narrative settings and 20 backdrop settings as targets. These counts describe the vocabulary. Existing D1 rows are unchanged by the code update.
+
+A failed solid-field cut or dissolve can schedule a balanced retry for color, timing or uniformity. The queue stores primitive names or RGB hex values, edit type, start, duration and integer frame rate (12–60 fps). The silent probe keeps the original timing only when both endpoints fit in two seconds and a dissolve spans at least three frame intervals. Later or longer edits are skipped. A hit requires the same endpoints and timing, frame count, rate, uniformity and silent audio on the decoded delivery. Tests exercised two local aliases at 30 fps for both transitions. Changing the requested order, start, rate or omitting timing evidence prevented a hit.
 
 When a decoded delivery misses requested rain or snow, the interpret worker tests whether a synthetic phrase resolves to that setting. The balanced worker separately renders and verifies falling streaks or flakes across the clip. A failed colored-ball check in weather can also trigger a contextual test using the same RGB value and weather. The contextual test must pass both motion and subject visibility. The explorer's exact-color test remains separate.
 

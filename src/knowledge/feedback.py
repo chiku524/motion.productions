@@ -8,6 +8,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing
+from decimal import Decimal
 from pathlib import Path
 
 from . import keyspace as K
@@ -312,9 +313,17 @@ def _targets(prompt, plan, report):
     if failed & {"solid_rgb", "ball_hue_shape", "box_hue_shape"} and "rgb" in wants:
         yield "explorer", str(rgb_to_id(*wants["rgb"]))
     routing = "isolated" in wants and failed & {"stereo_channels", "channel_isolation"}
-    # Only reproduce rates supported by the bounded two-second audio probe.
+    # Only reproduce rates supported by the bounded two-second probe.
     rate = report.get("fps", 24)
     fps = int(rate) if rate in _AUDIO_RATES else None
+    if (fps and "fps" in report and "color_edit" in wants
+            and failed & {"color_edit", "color_edit_timing", "field_uniformity"}):
+        before, after, start, length = wants["color_edit"]
+        if (0 < start <= start+length <= min(plan.duration, (2*fps-1)/fps)
+                and (not length or length*fps >= 3)):
+            yield "balanced", json.dumps({
+                "edit": "dissolve" if length else "cut", "colors": [_probe_color(before), _probe_color(after)],
+                "start": start, "duration": length, "fps": fps}, sort_keys=True)
     if fps and routing and "sound_sides" not in wants:
         cells = wants["sound_cells"] if "sound_cells" in wants else [wants["acoustics"]]
         for cell in cells:
@@ -641,6 +650,12 @@ def _audio_cuts(fields):
 
 
 def _probe_prompt(fields):
+    if "edit" in fields:
+        before, after = fields["colors"]
+        start = Decimal(str(fields["start"]))
+        span = f" over {fields['duration']} seconds" if fields["duration"] else ""
+        return (f"A solid {before} frame. {fields['edit']} to solid {after} "
+                f"at {start:f} seconds{span}. No sound.")
     pairing = next((k for k in _AUDIO_PROBES if k in fields), None)
     if pairing and pairing != "mono_mix":
         stereo = pairing == "stereo"
@@ -777,6 +792,15 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "edit" in fields:
+        required = ("video_frames", "audio_duration", "silence", "color_edit", "color_edit_timing", "field_uniformity")
+        if not all(checks.get(key, {}).get("status") == "pass" for key in required):
+            return False
+        edit = checks["color_edit"].get("expected") or {}
+        return (result.get("fps") == fields["fps"] and result.get("frames") == 2*fields["fps"]
+                and edit.get("start") == fields["start"] and edit.get("duration") == fields["duration"]
+                and all(edit.get(k) is not None for k in ("from", "to"))
+                and [_probe_color(edit[k]) for k in ("from", "to")] == fields["colors"])
     if any(k in fields for k in _AUDIO_PROBES):
         fps = fields.get("fps", 24)
         if result.get("fps") != fps or result.get("frames") != 2*fps:
@@ -944,7 +968,8 @@ def balanced_probe(cycle):
             motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
                            if k in fields), "bounce")
             measure = "box_width" if fields.get("box") else "diameter"
-            kind = pairing or fields.get("group") or fields.get("weather") or (measure if measure in fields else motion)
+            kind = (pairing or fields.get("edit") or fields.get("group") or fields.get("weather")
+                    or (measure if measure in fields else motion))
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")

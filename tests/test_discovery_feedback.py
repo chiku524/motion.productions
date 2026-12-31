@@ -208,6 +208,40 @@ def test_single_sound_probe_preserves_side_and_requires_known_rate():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("edit,span,reason", [
+    ("Cut", "", "field_uniformity"), ("Dissolve", " over 1.5 seconds", "color_edit_timing")])
+def test_color_edit_probe(monkeypatch, edit, span, reason):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    config = {"registry_mappings": [
+        dict(domain="color", name="Bright Ember", key="ember", r=240, g=48, b=18),
+        dict(domain="color", name="Deep Ocean Blue", key="sea", r=14, g=70, b=121)]}
+    prompt = f"A solid Bright Ember frame. {edit} to solid Deep Ocean Blue at 0.25 seconds{span}."
+    plan = compile_scene_plan(prompt, 2, config=config, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "fps": 30, "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    assert json.loads(row["target"]) == {
+        "edit": edit.lower(), "start": .25, "duration": 1.5 if span else 0,
+        "colors": ["#f03012", "#0e4679"], "fps": 30}
+
+    original = feedback._probe_hit
+
+    def check_controls(fields, result):
+        assert not original({**fields, "start": .5}, result)
+        assert not original({**fields, "colors": fields["colors"][::-1]}, result)
+        assert not original(fields, {**result, "fps": 24})
+        incomplete = dict(result["checks"])
+        incomplete.pop("color_edit_timing")
+        assert not original(fields, {**result, "checks": incomplete})
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_controls)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
 @pytest.mark.parametrize("shape,control,key", [("ball", "Diameter", "diameter"), ("cube", "Width", "box_width")])
 def test_size_probe(monkeypatch, engine, shape, control, key):

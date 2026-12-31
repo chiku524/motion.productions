@@ -2430,6 +2430,31 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
               {"frame": edge, "holdDrift": round(drift, 4)}, {"handoffFrame": round(cut, 2), "maxHoldDrift": .025})
 
 
+def _check_color_edit_timing(means, times, fps, start, length, check):
+    """Measure endpoint holds independently of the requested RGB ramp."""
+    # Decoding a constant field can introduce small fluctuations in the frame mean.
+    changed = np.flatnonzero(np.abs(means-means[0]).max(axis=1) > .75)
+    unfinished = np.flatnonzero(np.abs(means-means[-1]).max(axis=1) > .75)
+    first = int(changed[0]) if changed.size else None
+    last = int(unfinished[-1]) if unfinished.size else None
+    observed = {"firstChangedFrame": first, "lastUnfinishedFrame": last}
+    if not length:
+        cut = int(np.searchsorted(times, start))
+        check("color_edit_timing", first == cut and last == cut-1, observed, {"cutFrame": cut})
+        return
+
+    # A slow ramp can stay quantized to an endpoint for several extra frames.
+    # This can shorten a visible dissolve but cannot extend it past either hold.
+    contrast = float(np.abs(means[-1]-means[0]).max())
+    slack = 1 + 4*length*fps/max(contrast, 1)
+    begin, end = start*fps, (start+length)*fps
+    ok = (first is not None and last is not None and first <= last
+          and first > begin+1e-6 and last < end-1e-6
+          and first-1-begin <= slack and end-last-1 <= slack)
+    check("color_edit_timing", ok, observed,
+          {"startFrame": begin, "endFrame": end, "inwardToleranceFrames": round(slack, 3)})
+
+
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
     """Return JSON-safe evidence. A partial or unreadable clip can never earn an overall pass."""
     checks = {}
@@ -2500,7 +2525,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         else:
             mix = np.clip((times-start)/length, 0, 1) if length else (times >= start).astype(float)
             expected = np.asarray(before) + mix[:, None]*(np.asarray(after)-before)
-            error = np.abs(np.asarray(measurements["field_colors"])-expected).max(axis=1)
+            means = np.asarray(measurements["field_colors"])
+            _check_color_edit_timing(means, times, fps, start, length, check)
+            error = np.abs(means-expected).max(axis=1)
             check("color_edit", error.max() <= 8,
                   {"worstFrame": int(error.argmax()), "maxError": round(float(error.max()), 3)},
                   {"from": before, "to": after, "start": start, "duration": length})

@@ -39,11 +39,31 @@ def test_timed_color_edit(config, tmp_path, verb, span):
     result = generator.last_verification
     assert result["status"] == "pass", result
     assert result["checks"]["sound_window"]["status"] == "pass"
+    timing = result["checks"]["color_edit_timing"]
+    assert timing["status"] == "pass"
+    if verb == "Cut":
+        assert timing["observed"] == {"firstChangedFrame": 18, "lastUnfinishedFrame": 17}
     alternate = prompt.replace("Dissolve", "Cut").replace(span, "") if span else (
         prompt.replace("Cut", "Dissolve").replace("0.75 seconds", "0.75 seconds over 0.5 seconds"))
     for wrong in [prompt.replace("0.75", "0.5"), prompt.replace("Deep Ocean Blue", "green"), alternate]:
         checks = verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]
         assert checks["color_edit"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_color_edit_dissolve_timing_within_rgb_tolerance(config, tmp_path):
+    config["registry_mappings"] = [
+        dict(domain="color", name="Dark Ember", key="ember", r=215, g=0, b=0)]
+    prompt = "A solid red frame. Dissolve to solid Dark Ember at 0.25 seconds over 1.5 seconds. No sound."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "slow.mp4")
+    assert generator.last_verification["status"] == "pass"
+    for start in ("0.125", "0.375"):
+        wrong = verify_output(path, prompt.replace("0.25", start), 2, bindings=plan.bindings)
+        assert wrong["checks"]["color_edit"]["status"] == "pass"
+        assert wrong["checks"]["color_edit_timing"]["status"] == "fail"
+        assert wrong["status"] == "fail"
 
 
 @pytest.mark.parametrize("edit", ["Cut to solid red at 1s", "Cut to solid blue at 2s",
