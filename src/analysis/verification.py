@@ -551,6 +551,49 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
             (left, top, width, height))
 
 
+def _contact_disk(frame, pixels, neighbors):
+    """Recover a clipped hue rim only beside another detected ball."""
+    x, y = pixels
+    if x.size < 100:
+        return None
+    h, w = frame.shape[:2]
+    width, height = int(np.ptp(x))+1, int(np.ptp(y))+1
+    if not (.7 <= width/height <= 1.3 and .65 <= x.size/(width*height) <= .89):
+        return None
+    cx, cy = float(x.mean()), float(y.mean())
+    if not any(p and abs(p[1]*h-cy) <= .25*height
+               and abs(abs(p[0]*w-cx) - (width+p[2][2])/2) <= .2*width for p in neighbors):
+        return None
+    # Require two filled, concentric cores in the actual frame. A
+    # missing ball cannot be supplied by interpolation between frames.
+    strength = np.ptp(frame[y, x], axis=1)
+    for fraction in (.55, .60):
+        keep = strength >= fraction*strength.max()
+        u, v = x[keep], y[keep]
+        if (len(u) < .6*len(x) or abs(u.mean()-cx) > .15*width or abs(v.mean()-cy) > .15*height
+                or not _disk_outline(u, v)):
+            return None
+    return cx/w, cy/h, (int(x.min()), int(y.min()), width, height)
+
+
+def _confirmed_contacts(paired, retries):
+    """Require direct observations of the same ball on both sides of a retry."""
+    for i, actor in retries:
+        group, width = paired[i]
+        point = group[actor]
+        for j in (i-1, i+1):
+            if j < 0 or j >= len(paired) or (j, actor) in retries:
+                group[actor] = None
+                break
+            other = paired[j][0][actor]
+            size = point[2][2]
+            if (not other or abs(other[0]-point[0])*width > .5*size
+                    or abs(other[1]-point[1]) > .025 or abs(other[2][2]-size) > .25*size):
+                group[actor] = None
+                break
+    return [(group, width) for group, width in paired if all(group)]
+
+
 def _strong_subject(frame, x, y, strength, box):
     upper, peak = np.percentile(strength, [90, 99])
     strong = strength >= .34 * peak
@@ -1249,6 +1292,7 @@ def _video(path, wants):
     hue = (rgb - rgb.min()) / max(1., np.ptp(rgb))
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     centers, drift, paired = [], [], []
+    retries = set()
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "crossing", "orbit", "face_pass") if k in wants), [])
@@ -1337,6 +1381,11 @@ def _video(path, wants):
                 contrast = wants.get("tracks") or wants.get("paths") or (wants.get("orbit") and not wants.get("mirror"))
                 locate = _subject_patch if contrast else _patch
                 pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
+                if wants.get("collision") and pair.count(None) == 1:
+                    i = pair.index(None)
+                    pair[i] = _contact_disk(frame, pixels[i], pair[max(0, i-1):i+2])
+                    if pair[i]:
+                        retries.add((frames, i))
                 if wants.get("mirror"):
                     # Keep tracking after a missed sample so counts reflect
                     # actual detections. Limit full-frame searches on blanks.
@@ -1360,6 +1409,8 @@ def _video(path, wants):
                 elif wants.get("paths"):
                     # Preserve the other track if one subject is obscured.
                     paired.append((pair, None))
+                elif wants.get("collision"):
+                    paired.append((pair, frame.shape[1]))
                 elif all(pair):
                     evidence = (aligned_reflection(native, step, pair[0], disk, hues[0])
                                 if wants.get("mirror") else frame.shape[1])
@@ -1399,6 +1450,8 @@ def _video(path, wants):
         reader.close()
     if not frames:
         raise ValueError("no frames")
+    if wants.get("collision"):
+        paired = _confirmed_contacts(paired, retries)
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
@@ -1601,7 +1654,17 @@ def _chain_contacts(paired, frames, check, count=3):
     # ball's median size so timing depends only on tracked centers.
     sizes = np.median(radii, axis=0)
     gaps = sign*np.diff(x, axis=1) - sizes[:-1] - sizes[1:]
-    hits = [int(i) for i in gaps.argmin(axis=0)]
+    hits = []
+    for gap in gaps.T:
+        i = int(gap.argmin())
+        # Resolve subpixel ties by checking the approach and separation
+        # on both sides. Keep contact distances on the original samples.
+        if 2 < i < frames-3:
+            smooth = np.convolve(gap[i-3:i+4], [1, 2, 3, 2, 1], "valid")
+            candidate = i-1 + int(smooth.argmin())
+            if (gap[candidate]-gap[i])*paired[i][1] <= .5:
+                i = candidate
+        hits.append(i)
     closest = [float(gaps[t, i]) for i, t in enumerate(hits)]
     aligned = np.ptp(y) <= .05
     measured = [round(g, 4) for g in closest]

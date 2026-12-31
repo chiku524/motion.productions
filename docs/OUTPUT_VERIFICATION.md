@@ -342,9 +342,19 @@ The same checks now cover two through six balls. The verifier resolves quoted ro
 
 In five independent 256×144 two-ball H.264 fixtures at 24 fps, contact stayed at frame 24. The clean transfer passed. The old check also accepted a jump directly to contact, a 25-pixel vertical jump and an outgoing ball traveling at half speed. All three now fail. A ball that moved again after transferring its speed failed both versions.
 
-At 320×192, 23 of 24 two-second clips passed across four to six balls, both renderers and 12, 24, 30 and 60 fps. The five-ball procedural clip at 30 fps tracked the full group in 59 of 60 frames and failed. All 24 incorrect color orders failed. In the [named four-ball example](COMPOSITION.md#longer-chains-and-named-participants), both renderers produced contacts at frames 12, 24 and 36 at 24 fps.
+At 320×192, 23 of 24 two-second clips initially passed across four to six balls, both renderers and 12, 24, 30 and 60 fps. The five-ball procedural clip at 30 fps tracked the full group in 59 of 60 frames and failed. All 24 incorrect color orders failed. In the [named four-ball example](COMPOSITION.md#longer-chains-and-named-participants), both renderers produced contacts at frames 12, 24 and 36 at 24 fps.
 
 A 720p studio clip with Bright Ember, green, blue, yellow, cyan and magenta passed all 48 frames. The five contacts landed at frames 8, 16, 24, 32 and 40. All five impact sounds were within 0.16 frames. Substituting Deep Ocean Blue for blue made its hue too close to cyan to distinguish independently and left the interaction unsupported.
+
+### Compressed rims at contact
+
+When two balls touch, compression can make a curved edge appear square for one frame. If exactly one ball is missing, the verifier looks for a compact patch of its hue beside the preceding or following ball in the collision order. At 55% and 60% of peak RGB spread, the patch must retain at least 60% of its pixels and show a filled, centered elliptical core. The verifier uses the measured patch center and size only if both adjacent frames independently show the same ball nearby at a similar size. It never fills a blank frame or accepts consecutive retries for that ball.
+
+For timing, the verifier compares the minimum gap with the neighboring frames using a five-frame triangular average. It may move the estimated contact by one frame only when the two raw gaps differ by at most half a sampled pixel. The contact check uses the original gap at the chosen frame. No audio or planned timing enters the choice.
+
+The 320×192 five-ball example at 30 fps recovered frame 12 and passed with 60/60 detections. Covering the first ball at that frame reduced visibility to 59/60 and failed. Delaying the audio by 125 ms left all detections intact and failed sync by 3.6 frames at each contact.
+
+In six-ball procedural clips at 256×144, the second contact moved from frame 33 to 32 at 48 fps and from 41 to 40 at 60 fps. The respective sound offsets fell from 1.32 and 1.40 frames to 0.32 and 0.40. All 48 two-second clips passed across both renderers and four, five and six balls. Tests used 12, 24, 30 and 60 fps at 320×192 and 24, 30, 48 and 60 fps at 256×144. All 48 incorrect color orders failed. Longer occlusions and indistinguishable hues remain outside this check.
 
 ## Hard and soft studio shadows
 

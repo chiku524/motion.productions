@@ -115,6 +115,53 @@ def test_named_collision_chain_uses_action_order(config, tmp_path, engine):
     assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("count,width,height,fps", [(5, 320, 192, 30), (6, 256, 144, 48), (6, 256, 144, 60)])
+def test_small_contacts_survive_compressed_rims_and_center_jitter(config, tmp_path, count, width, height, fps):
+    config["output"].update(width=width, height=height, fps=fps)
+    config["render"]["upgrade_resolution"] = False
+    prompt = ("A red ball hits a green ball, which then hits a blue ball, "
+              "which then hits a yellow ball, which then hits a cyan ball")
+    if count == 6:
+        prompt += ", which then hits a magenta ball"
+    prompt += " with impact sounds. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "small.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["group_visibility"]["observed"] == 2*fps
+    assert report["contactFrames"] == [round(2*fps*i/count) for i in range(1, count)]
+    swapped = prompt.replace("red", "blue").replace("a blue ball", "a red ball")
+    assert verify_output(path, swapped, 2, bindings=plan.bindings)["status"] == "fail"
+
+
+def test_contact_retry_requires_a_filled_disk_and_direct_neighbors():
+    from src.analysis.verification import _confirmed_contacts, _contact_disk
+
+    frame = np.zeros((144, 256, 3), dtype=np.uint8)
+    y, x = np.indices(frame.shape[:2])
+    distance = np.hypot(x-90, y-72)
+    disk = distance < 15
+    frame[disk] = (210, 20, 20)
+    near = (120/256, .5, (105, 57, 30, 30))
+    far = (180/256, .5, (165, 57, 30, 30))
+    pixels = np.nonzero(disk)[::-1]
+    point = _contact_disk(frame, pixels, [near])
+    assert point
+    assert not _contact_disk(frame, pixels, [far])
+    for mask in (disk & (distance >= 8), np.maximum(abs(x-90), abs(y-72)) < 15, distance < 0):
+        assert not _contact_disk(frame, np.nonzero(mask)[::-1], [near])
+
+    def tracks(last):
+        return [([obj, near], 256) for obj in (point, point, last)]
+
+    assert len(_confirmed_contacts(tracks(point), {(1, 0)})) == 3
+    assert len(_confirmed_contacts(tracks(far), {(1, 0)})) == 2
+    assert len(_confirmed_contacts(tracks(None), {(1, 0)})) == 1
+    assert len(_confirmed_contacts(tracks(point), {(0, 0), (1, 0)})) == 1
+
+
 def test_pair_transfer_rejects_teleport_and_speed_loss():
     from src.analysis.verification import _chain_contacts
 
