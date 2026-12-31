@@ -264,7 +264,7 @@ These bounds allow tracking noise and short pauses. For a very short movement in
 
 Use two to six distinct hues and three to six moves left, right, up or down. Introduce all subjects first and quote the moving subject for each action. Every name must have an action. “While” and “as” join moves in the same beat. Each subject may move only once per beat. Only “then” starts a new beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
 
-For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Interactions such as collisions in groups larger than two remain outside this check.
+For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Three-ball collisions have a separate check.
 
 For every beat with simultaneous moves, `concurrent_travel` measures new forward progress along each requested axis. Sum the smallest advance across participants for each frame interval entirely within that beat. Each shared beat must reach 8% of the relevant frame dimension. This can undercount very slow or subpixel motion.
 
@@ -327,6 +327,14 @@ A procedural Deep Ocean Blue ball held its position from 0.5 to 1.5 seconds. Cor
 The box check requires a compact silhouette with colored corners and coverage beyond the inscribed ellipse. It treats a cube, square, box or block as a projected box. A highly rotated or partly hidden object can fail, and the check cannot certify physical depth. A 720p Bright Ember cube followed the same four-point route as the ball example below. All 48 frames passed with maximum error 0.0028. Rescoring the cube as a ball yielded zero matching frames.
 
 A two-second 720p studio render using the Bright Ember registry alias followed (20%, 70%), (35%, 20%), (65%, 80%) and (80%, 30%). All 48 frames contained the subject. Maximum error was 0.0071 at frame 12. Separate regression tests rejected an omitted or displaced middle point while keeping the endpoints unchanged.
+
+## Three-ball collisions
+
+For a [three-ball chain](COMPOSITION.md#three-ball-collisions), the verifier identifies three distinct hues in prompt order. It requires all three balls in every frame and at least nine frames. For each neighboring pair it finds the minimum horizontal separation along the initial direction of travel. Median decoded radii keep a one-pixel change in the outline from shifting the estimated contact frame. Both surface gaps must be within 2.5% of the frame width of zero and the vertical spread of all centers must stay within 5% of frame height.
+
+Each ball must move more than 10% of the frame width in its turn. The two contacts must occur in order, leaving at least two frame intervals for each move. The active track must stay within 2.5% of frame width of a straight line over time. Before and after that move the horizontal range may reach 3.5%. The verifier uses no authored contact times. It checks the two audio onsets against the measured contacts when impacts are requested. These tests cannot establish exact conservation of momentum.
+
+All eight two-second 320×192 procedural and studio clips passed at 12, 24, 30 and 60 fps. Reversing the first and last colors failed all eight. On a 1280×720 H.264/AAC studio clip with Bright Ember, green and Deep Ocean Blue, all three subjects were visible in 48/48 frames. Contact occurred at frames 16 and 32, with measured gaps of 0.20% and 0.08% of width. Impact offsets were 0.16 and 0.08 frames. Muting the clip yielded zero onsets. A 125 ms delay failed synchronization at offsets of 2.96 and 2.80 frames.
 
 ## Hard and soft studio shadows
 

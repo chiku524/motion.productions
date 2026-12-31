@@ -558,6 +558,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball orbits a blue ball twice counterclockwise.", "orbit_turns", "orbit"),
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
     ("A blue ball hits a red ball with an impact sound.", "impact_sync", "collision"),
+    ("A red ball strikes a green ball, which hits a blue ball with impact sounds.", "three_subjects", "collision"),
     ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),
     ("A red cube moves down, then a blue ball moves up.", "direction_2", "tracks"),
     ("A red cube moves right while a blue ball moves left.", "two_subjects", "tracks"),

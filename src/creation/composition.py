@@ -210,6 +210,34 @@ def _jump(layer, start, end, x, dest, count, events):
     layer.bounce = True
 
 
+def _collision_chain(prompt, mentions, actors):
+    if len(actors) != 3 or len(mentions) != 3 or any(a.kind != "circle" for a in actors):
+        return False
+    strike = r"(?:hits|strikes|bumps into|collides with)\s+(?:(?:an?|the)\s+)?"
+    first, middle, last = mentions
+    return (re.fullmatch(r"\s+" + strike, prompt[first[1]:middle[0]], re.I)
+            and re.fullmatch(r"\s*,?\s*which\s+(?:then\s+)?" + strike, prompt[middle[1]:last[0]], re.I))
+
+
+def _transfer_chain(actors, layers, duration):
+    """Equal masses transfer one constant horizontal velocity at each contact."""
+    step = (.76 - 4*_RADIUS) / 3
+    actions, events = [], []
+    for i, actor in enumerate(actors):
+        layer = layers[actor.key]
+        x = .12 + i*(step + 2*_RADIUS)
+        start, stop = i*duration/3, (i+1)*duration/3
+        _put(layer, 0., x, actor.y)
+        _put(layer, start, x, actor.y)
+        _put(layer, stop, x+step, actor.y)
+        _put(layer, duration, x+step, actor.y)
+        if i < 2:
+            actions.append(dict(subject=actor.key, object=actors[i+1].key, verb="collision",
+                                start=start, contact=stop, end=duration))
+            events.append(dict(kind="impact", layer_id=actor.key, t_sec=stop, strength=.9))
+    return actions, events
+
+
 def compose(plan, motion_prompt=None):
     """Return False for ordinary single-subject or unsupported briefs."""
     prompt, duration = motion_prompt or plan.prompt, plan.duration
@@ -236,8 +264,9 @@ def compose(plan, motion_prompt=None):
     if len(actors) > 6 or not mentions:
         plan.warnings.append("Directed groups require two to six individually colored primitives.")
         return False
-    intervals = _intervals(prompt, duration)
-    if not intervals:
+    chain = _collision_chain(prompt, mentions, actors)
+    intervals = [] if chain else _intervals(prompt, duration)
+    if not intervals and not chain:
         plan.warnings.append("Sequence boundaries must increase within the clip.")
         return False
     for i, actor in enumerate(actors):
@@ -271,7 +300,7 @@ def compose(plan, motion_prompt=None):
             actor.y = .2
     layers = {a.key: a.layer() for a in actors}
     controls = {a.key: {} for a in actors}
-    actions, events = [], []
+    actions, events = _transfer_chain(actors, layers, duration) if chain else ([], [])
     for left, right, start, end in intervals:
         entries = [(i, j, a) for i, j, a in mentions if left <= i < right]
         if not entries:

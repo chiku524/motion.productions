@@ -131,6 +131,10 @@ The balanced worker shares its existing slot between setting checks, single-subj
 
 The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
+### Three-ball collision probes
+
+A missed [three-ball transfer](OUTPUT_VERIFICATION.md#three-ball-collisions) retains all three colors in order and whether impacts were requested. A hit requires three visible subjects, both contacts and the ordered transfer, plus audible synchronized impacts when requested. In a local test, muting a 720p studio chain and delaying its audio produced one target with demand two. The two-second procedural probe passed on its first attempt. Only color values and the impact flag were needed to reconstruct the interaction.
+
 ### Light direction probes
 
 A failed light direction check on a [ball](OUTPUT_VERIFICATION.md#light-direction-on-a-sphere) or [cube](OUTPUT_VERIFICATION.md#light-direction-on-a-box) in the analytic studio puts the shape, color and requested light direction into the balanced queue. When the brief specifies a [warm or cool cast](OUTPUT_VERIFICATION.md#warm-and-cool-studio-lighting), a failure of either lighting check queues both controls together. The probe must reproduce both. A requested [hard or soft shadow](OUTPUT_VERIFICATION.md#hard-and-soft-studio-shadows) also travels with the lighting controls. A local probe for a warm, hard light on a registry-colored cube passed all three decoded lighting checks. A ball probe can also test [sphere finish](OUTPUT_VERIFICATION.md#sphere-finish) alone or together with lighting. The probe uses a stationary subject and fixed camera at 256×144. A hit requires the studio backend, passing checks for the requested shape and fixed background, and a pass for each requested surface control.

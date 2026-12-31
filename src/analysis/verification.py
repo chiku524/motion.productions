@@ -333,8 +333,9 @@ def _requirements(prompt, bindings):
             else:
                 wants["tracks"] = colors
                 wants["directions"] = [pair["dir1"], pair["dir2"]]
-    collision = take(rf"({palette}) (?:ball|sphere) (?:hits|strikes|collides with|bumps into) "
-                     rf"(?:(?:a|the) )?({palette}) (?:ball|sphere)")
+    strike = r"(?:hits|strikes|collides with|bumps into) (?:(?:an?|the) )?"
+    sphere = rf"({palette}) (?:ball|sphere)"
+    collision = take(rf"{sphere} {strike}{sphere}(?:,? which (?:then )?{strike}{sphere})?")
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
@@ -378,7 +379,7 @@ def _requirements(prompt, bindings):
         else:
             unsupported.append("indistinct_subjects")
     elif collision:
-        wants["collision"] = [terms[collision[1]], terms[collision[2]]]
+        wants["collision"] = [terms[color] for color in collision.groups() if color]
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
@@ -1315,7 +1316,7 @@ def _video(path, wants):
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
-                shapes = wants.get("pair_boxes", (False, False))
+                shapes = wants.get("pair_boxes", [False]*len(pixels))
                 if wants.get("mirror") and last_disk:
                     # A bright reflected image shares the source hue. Exclude
                     # the tracked stationary mirror from the outer silhouette.
@@ -1580,6 +1581,41 @@ def _orbit(paired, frames, wants, check):
     if wants["rotation"]:
         direction = "clockwise" if winding > 0 else "counterclockwise"
         check("orbit_direction", direction == wants["rotation"], direction, wants["rotation"])
+
+
+def _chain_contacts(paired, frames, check):
+    """Infer each contact from decoded gaps and test all three motion intervals."""
+    check("three_subjects", len(paired) == frames, len(paired), frames)
+    if len(paired) != frames or frames < 9:
+        check("motion_transfer", None)
+        return []
+    x = np.array([[p[0] for p in group] for group, _ in paired])
+    y = np.array([[p[1] for p in group] for group, _ in paired])
+    radii = np.array([[p[2][2]/(2*width) for p in group] for group, width in paired])
+    sign = np.sign(x[0, 1]-x[0, 0])
+    # Radius estimates can flicker by a pixel at contact. Use each
+    # ball's median size so timing depends only on tracked centers.
+    sizes = np.median(radii, axis=0)
+    gaps = sign*np.diff(x, axis=1) - sizes[:-1] - sizes[1:]
+    hits = [int(i) for i in gaps.argmin(axis=0)]
+    closest = [float(gaps[t, i]) for i, t in enumerate(hits)]
+    aligned = np.ptp(y) <= .05
+    check("contact", aligned and all(abs(g) <= .025 for g in closest),
+          [round(g, 4) for g in closest], "two aligned contacts within 2.5% of frame width")
+    edges = [0, *hits, frames-1]
+    transfer = True
+    for i, (start, end) in enumerate(zip(edges, edges[1:])):
+        if end-start < 2:
+            transfer = False
+            continue
+        track = sign*x[:, i]
+        run = track[start:end+1]
+        deviation = np.max(np.abs(run-np.linspace(run[0], run[-1], len(run))))
+        if (deviation > .025 or run[-1]-run[0] <= .1 or np.ptp(track[:start+1]) > .035
+                or np.ptp(track[end:]) > .035):
+            transfer = False
+    check("motion_transfer", transfer, hits, "ordered travel with stationary holds outside each turn")
+    return hits
 
 
 def _collision(paired, frames, check):
@@ -2148,7 +2184,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("two_subjects", visible_pairs == frames, visible_pairs, frames)
         _paired_paths(wants, paired, frames, fps, duration, check, drift, report)
     if wants.get("collision"):
-        hits = _collision(paired, frames, check)
+        measure = _chain_contacts if len(wants["collision"]) == 3 else _collision
+        hits = measure(paired, frames, check)
         report["contactFrames"] = hits
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None

@@ -75,6 +75,50 @@ def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_three_ball_chain_transfers_motion_and_both_impacts(config, tmp_path, engine):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
+    prompt = "A red ball hits an Emerald Leaf ball, which then hits a blue ball with impact sounds. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "chain.mp4")
+    actions = plan.spec.instance["actions"]
+    assert [(a["subject"], a["object"]) for a in actions] == [("actor0", "actor1"), ("actor1", "actor2")]
+    assert [e["t_sec"] for e in plan.spec.sfx_events] == pytest.approx([2/3, 4/3])
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["three_subjects"]["observed"] == 48
+    assert report["contactFrames"] == pytest.approx([16, 32], abs=1)
+    assert len(report["onsetSeconds"]) == 2
+    wrong = prompt.replace("red", "blue", 1).replace("a blue ball", "a red ball")
+    assert verify_output(path, wrong, 2, bindings=plan.bindings)["status"] == "fail"
+
+
+def test_chain_contacts_use_centers_and_reject_jumps_and_early_departures():
+    from src.analysis.verification import _chain_contacts
+
+    for change in ("none", "jump", "early"):
+        pairs = []
+        for t in range(60):
+            x = [.1 + .3*i + .01*np.clip(t-20*i, 0, 20) for i in range(3)]
+            if change == "jump" and 0 < t < 10:
+                x[0] = .1
+            if change == "early" and t == 15:
+                x[2] += .05
+            size = 130 if t == 41 else 100
+            pairs.append(([(u, .5, (0, 0, size, size)) for u in x], 1000))
+        results = {}
+
+        def record(key, status, *args):
+            results[key] = bool(status)
+
+        assert _chain_contacts(pairs, 60, record) == [20, 40]
+        assert results["contact"]
+        assert results["motion_transfer"] == (change == "none")
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_collision_transfers_motion_with_decoded_impact(config, tmp_path):
     gen = ProceduralVideoGenerator(config=config)
     prompt = "A red ball hits a blue ball with an impact sound. Fixed camera."

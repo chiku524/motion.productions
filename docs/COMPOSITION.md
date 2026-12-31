@@ -129,6 +129,16 @@ Each point is a location the subject reaches. The first turn is at 0.65 seconds 
 
 The planner calculates a continuous velocity at each turn using the surrounding distances and durations. It records two cubic Bézier controls on each outgoing curved segment. Both rendering engines sample these controls at the current frame time. A second actor can follow a separate straight or curved route. Use “moves from” for straight segments. These are prescribed screen positions and do not simulate forces or collision avoidance.
 
+## Three-ball collisions
+
+> A red ball hits a green ball, which then hits a blue ball with impact sounds. Fixed camera.
+
+Use three distinct colors in impact order. The middle ball receives the first hit and delivers the second. “Strikes”, “bumps into” and “collides with” also work. A registry color name can replace any of the three primitive colors.
+
+Both procedural and studio rendering use the same horizontal keyframes. The planner assumes three equal masses on one line. Each ball moves at the same constant speed for one third of the clip, stopping as it transfers its speed to the next ball. The last ball moves until the end. The two contacts trigger separate impact events. This construction covers a straight chain with no friction or rebound. Angled impacts, unequal masses, explicit contact times and longer chains need further work.
+
+The [decoded contact checks](OUTPUT_VERIFICATION.md#three-ball-collisions) measure both transfers and compare the requested sounds to the visible contacts.
+
 ## Other directions
 
 * “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
