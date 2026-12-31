@@ -467,6 +467,12 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
+## Measuring ball diameter
+
+For a [fixed diameter](STUDIO.md#ball-diameter), the verifier reads the requested percentage from the brief. It measures both dimensions of the detected ball’s bounding box in every decoded frame, dividing both by the sampled frame width. Each dimension must be within two percentage points of the request. Their mean must stay within 1.5 points. The report gives the smallest and largest spans and the frame with the greatest single-axis error. Missing silhouettes prevent a size pass. Dark rims, clipping and low resolution can reduce the measured span.
+
+In two-second 320×192 tests at 24 fps we rendered stationary and rightward red balls at 10%, 16%, 20% and 26% diameter in both engines. All 16 passed and all failed when rescored at 13%. Before fixing procedural radius variation, a moving 20% ball measured 23.75% to 24.37%. With the fix it measured 20% to 20.62%. A 1280×720 studio run with the local Bright Ember color binding measured 18.75% to 20% over all 48 frames for a 20% request.
+
 ## Relative placement
 
 For a [static pair](COMPOSITION.md#placing-two-subjects), the verifier measures the two requested shapes and hues in every frame. It checks that the signed distance between centers exceeds half the sum of the measured widths or heights along the requested axis. Each center must stay within a range of 2.5% on each axis throughout the clip. When the prompt gives a distance, every frame must match within 2.5 percentage points. Without a distance the verifier checks order and stability independently of the planner’s defaults.

@@ -166,6 +166,31 @@ def test_placement_spacing_bounds(config, relation, gap):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("motion,diameter", [("", 10), (" moves right", 20), (" moves left", 26)])
+def test_ball_diameter(config, tmp_path, engine, motion, diameter):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
+    prompt = f"An Emerald Leaf ball{motion}. Diameter {diameter}% of frame width. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.preview()["subjects"][0]["width_radius"] == diameter/200
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "sized.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["diameter"]["expected"] == diameter/100
+    wrong = verify_output(path, prompt.replace(f"{diameter}%", "15%"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["diameter"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("request_size", ["9%", "27%", "15% of frame width. Diameter 25%"])
+def test_invalid_ball_diameter(config, request_size):
+    plan = compile_scene_plan(f"A blue ball. Diameter {request_size} of frame width.", 2, config=config)
+    assert any("one diameter" in w for w in plan.warnings)
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("relation,inverse", [("behind", "in front of"), ("in front of", "behind")])
 def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
     prompt = f"A red ball passes {relation} a blue ball."

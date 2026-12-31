@@ -207,6 +207,24 @@ def test_single_sound_probe_preserves_side_and_requires_known_rate():
     assert target == {"isolated": [keyspace.sound_v2_key_to_ordinal(key)], "side": "left", "fps": 48}
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_diameter_probe(monkeypatch, engine):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A red ball moves right. Diameter 20% of frame width. Fixed camera."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": engine}}, seed=42)
+    misses = {k: {"status": "fail"} for k in ("diameter", "direction")}
+    feedback.capture(prompt, plan, {"status": "fail", "checks": misses})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["diameter"] == .2 and fields["travel"] == "right"
+    assert bool(fields.get("studio")) == (engine == "photoreal")
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

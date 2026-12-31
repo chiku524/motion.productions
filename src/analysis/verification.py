@@ -453,6 +453,13 @@ def _requirements(prompt, bindings):
     if color:
         wants["rgb"] = list(terms[color[0]])
     if wants.get("ball"):
+        diameter = take(r"diameter (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
+        if diameter:
+            value = float(diameter[1])/100
+            if .10 <= value <= .26 and "bounce" not in wants:
+                wants["diameter"] = value
+            else:
+                unsupported.append("ball_diameter")
         finish = take(r"matte|glossy|polished")
         if finish:
             wants["finish"] = finish[0]
@@ -1374,7 +1381,7 @@ def _video(path, wants):
     centers, drift, paired = [], [], []
     anchor, pending = None, []
     retries = set()
-    measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish") if key in wants}
+    measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -1436,6 +1443,8 @@ def _video(path, wants):
             candidate = candidates[0] if candidates and len(candidates) == 1 else None
             region = point or candidate
             box = region[2] if region else None
+            if "diameter" in measurements and box:
+                measurements["diameter"].append([size/frame.shape[1] for size in box[2:]])
             if "shadow_softness" in measurements:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
                 measurements["shadow_softness"].append(width)
@@ -2477,6 +2486,18 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+        if "diameter" in wants:
+            sizes = np.asarray(measurements["diameter"])
+            if visible and len(sizes) == frames:
+                error = abs(sizes-wants["diameter"])
+                # Compression can trim the dim rim on one axis. Bound
+                # both individual spans and their per-frame mean.
+                close = abs(sizes.mean(axis=1)-wants["diameter"]) <= .015
+                check("diameter", error.max() <= .02 and close.all(),
+                      {"min": round(float(sizes.min()), 4), "max": round(float(sizes.max()), 4),
+                       "worstFrame": int(error.argmax()//2)}, wants["diameter"])
+            else:
+                check("diameter", None)
         if "finish" in wants:
             _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
         if "shadow_softness" in wants:

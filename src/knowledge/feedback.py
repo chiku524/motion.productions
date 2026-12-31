@@ -374,7 +374,16 @@ def _targets(prompt, plan, report):
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
-    if studio and failed.intersection(surface) and "rgb" in wants:
+    sized = ("diameter" in wants and "rgb" in wants and not wants.get("pan")
+             and failed.intersection({"diameter", "ball_hue_shape", "direction"} | set(surface)))
+    if sized:
+        fields = {"colors": [_probe_color(wants["rgb"])], "diameter": round(wants["diameter"], 6)}
+        if studio:
+            fields.update(surface, studio=True)
+        if "direction" in wants:
+            fields["travel"] = wants["direction"]
+        yield "balanced", json.dumps(fields, sort_keys=True)
+    elif studio and failed.intersection(surface) and "rgb" in wants:
         if wants.get("box"):
             surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
@@ -384,6 +393,8 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
+    elif sized and "direction" in wants:
+        pass  # The diameter probe already includes travel.
     elif "waypoints" in failed and "path" in wants and "rgb" in wants and not wants.get("pan"):
         fields = _probe_route(wants, plan.duration, 0., plan.duration)
         if fields:
@@ -646,13 +657,15 @@ def _probe_prompt(fields):
             raise ValueError("Expected two or three mono layers")
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
-    if _SURFACE_CHECKS.intersection(fields):
+    if "diameter" in fields or _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
         softness = fields["shadow_softness"] + " " if "shadow_softness" in fields else ""
         light = f" {cast}{softness}light from the {fields['light_side']}." if "light_side" in fields else ""
         shape = "cube" if fields.get("box") else "ball"
-        return f"A {finish}{fields['colors'][0]} {shape}.{light} Fixed camera."
+        move = f" moves {fields['travel']}" if "travel" in fields else ""
+        size = f" Diameter {100*fields['diameter']:.4f}% of frame width." if "diameter" in fields else ""
+        return f"A {finish}{fields['colors'][0]} {shape}{move}.{size}{light} Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
     if fields.get("skyline") or fields.get("mountain_range"):
@@ -784,7 +797,16 @@ def _probe_hit(fields, result):
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
                 and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))
     surface = _SURFACE_CHECKS.intersection(fields)
-    if surface:
+    if surface or "diameter" in fields:
+        if "diameter" in fields:
+            expected = checks.get("diameter", {}).get("expected")
+            if not isinstance(expected, (int, float)) or round(expected, 6) != fields["diameter"]:
+                return False
+            surface.add("diameter")
+            if "travel" in fields:
+                if checks.get("direction", {}).get("expected") != fields["travel"]:
+                    return False
+                surface.add("direction")
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         return all(checks.get(k, {}).get("status") == "pass"
                    for k in surface | {shape, "fixed_background"})
@@ -863,7 +885,7 @@ def balanced_probe(cycle):
                    "render": {"engine": "procedural"}}
             mirror = fields.get("group") in _STUDIO_PROBES
             surface = _SURFACE_CHECKS.intersection(fields)
-            if mirror or surface:
+            if mirror or surface or fields.get("studio"):
                 cfg["render"] = {"engine": "photoreal", "upgrade_resolution": False}
             pairing = next((k for k in _AUDIO_PROBES if k in fields), None)
             if pairing:
@@ -884,7 +906,7 @@ def balanced_probe(cycle):
                     finish("balanced", target, False, measured=False)
                     return
             studio = plan.spec.instance.get("studio") or {}
-            if (mirror and not studio.get("reflectors")) or (surface and not studio):
+            if (mirror and not studio.get("reflectors")) or ((surface or fields.get("studio")) and not studio):
                 finish("balanced", target, False)
                 return
             generate_full_video(prompt, 2, generator=generator, config=cfg, output_path=Path(root) / "test.mp4")
@@ -893,7 +915,7 @@ def balanced_probe(cycle):
             finish("balanced", target, hit)
             motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
                            if k in fields), "bounce")
-            kind = pairing or fields.get("group") or fields.get("weather") or motion
+            kind = pairing or fields.get("group") or fields.get("weather") or ("diameter" if "diameter" in fields else motion)
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")

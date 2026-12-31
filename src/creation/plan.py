@@ -115,6 +115,7 @@ def _sound_sequence(prompt):
 
 
 _PAN = re.compile(r"\b(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)\b", re.I)
+_DIAMETER = re.compile(r"\bdiameter\s+(?:of\s+)?(-?\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+)?frame width\b", re.I)
 _FIXED = re.compile(
     r"\b(?:(?:keep (?:the )?|the )?camera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)"
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
@@ -349,6 +350,10 @@ def compile_scene_plan(
             end = cues[-1].end()
             # The audio change must not create a new visual beat. Preserve registry offsets.
             motion_prompt = visual = prompt[:start] + " " * (end - start) + prompt[end:]
+        diameters = list(_DIAMETER.finditer(motion_prompt))
+        for size in diameters:
+            start, end = size.span()
+            motion_prompt = visual = motion_prompt[:start] + " " * (end - start) + motion_prompt[end:]
         for directive in (_FIXED, _SILENCE, _SOUND, _PAN):
             visual = directive.sub(" ", visual)
         visual = _BOUNCES.sub("bounces", visual)
@@ -472,6 +477,21 @@ def compile_scene_plan(
         bounce = _BOUNCES.search(prompt)
         if bounce and not group:
             _counted_bounces(plan, bounce)
+        if diameters:
+            layers = spec.scene_layers or []
+            fraction = float(diameters[0][1])/100
+            if len(diameters) != 1 or not .10 <= fraction <= .26:
+                plan.warnings.append("Specify one diameter between 10% and 26% of frame width.")
+            elif len(layers) != 1 or layers[0]["kind"] != "circle" or layers[0].get("bounce"):
+                plan.warnings.append("A fixed diameter requires a single non-bouncing ball.")
+            else:
+                layers[0]["width_radius"] = fraction/2
+                # A missing form kind would trigger randomized procedural sizing.
+                layers[0]["form"] = {**(layers[0].get("form") or {}), "kind": "circle", "radius_mul": 1.0}
+                for frame in layers[0]["keyframes"]:
+                    frame["scale"] = 1.
+                plan.bindings.append({"domain": "geometry", "key": "diameter", "fraction": fraction,
+                                      "source": "instruction", "locked": True, "span": list(diameters[0].span())})
         _direct_audio(plan)
         _language_bindings(plan)
         if spec.render_engine in ("photoreal", "realistic"):
