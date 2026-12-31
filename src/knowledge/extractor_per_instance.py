@@ -12,6 +12,7 @@ from typing import Any, Iterator
 import numpy as np
 
 from ..analysis.video_timing import inspect_video
+from ..analysis.transitions import measure_transition
 from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame, to_mono
 from .evidence import DECLARED, OBSERVED
 from ..analysis.metrics import (
@@ -338,53 +339,9 @@ def _derive_audio_semantic_from_segments(
     return {"role": role, "type": role, "mood": mood, "tempo": tempo, "presence": presence}
 
 
-def _gray_small(frame: np.ndarray) -> np.ndarray:
-    f = frame[::4, ::4].astype(np.float64)
-    return f.mean(axis=-1) if f.ndim == 3 else f
-
-
 def measure_transition_duration(frames: list[np.ndarray], boundary: int, fps: float) -> float | None:
-    """
-    Real transition duration (seconds) around the frame index where a new window starts.
-
-    Looks at consecutive-frame change in a +-0.5 s band. A cut is one spike (duration 0.0); a dissolve or
-    fade keeps the change elevated above the clip's background motion for several frames, and the length of
-    that run is the duration. Returns None when it cannot be measured (too few frames / shape change).
-    """
-    n = len(frames)
-    if fps <= 0 or boundary < 1 or boundary >= n or n < 4:
-        return None
-    try:
-        span = max(2, int(round(fps * 0.5)))
-        lo, hi = max(1, boundary - span), min(n - 1, boundary + span)
-        d: dict[int, float] = {}
-        prev = _gray_small(frames[lo - 1])
-        for i in range(lo, hi + 1):
-            cur = _gray_small(frames[i])
-            if cur.shape != prev.shape:
-                return None
-            d[i] = float(np.abs(cur - prev).mean())
-            prev = cur
-        # background motion: median change in the band outside the boundary neighbourhood
-        outside = [v for i, v in d.items() if abs(i - boundary) > 2]
-        base = float(np.median(outside)) if outside else 0.0
-        peak = max(d[i] for i in d if abs(i - boundary) <= 1)
-        if peak <= base * 1.5 + 0.5:
-            return 0.0  # nothing stands out from the clip's own motion: no transition event
-        thr = base + 0.5 * (peak - base)
-        centre = max((i for i in d if abs(i - boundary) <= 1), key=lambda i: d[i])
-        run = 1
-        i = centre - 1
-        while i in d and d[i] >= thr:
-            run += 1
-            i -= 1
-        i = centre + 1
-        while i in d and d[i] >= thr:
-            run += 1
-            i += 1
-        return 0.0 if run <= 1 else round(run / fps, 3)
-    except Exception:
-        return None
+    """Return zero for an observed cut and None when no event can be established."""
+    return measure_transition(frames, boundary, fps).get("duration_seconds")
 
 
 def measure_depth_proxy(grid_motion: list[np.ndarray]) -> dict[str, Any] | None:
@@ -521,40 +478,14 @@ def _extract_dynamic_from_preloaded(
         else:
             temporal_blend_rgb = None
 
-        # Transition detection at window boundary: compare last frame of previous window with first of this window
-        transition_type = "cut"
-        transition_duration_seconds = 0.0
-        if w > 0 and start_i > 0 and start_i - 1 < n and len(window_frames) > 0:
-            prev_last = frames[start_i - 1]
-            curr_first = window_frames[0]
-            if prev_last.shape == curr_first.shape and prev_last.ndim >= 2:
-                diff = np.abs(prev_last.astype(np.float64) - curr_first.astype(np.float64))
-                if diff.ndim == 3:
-                    diff = diff.mean(axis=-1)
-                mean_diff = float(diff.mean())
-                # High change at boundary → cut; low change → dissolve/fade
-                if mean_diff > 25:
-                    transition_type = "cut"
-                elif mean_diff > 12:
-                    transition_type = "dissolve"
-                else:
-                    transition_type = "fade"
-        # Real duration from the frames around the boundary (was a constant 0.0). Unmeasurable -> declared.
-        measured_duration = measure_transition_duration(frames, start_i, fps / sample_every) if w > 0 else None
-        if measured_duration is not None:
-            transition_duration_seconds = measured_duration
-        transition_dict = {
-            "type": transition_type,
-            "duration_seconds": transition_duration_seconds,
-            "measured": measured_duration is not None,
-        }
+        transition_dict = measure_transition(frames, start_i, fps / sample_every)
         depth_proxy = measure_depth_proxy(grid_motion)
         # Evidence per category: only what was measured from pixels/samples is observed. Camera is still a
         # guess from frame differences and audio_semantic a guess from loudness, so both stay declared.
         evidence = {
             "camera": DECLARED,
             "audio_semantic": DECLARED,
-            "transition": OBSERVED if measured_duration is not None else DECLARED,
+            "transition": OBSERVED if transition_dict else DECLARED,
             "depth": OBSERVED if depth_proxy else DECLARED,
         }
 

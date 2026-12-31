@@ -151,6 +151,16 @@ A missed diameter, silhouette or travel direction on a sized ball can queue a tw
 
 The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subjects) when either subject is missing, the ordering is reversed, a subject drifts or the requested spacing fails. It stores both colors and shapes in prompt order, the spatial relation and any requested center spacing. The decoded probe must show both subjects, hold their positions and verify the same relation and any explicit spacing. Local probes passed for a ball above a cube at 40% separation and a cube to the right of a ball without a specified distance.
 
+### Visible transitions at window boundaries
+
+The extractor records a transition only when decoded frames show a sustained change near a window boundary. The opening window and boundaries without a measurable event supply no transition entry. This prevents an unchanged scene from increasing the evidence count for a zero-second fade. Newly created names include the measured type and duration, such as **Instant Cut** and **Dissolve · 0.5 s**. Existing names and stored observations are unchanged.
+
+The detector compares RGB samples over roughly half a second on each side of the boundary. It looks for a run above the surrounding motion level and requires a change of at least 16 channel levels across 40% of the sampled image. A flash that returns to the starting image fails the persistence check. A single step counts as a cut. For longer runs, a straight horizontal or vertical division between the endpoint images indicates a wipe. A common blend across the image indicates a dissolve, or a fade when one endpoint is nearly black or white.
+
+We encoded 36 two-second H.264 clips at 12, 24, 30 and 60 fps and analyzed each at full rate and stride two. All 40 edit cases matched the intended cut, fade, dissolve or wipe, including red-to-blue changes with equal channel averages. All 32 controls produced no transition for holds, flashes, moving disks or steady pans. Previously all 32 controls produced transition labels. The half-second edits measured 0.5 seconds at full rate. With stride two the largest error was 0.167 seconds at 12 fps.
+
+These are observations of visible patterns. Rapid occlusion can resemble an edit. Soft wipes, short clips, strong camera motion, events far from a boundary and transitions without stable endpoints may go unclassified. A sparse sample can hide a brief event or make it look instantaneous.
+
 ### Sampling video and sound together
 
 When the loop keeps every second or third frame, each retained image now keeps its source frame number, timestamp and corresponding single frame of audio. At 25 fps with `sample_every=3`, the second retained image uses the sound from 0.12 to 0.16 seconds. Skipped frames supply no sound observations. The reported technical frame rate stays at 25 fps.

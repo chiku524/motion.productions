@@ -91,6 +91,14 @@ def test_transition_duration_cut_is_zero_and_dissolve_is_positive():
     assert dis > cut
 
 
+def test_no_transition_evidence_from_an_unchanged_or_partial_window():
+    assert measure_transition_duration(_clip("static"), 24, 24.) is None
+    assert measure_transition_duration(_clip("cut")[:25], 24, 24.) is None
+    frames = _clip("static")
+    frames[24] = np.full_like(frames[24], 240)
+    assert measure_transition_duration(frames, 24, 24.) is None
+
+
 def test_transition_duration_none_when_unmeasurable():
     assert measure_transition_duration(_clip("static", n=3), 1, 24.0) is None
     assert measure_transition_duration(_clip("cut"), 0, 24.0) is None

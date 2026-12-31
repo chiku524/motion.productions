@@ -962,7 +962,11 @@ def _ensure_dynamic_in_registry(
             out_novel.append(payload)
         return None
     names = {e.get("name", "") for e in data.get("entries", []) if e.get("name")}
-    if aspect == "audio_semantic" and entry_payload.get("presence"):
+    if aspect == "transition":
+        duration = round(float(entry_payload["duration_seconds"]), 2)
+        label = entry_payload["type"].title()
+        name = f"{label} · {duration:g} s" if duration else f"Instant {label}"
+    elif aspect == "audio_semantic" and entry_payload.get("presence"):
         name = _audio_profile_name(entry_payload)
         if name in names:
             name += " " + entry_payload["role"].title()

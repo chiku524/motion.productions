@@ -121,6 +121,43 @@ def test_window_presence_follows_active_channel(tmp_path, layout):
     assert [w["audio_semantic"]["presence"] for w in windows] == ["silence", "ambient", "full"]
 
 
+@pytest.mark.parametrize("kind", ["hold", "flash", "cut", "fade", "dissolve", "wipe"])
+def test_transition_growth_requires_a_visible_edit(tmp_path, kind):
+    from src.knowledge import growth_per_instance as growth
+
+    path = tmp_path / "edit.mp4"
+    # Same mean RGB across the two endpoints, except for the fade to black.
+    a = np.full((96, 160, 3), [210, 32, 32], dtype=np.uint8)
+    b = a[..., ::-1]
+    frames = np.repeat(a[None], 48, axis=0)
+    for i in range(48):
+        t = np.clip((i-18)/12, 0, 1)
+        if (kind == "cut" and i >= 24) or (kind == "flash" and i == 24):
+            frames[i] = b
+        elif kind == "fade":
+            frames[i] = (1-t)*a
+        elif kind == "dissolve":
+            frames[i] = (1-t)*a + t*b
+        elif kind == "wipe":
+            frames[i, :round(t*96)] = b[:round(t*96)]
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "160x96", "-r", "24", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    str(path)], input=frames.tobytes(), check=True)
+    for stride in (1, 2):
+        opening, second = extract_dynamic_per_window(path, sample_every=stride)
+        assert not opening["transition"]
+        rows = []
+        cfg = {"output": {"dir": str(tmp_path / str(stride) / "output")}}
+        growth.ensure_dynamic_transition_in_registry(second, config=cfg, out_novel=rows)
+        if kind in ("hold", "flash"):
+            assert not second["transition"] and not rows
+            continue
+        row, = rows
+        assert row["type"] == kind and row["evidence_tier"] == "observed"
+        assert row["duration_seconds"] == (0 if kind == "cut" else .5)
+        assert kind.title() in row["name"]
+
+
 def test_invalid_stride(clip):
     with pytest.raises(ValueError, match="sample_every"):
         read_video_once(clip, sample_every=0)
