@@ -467,6 +467,12 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
+## Measuring box width
+
+For a [projected width request](STUDIO.md#projected-box-width), the verifier measures the detected box’s horizontal extent in each decoded frame. It divides that span by the sampled frame width and compares it to the percentage in the prompt. Every frame must be within 1.5 percentage points. Missing silhouettes leave the size check unsupported. The report records minimum and maximum width and the frame with the greatest error.
+
+At 320×192 and 24 fps, two-second tests covered stationary and rightward red cubes at 10%, 16%, 20% and 26% in both renderers. All 16 passed and all failed when rescored at 13%. A 1280×720 studio clip with a moving Deep Ocean Blue cube measured 20% to 20.31% across 48 frames at a 20% target. This check measures screen coverage. It cannot infer a physical edge length and may underestimate the span if a dark face loses its color or the cube leaves the frame.
+
 ## Measuring ball diameter
 
 For a [fixed diameter](STUDIO.md#ball-diameter), the verifier reads the requested percentage from the brief. It measures both dimensions of the detected ball’s bounding box in every decoded frame, dividing both by the sampled frame width. Each dimension must be within two percentage points of the request. Their mean must stay within 1.5 points. The report gives the smallest and largest spans and the frame with the greatest single-axis error. Missing silhouettes prevent a size pass. Dark rims, clipping and low resolution can reduce the measured span.

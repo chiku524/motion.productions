@@ -452,6 +452,14 @@ def _requirements(prompt, bindings):
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
+    if wants.get("box"):
+        width = take(r"width (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
+        if width:
+            value = float(width[1])/100
+            if .10 <= value <= .26 and "bounce" not in wants:
+                wants["box_width"] = value
+            else:
+                unsupported.append("box_width")
     if wants.get("ball"):
         diameter = take(r"diameter (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if diameter:
@@ -1381,7 +1389,7 @@ def _video(path, wants):
     centers, drift, paired = [], [], []
     anchor, pending = None, []
     retries = set()
-    measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter") if key in wants}
+    measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter", "box_width") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
@@ -1443,6 +1451,8 @@ def _video(path, wants):
             candidate = candidates[0] if candidates and len(candidates) == 1 else None
             region = point or candidate
             box = region[2] if region else None
+            if "box_width" in measurements and box:
+                measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
                 measurements["diameter"].append([size/frame.shape[1] for size in box[2:]])
             if "shadow_softness" in measurements:
@@ -2486,6 +2496,15 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+        if "box_width" in wants:
+            widths = np.asarray(measurements["box_width"])
+            if visible and len(widths) == frames:
+                error = abs(widths-wants["box_width"])
+                check("box_width", error.max() <= .015,
+                      {"min": round(float(widths.min()), 4), "max": round(float(widths.max()), 4),
+                       "worstFrame": int(error.argmax())}, wants["box_width"])
+            else:
+                check("box_width", None)
         if "diameter" in wants:
             sizes = np.asarray(measurements["diameter"])
             if visible and len(sizes) == frames:

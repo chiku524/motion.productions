@@ -139,6 +139,10 @@ The balanced worker shares its existing slot between setting checks, single-subj
 
 The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
+### Box width probes
+
+A missed [box width](OUTPUT_VERIFICATION.md#measuring-box-width), shape or direction check can queue one combined probe for a sized box. It keeps the requested width, color, straight travel direction and applicable studio controls. The balanced worker verifies the requested fraction against the decoded report alongside shape and motion. A simultaneous width and direction failure for a rightward red cube produced one probe at 20% width. Both procedural and studio probes passed at 256×144.
+
 ### Diameter probes
 
 A missed diameter, silhouette or travel direction on a sized ball can queue a two-second balanced probe. The probe retains the requested diameter, color, straight travel direction and studio lighting or finish when present. Simultaneous diameter and direction misses share one probe. A hit requires fixed background, sphere visibility, the requested diameter and any included travel and surface checks. Local 256×144 probes for a red ball moving right at 20% diameter passed in both renderers. The probe does not reproduce a custom path or surrounding scenery.

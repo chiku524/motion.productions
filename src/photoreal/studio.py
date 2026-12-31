@@ -72,6 +72,11 @@ def prepare(plan):
     spec.instance["studio"] = recipe
     recipe["surfaces"] = {}
     for binding in plan.bindings:
+        if binding["domain"] == "geometry" and binding["key"] == "width":
+            # Project all three local half-axes onto the screen's x axis.
+            # A rotated cube spans more pixels than its unrotated edge.
+            extent = float(np.abs(_BOX_AXES[:, 0]).sum())
+            layers[0]["width_radius"] = binding["fraction"]/(2*extent)
         if binding["domain"] != "color" or not binding.get("span"):
             continue
         prefix = plan.prompt[:binding["span"][0]].rstrip()

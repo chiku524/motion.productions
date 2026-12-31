@@ -374,10 +374,14 @@ def _targets(prompt, plan, report):
     temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
-    sized = ("diameter" in wants and "rgb" in wants and not wants.get("pan")
-             and failed.intersection({"diameter", "ball_hue_shape", "direction"} | set(surface)))
+    size = "box_width" if wants.get("box") else "diameter"
+    shape = "box_hue_shape" if wants.get("box") else "ball_hue_shape"
+    sized = (size in wants and "rgb" in wants and not wants.get("pan")
+             and failed.intersection({size, shape, "direction"} | set(surface)))
     if sized:
-        fields = {"colors": [_probe_color(wants["rgb"])], "diameter": round(wants["diameter"], 6)}
+        fields = {"colors": [_probe_color(wants["rgb"])], size: round(wants[size], 6)}
+        if wants.get("box"):
+            fields["box"] = True
         if studio:
             fields.update(surface, studio=True)
         if "direction" in wants:
@@ -394,7 +398,7 @@ def _targets(prompt, plan, report):
     if group:
         yield "balanced", group
     elif sized and "direction" in wants:
-        pass  # The diameter probe already includes travel.
+        pass  # The size probe already includes travel.
     elif "waypoints" in failed and "path" in wants and "rgb" in wants and not wants.get("pan"):
         fields = _probe_route(wants, plan.duration, 0., plan.duration)
         if fields:
@@ -657,14 +661,16 @@ def _probe_prompt(fields):
             raise ValueError("Expected two or three mono layers")
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
-    if "diameter" in fields or _SURFACE_CHECKS.intersection(fields):
+    measure = "box_width" if fields.get("box") else "diameter"
+    if measure in fields or _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
         softness = fields["shadow_softness"] + " " if "shadow_softness" in fields else ""
         light = f" {cast}{softness}light from the {fields['light_side']}." if "light_side" in fields else ""
         shape = "cube" if fields.get("box") else "ball"
         move = f" moves {fields['travel']}" if "travel" in fields else ""
-        size = f" Diameter {100*fields['diameter']:.4f}% of frame width." if "diameter" in fields else ""
+        label = "Width" if fields.get("box") else "Diameter"
+        size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
         return f"A {finish}{fields['colors'][0]} {shape}{move}.{size}{light} Fixed camera."
     if fields.get("starfield"):
         return "Space. Fixed camera."
@@ -797,12 +803,13 @@ def _probe_hit(fields, result):
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
                 and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))
     surface = _SURFACE_CHECKS.intersection(fields)
-    if surface or "diameter" in fields:
-        if "diameter" in fields:
-            expected = checks.get("diameter", {}).get("expected")
-            if not isinstance(expected, (int, float)) or round(expected, 6) != fields["diameter"]:
+    measure = "box_width" if fields.get("box") else "diameter"
+    if surface or measure in fields:
+        if measure in fields:
+            expected = checks.get(measure, {}).get("expected")
+            if not isinstance(expected, (int, float)) or round(expected, 6) != fields[measure]:
                 return False
-            surface.add("diameter")
+            surface.add(measure)
             if "travel" in fields:
                 if checks.get("direction", {}).get("expected") != fields["travel"]:
                     return False
@@ -915,7 +922,8 @@ def balanced_probe(cycle):
             finish("balanced", target, hit)
             motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
                            if k in fields), "bounce")
-            kind = pairing or fields.get("group") or fields.get("weather") or ("diameter" if "diameter" in fields else motion)
+            measure = "box_width" if fields.get("box") else "diameter"
+            kind = pairing or fields.get("group") or fields.get("weather") or (measure if measure in fields else motion)
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:
         logger.exception("Skipped local temporal probe")

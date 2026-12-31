@@ -191,6 +191,36 @@ def test_invalid_ball_diameter(config, request_size):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("motion,width", [("", 10), (" moves left", 20), (" moves right", 26)])
+def test_projected_box_width(config, tmp_path, engine, motion, width):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
+    prompt = f"An Emerald Leaf cube{motion}. Width {width}% of frame width. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    size, = [b for b in plan.bindings if b["domain"] == "geometry"]
+    assert size["key"] == "width" and size["fraction"] == width/100
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "cube.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    assert gen.last_verification["checks"]["box_width"]["expected"] == width/100
+    wrong = verify_output(path, prompt.replace(f"{width}%", "15%"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["box_width"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("brief", [
+    "A red cube. Width 32% of frame width.",
+    "A blue ball. Width 20% of frame width.",
+    "A red cube. Width 20% of frame width. Diameter 22% of frame width.",
+    "A red cube above a blue ball. Width 20% of frame width.",
+])
+def test_box_width_requires_one_box_and_valid_size(config, brief):
+    plan = compile_scene_plan(brief, 2, config=config)
+    assert any("width" in w for w in plan.warnings)
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("relation,inverse", [("behind", "in front of"), ("in front of", "behind")])
 def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
     prompt = f"A red ball passes {relation} a blue ball."
