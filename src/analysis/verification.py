@@ -284,7 +284,7 @@ def _requirements(prompt, bindings):
         else:
             wants["pan"] = pan[1]
     first = rf"(?P<hue1>{palette})\s+(?P<shape1>{_SHAPE})"
-    article = r"(?:(?:a|the) )?"
+    article = r"(?:(?:an?|the) )?"
     subject = rf"(?P<hue2>{palette})\s+(?P<shape2>{_SHAPE})"
     second = article + subject
     move = r"\s+(?:moves?|slides?|rolls?)\s+(?:to (?:the )?)?"
@@ -345,10 +345,12 @@ def _requirements(prompt, bindings):
                     r"(?: at (?P<when>\d+(?:\.\d+)?)\s*(?:s|seconds?))?")
     following = take(rf"{first} follows {second}(?: (?:to (?:the )?)?(?P<heading>left|right))?"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
+    placement = take(rf"{first} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second}"
+                     r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
-    if sum(bool(m) for m in (collision, pair, crossing, following, orbit, face_pass, wants.get("beats"))) > 1:
+    if sum(bool(m) for m in (collision, pair, crossing, following, placement, orbit, face_pass, wants.get("beats"))) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
         wants.pop("paths", None)
@@ -377,16 +379,19 @@ def _requirements(prompt, bindings):
             wants["rotation"] = "counterclockwise" if rotation and rotation != "clockwise" else rotation
         else:
             unsupported.append("indistinct_subjects")
-    elif following:
-        colors = [terms[following["hue1"]], terms[following["hue2"]]]
+    elif following or placement:
+        match = following or placement
+        colors = [terms[match["hue1"]], terms[match["hue2"]]]
         if not _distinct_hues(colors):
             unsupported.append("indistinct_subjects")
         else:
-            wants["following"] = colors
-            wants["pair_boxes"] = _pair_boxes(following)
-            wants["heading"] = following["heading"]
-            if following["gap"]:
-                wants["separation"] = float(following["gap"])/100
+            if following:
+                wants.update(following=colors, heading=following["heading"])
+            else:
+                wants.update(placement=colors, position=placement["position"])
+            wants["pair_boxes"] = _pair_boxes(match)
+            if match["gap"]:
+                wants["separation"] = float(match["gap"])/100
     elif crossing:
         colors = [terms[crossing["hue1"]], terms[crossing["hue2"]]]
         if _distinct_hues(colors):
@@ -463,14 +468,16 @@ def _requirements(prompt, bindings):
     residue = re.sub(r"\b(?:a|an|the|and|with|that|it|is|keep|make|show|please|producing)\b", " ", text)
     if re.search(r"\w", residue) or not wants:
         unsupported.append("unmeasured_prompt")
+    if "placement" in wants and any(k in wants for k in ("direction", "bounce", "path", "ball", "box")):
+        unsupported.append("placement_motion")
     if "named_subjects" in unsupported:
-        for key in ("ball", "box", "rgb", "tracks", "paths", "following", "crossing", "collision", "camera", "orbit", "mirror"):
+        for key in ("ball", "box", "rgb", "tracks", "paths", "placement", "following", "crossing", "collision", "camera", "orbit", "mirror"):
             wants.pop(key, None)
     if "indistinct_subjects" in unsupported or "path_sequence" in unsupported:
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
     if "pan" in wants:
-        group = any(k in wants for k in ("orbit", "beats", "following", "crossing", "collision", "face_pass"))
+        group = any(k in wants for k in ("orbit", "beats", "placement", "following", "crossing", "collision", "face_pass"))
         simple_move = ("rgb" in wants and "bounce" not in wants
                        and ("direction" in wants or "path" in wants))
         if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
@@ -1369,7 +1376,7 @@ def _video(path, wants):
     retries = set()
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish") if key in wants}
     hues = []
-    colors = next((wants[k] for k in ("collision", "tracks", "paths", "following", "crossing", "orbit", "face_pass") if k in wants), [])
+    colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
     face = None
     for color in colors:
         target = np.asarray(color)
@@ -1457,7 +1464,7 @@ def _video(path, wants):
                         if main is not None and len(main[0]) >= .95 * outer.sum():
                             pixels[0] = main
                 # Depth checks need unmodified area counts for partial silhouettes.
-                contrast = (wants.get("tracks") or wants.get("paths") or wants.get("following")
+                contrast = (wants.get("tracks") or wants.get("paths") or wants.get("following") or wants.get("placement")
                             or (wants.get("orbit") and not wants.get("mirror")))
                 locate = _subject_patch if contrast else _patch
                 pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
@@ -1489,6 +1496,8 @@ def _video(path, wants):
                 elif wants.get("paths"):
                     # Preserve the other track if one subject is obscured.
                     paired.append((pair, None))
+                elif wants.get("placement") and all(pair):
+                    paired.append((pair, frame.shape[1::-1]))
                 elif wants.get("collision"):
                     paired.append((pair, frame.shape[1]))
                 elif all(pair):
@@ -1543,6 +1552,26 @@ def _video(path, wants):
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
+
+
+def _placement(paired, frames, wants, check):
+    """Check both decoded silhouettes throughout the requested static arrangement."""
+    check("two_subjects", len(paired) == frames, len(paired), frames)
+    if len(paired) != frames:
+        check("relative_position", None)
+        return
+    relation = wants["position"]
+    axis = 1 if relation in ("above", "below") else 0
+    sign = 1 if relation in ("above", "left of") else -1
+    centers = np.array([[point[:2] for point in pair] for pair, _ in paired])
+    gap = sign*(centers[:, 1, axis]-centers[:, 0, axis])
+    radii = np.array([sum(p[2][axis+2] for p in pair)/(2*size[axis]) for pair, size in paired])
+    check("relative_position", np.all(gap > radii), round(float(gap.min()), 4), relation)
+    drift = float(np.ptp(centers, axis=0).max())
+    check("position_hold", drift <= .025, round(drift, 4), "center drift <= 2.5% on each axis")
+    if "separation" in wants:
+        check("position_spacing", np.max(abs(gap-wants["separation"])) <= .025,
+              [round(float(v), 4) for v in (gap.min(), gap.max())], wants["separation"])
 
 
 def _following(paired, frames, wants, check):
@@ -2401,7 +2430,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames
-        pair_missing = any(k in wants for k in ("orbit", "tracks", "paths", "following", "collision")) and visible_pairs != frames
+        pair_missing = any(k in wants for k in ("orbit", "tracks", "paths", "placement", "following", "collision")) and visible_pairs != frames
         score = max(drift) if drift and None not in drift and not (single_missing or pair_missing) else None
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
@@ -2410,6 +2439,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check_face_pass([sample for sample, _ in paired], paired[0][1], paired[-1][1], check)
     if wants.get("orbit"):
         _orbit(paired, frames, wants, check)
+    if wants.get("placement"):
+        _placement(paired, frames, wants, check)
     if wants.get("following"):
         _following(paired, frames, wants, check)
     if wants.get("crossing"):

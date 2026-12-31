@@ -98,6 +98,10 @@ def test_following_roles_and_gap(config, tmp_path, engine, direction, gap):
     report = gen.last_verification
     assert report["status"] == "pass", report
     assert report["checks"]["follow_motion"]["expected"] == direction
+    position = "right of" if direction == "left" else "left of"
+    static = verify_output(path, f"A red ball {position} a blue cube.", 2)
+    assert static["checks"]["relative_position"]["status"] == "pass"
+    assert static["checks"]["position_hold"]["status"] == "fail"
     opposite = "left" if direction == "right" else "right"
     for edit, key in [
         (prompt.replace(direction, opposite), "follow_motion"),
@@ -135,6 +139,30 @@ def test_following_rejects_midpoint_jump_and_spacing_drift():
     assert not check_tracks(follower, follower+.22+drift)["follow_spacing"]
     jump = np.repeat([.12, .64], 24)
     assert not check_tracks(jump, jump+.22)["follow_motion"]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("relation,opposite", [("above", "below"), ("to the right of", "to the left of")])
+def test_pair_placement(config, tmp_path, engine, relation, opposite):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
+    prompt = f"A red ball is {relation} an Emerald Leaf cube with centers 40% apart. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.spec.instance["actions"][0]["separation"] == .4
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "placement.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for old, new, check in [(relation, opposite, "relative_position"), ("40%", "55%", "position_spacing"),
+                            ("cube", "ball", "two_subjects")]:
+        result = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings)
+        assert result["checks"][check]["status"] == "fail"
+
+
+@pytest.mark.parametrize("relation,gap", [("above", 29), ("below", 61), ("left of", 19), ("right of", 71)])
+def test_placement_spacing_bounds(config, relation, gap):
+    prompt = f"A red cube {relation} a blue ball with centres {gap}% apart."
+    assert any("Placement centers" in w for w in compile_scene_plan(prompt, 2, config=config).warnings)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")

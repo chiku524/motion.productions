@@ -60,6 +60,7 @@ _GROUP_CHECKS = {
     "orbit": {"two_subjects", "orbit_center", "orbit_radius", "orbit_turns", "orbit_direction"},
     "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
     "paths": {"two_subjects", "waypoints_1", "waypoints_2"},
+    "placement": {"two_subjects", "relative_position", "position_hold"},
     "following": {"two_subjects", "follow_motion", "follow_order", "follow_spacing"},
     "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
@@ -121,6 +122,8 @@ def _group_target(wants, failed, duration):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
+    if kind == "placement" and "separation" in wants:
+        required = required | {"position_spacing"}
     if kind == "crossing" and "crossing_time" in wants:
         required = required | {"crossing_timing"}
     if kind == "collision" and "contact_times" in wants:
@@ -166,11 +169,15 @@ def _group_target(wants, failed, duration):
             fields["frame"] = round(frame)
     elif kind in ("orbit", "mirror_orbit"):
         fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
-    elif kind == "following":
-        if wants.get("heading"):
+    elif kind in ("placement", "following"):
+        low, high = .16, .50
+        if kind == "placement":
+            fields["position"] = wants["position"]
+            low, high = (.30, .60) if fields["position"] in ("above", "below") else (.20, .70)
+        elif wants.get("heading"):
             fields["heading"] = wants["heading"]
         if "separation" in wants:
-            if not .16 <= wants["separation"] <= .50:
+            if not low <= wants["separation"] <= high:
                 return None
             fields["separation"] = round(wants["separation"], 6)
     elif kind == "crossing":
@@ -719,10 +726,11 @@ def _probe_prompt(fields):
             scene = "city" if fields["landscape"] == "skyline" else "mountain"
             prompt += f" in a {scene} setting. Camera pans {fields['pan']}"
         return prompt + "."
-    if kind == "following":
+    if kind in ("placement", "following"):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
+        relation = fields.get("position", "follows")
         spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
-        return f"A {first} {left} follows a {second} {right}{direction}{spacing}."
+        return f"A {first} {left} {relation} a {second} {right}{direction}{spacing}."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
@@ -805,11 +813,15 @@ def _probe_hit(fields, result):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
-    if kind == "following":
+    if kind in ("placement", "following"):
+        if kind == "placement" and checks.get("relative_position", {}).get("expected") != fields["position"]:
+            return False
         if "heading" in fields and checks.get("follow_motion", {}).get("expected") != fields["heading"]:
             return False
         if "separation" in fields:
-            expected = checks.get("follow_spacing", {}).get("expected")
+            spacing = "position_spacing" if kind == "placement" else "follow_spacing"
+            required = required | {spacing}
+            expected = checks.get(spacing, {}).get("expected")
             if not isinstance(expected, (float, int)) or round(expected, 6) != fields["separation"]:
                 return False
     if kind == "crossing" and "crossingFrame" in fields:

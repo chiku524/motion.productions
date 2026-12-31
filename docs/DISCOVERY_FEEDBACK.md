@@ -139,6 +139,10 @@ The balanced worker shares its existing slot between setting checks, single-subj
 
 The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
+### Placement probes
+
+The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subjects) when either subject is missing, the ordering is reversed, a subject drifts or the requested spacing fails. It stores both colors and shapes in prompt order, the spatial relation and any requested center spacing. The decoded probe must show both subjects, hold their positions and verify the same relation and any explicit spacing. Local probes passed for a ball above a cube at 40% separation and a cube to the right of a ball without a specified distance.
+
 ### Following probes
 
 When a delivery misses subject visibility, motion, order or spacing for a [following pair](COMPOSITION.md#following-a-subject), the balanced worker retains the colors and shapes in follower-first order. It keeps an explicit heading and center spacing when supplied. A hit requires both subjects throughout the clip and all three following checks. A red ball following a blue cube leftward at 30% spacing and an undirected two-ball request both passed the local 256×144 probe at 24 fps.

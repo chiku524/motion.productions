@@ -20,6 +20,7 @@ _BOUNCE = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[1-3])
 _COUNT = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
 _ORBIT_COUNT = {**_COUNT, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}
 _RADIUS = .058
+_SPACING = re.compile(r"\bwith cent(?:er|re)s\s+(-?\d+(?:\.\d+)?)\s*% apart\b", re.I)
 _PATH_START = re.compile(r"\b(moves?|slides?|travels?|curves?)\s+from\s*(?=\()", re.I)
 _PERCENT = r"(\d{1,3}(?:\.\d+)?)\s*%"
 _POINT = re.compile(rf"\(\s*{_PERCENT}\s*,\s*{_PERCENT}\s*\)")
@@ -383,11 +384,23 @@ def compose(plan, motion_prompt=None):
                     if start:
                         plan.warnings.append("Later placement changes require a movement instruction.")
                         continue
-                    if relation in ("above", "below"):
+                    vertical = relation in ("above", "below")
+                    limit = entries[index+2][0] if index+2 < len(entries) else right
+                    spacing = _SPACING.search(prompt, other[1], limit)
+                    gap = .42 if vertical else .50
+                    if spacing:
+                        gap = float(spacing[1])/100
+                        low, high = (30, 60) if vertical else (20, 70)
+                        if not low/100 <= gap <= high/100:
+                            plan.warnings.append(f"Placement centers must be {low}% to {high}% apart.")
+                            return False
+                        action["separation"] = gap
+                    offset = gap/2 if relation in ("above", "left of") else -gap/2
+                    if vertical:
                         actor.x = partner.x = .5
-                        actor.y, partner.y = (.29, .71) if relation == "above" else (.71, .29)
+                        actor.y, partner.y = .5-offset, .5+offset
                     else:
-                        actor.x, partner.x = (.25, .75) if relation == "left of" else (.75, .25)
+                        actor.x, partner.x = .5-offset, .5+offset
                 elif relation.startswith("orbit"):
                     if start or partner.key in claimed:
                         plan.warnings.append("Orbit needs an unclaimed center in the opening beat.")
@@ -426,7 +439,7 @@ def compose(plan, motion_prompt=None):
                 elif relation.startswith("follow"):
                     tail = prompt[other[1]:entries[index+2][0] if index+2 < len(entries) else right]
                     heading = re.match(r"\s+(?:to (?:the )?)?(left|right)\b", tail, re.I)
-                    spacing = re.search(r"\bwith cent(?:er|re)s\s+(-?\d+(?:\.\d+)?)\s*% apart\b", tail, re.I)
+                    spacing = _SPACING.search(tail)
                     gap = float(spacing[1])/100 if spacing else .22
                     if not .16 <= gap <= .50:
                         plan.warnings.append("Following centers must be 16% to 50% of frame width apart.")

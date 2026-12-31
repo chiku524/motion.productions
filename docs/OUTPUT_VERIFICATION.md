@@ -467,6 +467,12 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
+## Relative placement
+
+For a [static pair](COMPOSITION.md#placing-two-subjects), the verifier measures the two requested shapes and hues in every frame. It checks that the signed distance between centers exceeds half the sum of the measured widths or heights along the requested axis. Each center must stay within a range of 2.5% on each axis throughout the clip. When the prompt gives a distance, every frame must match within 2.5 percentage points. Without a distance the verifier checks order and stability independently of the planner’s defaults.
+
+Two-second 320×192 clips covered all four relations in both renderers at 24 fps. The vertical cases used 30%, 42% and 60% separation. The horizontal cases used 20%, 50% and 70%. All 24 clips passed, and all 24 failed when rescored at 35%. In a 1280×720 studio clip with a Bright Ember ball above a Deep Ocean Blue cube, the measured distance was 40.6% of frame height against a 40% request. A moving pair can retain the correct order while failing the hold check. The verifier needs two distinguishable subjects and cannot establish placement through occlusion.
+
 ## Following order and spacing
 
 For [horizontal following](COMPOSITION.md#following-a-subject) the verifier tracks the requested hue and shape of each subject in every frame. It needs at least six frames. When direction is unspecified it infers direction from the leader’s net travel. Each subject must move at least 10% of frame width in that direction and pass the backward drift and jump checks. Both tracks must fit in a vertical range of 5% of frame height.

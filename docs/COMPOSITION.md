@@ -129,6 +129,12 @@ Each point is a location the subject reaches. The first turn is at 0.65 seconds 
 
 The planner calculates a continuous velocity at each turn using the surrounding distances and durations. It records two cubic Bézier controls on each outgoing curved segment. Both rendering engines sample these controls at the current frame time. A second actor can follow a separate straight or curved route. Use “moves from” for straight segments. These are prescribed screen positions and do not simulate forces or collision avoidance.
 
+## Placing two subjects
+
+> A red ball is above a blue cube with centers 40% apart. Fixed camera.
+
+Use “above” or “below” for vertical placement and “left of” or “right of” for horizontal placement. The planner measures the distance between centers as a percentage of frame height for vertical arrangements and frame width for horizontal arrangements. It accepts 30% to 60% vertically and 20% to 70% horizontally. Without an explicit distance the defaults are 42% and 50% respectively. Choose distinct colors, including registry names, so the [decoded position checks](OUTPUT_VERIFICATION.md#relative-placement) can distinguish both subjects. Both renderers support these static pairs. Later position changes need motion instructions.
+
 ## Following a subject
 
 > A Bright Ember ball follows a Deep Ocean Blue cube to the left with centers 30% apart. Fixed camera.
