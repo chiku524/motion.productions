@@ -76,11 +76,23 @@ def render_frame(
     # first-half vs second-half level share -> measured attack_ratio
     r = min(0.97, max(0.03, attack_ratio))
     env = np.empty(n)
-    half = max(1, n // 2)
+    long_tone = colour == "periodic" and n > FFT_MAX
+    half = FFT_MAX // 2 if long_tone else max(1, n // 2)
     env[:half] = r
     env[half:] = 1.0 - r
-    k = max(1, n // 64)  # smooth the step so the join does not click
+    k = FFT_MAX // 8 if long_tone else max(1, n // 64)
     env = np.convolve(np.pad(env, (k, k), mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")[:n]
+    if long_tone:
+        # The extractor measures only the first window. Taper both ends
+        # of that window to suppress leakage from fractional cycles.
+        env[FFT_MAX:] = .5
+        edge = k
+        ramp = np.sin(np.linspace(0, np.pi/2, edge))**2
+        env[:edge] *= ramp
+        env[FFT_MAX-edge:FFT_MAX] *= ramp[::-1]
+        env[-edge:] *= ramp[::-1]
+        end = min(edge, n-FFT_MAX)
+        env[FFT_MAX:FFT_MAX+end] *= ramp[:end]
     x = x * env
     if length > n:
         x = np.resize(x, length)

@@ -484,6 +484,22 @@ def test_close_tones_require_evidence_in_current_frame(size):
         assert _competing_tone(mixed, hz, intervals, local=local) is expected
 
 
+@pytest.mark.parametrize("offset", [-2.3, 2.3])
+def test_half_bin_tone_maps_to_the_nearer_local_peak(offset):
+    from src.analysis.verification import _competing_tone
+
+    size = 1521
+    t = np.arange(2*size) / size
+    hz = np.fft.rfftfreq(t.size, 1/44100)
+    local_hz = np.fft.rfftfreq(size, 1/44100)
+    main = np.sin(2*np.pi*37*t)
+    extra = .45*np.sin(2*np.pi*(37+offset)*t)
+    mixed = main + extra
+    for current, expected in [(main, False), (extra, False), (mixed, True)]:
+        local = local_hz, np.abs(np.fft.rfft(current[:size]))**2
+        assert _competing_tone(mixed, hz, [(800, 1323)], local=local) is expected
+
+
 def test_adjacent_tone_needs_asymmetry_and_local_support():
     from src.analysis.verification import _competing_tone
 
@@ -501,7 +517,7 @@ def test_adjacent_tone_needs_asymmetry_and_local_support():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
-@pytest.mark.parametrize("fps,attack", [(48, 1), (60, 1), (48, 3), (60, 0)])
+@pytest.mark.parametrize("fps,attack", [(12, 3), (17, 2), (21, 0), (29, 1), (48, 1), (60, 1), (48, 3), (60, 0)])
 def test_mono_adjacent_tone_and_clean_envelopes(config, tmp_path, fps, attack):
     from src.analysis.verification import verify_output
     from src.pipeline import generate_full_video

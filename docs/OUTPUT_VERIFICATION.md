@@ -549,6 +549,14 @@ The example tones matched together in all 48 frames of a 720p studio render at 2
 
 The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
 
+### Mono mixes at 12 to 21 fps
+
+At 44.1 kHz these rates put more than 2,048 samples in each video frame. The verifier isolates each interval over the whole frame, but the registry extractor measures spectral flatness, attack and crossing rate over the first 2,048 samples. A whole number of cycles in the frame can leave a fractional cycle in that shorter window.
+
+For long periodic tones the synth now centers the attack transition in that first window and smooths it over 513 samples. A 256-sample squared-sine fade at both edges of the window reduces leakage. The remaining samples use a neutral envelope level with fades at both ends. The entire frame still contributes to RMS. These changes affect the envelope and can change perceived pulsing. The tests measure registry fidelity only.
+
+Before this change the clean shared-octave trio with attack bin 1 failed layer matching at all ten rates. Afterward all 80 two-second AAC clips passed across both octave layouts, four attack bins and every integer rate from 12 through 21 fps. The 40 clean clips at 24, 30, 48, 50 and 60 fps also passed.
+
 ### Unrequested energy in mono mixes
 
 Checking only the requested tones missed a continuous extra 3600 Hz tone, a shorter burst and broadband noise. The new `sound_band_coverage` check compares energy inside the requested intervals with the total decoded energy before filtering. Silent frames count as zero coverage. At least 90% of the energy must lie inside those intervals in at least 80% of frames in every window. The report shows the weakest window and its median energy fraction.
@@ -594,6 +602,12 @@ All 40 clean trios passed across these five rates, four attack bins and two octa
 For attack bins 1 and 2 the verifier also checks four consecutive frames when available, usually starting one frame before the current sample. The window shifts inward at either end of the clip. Peaks four to seven bins apart in this Hann spectrum are approximately one to two single-frame bins apart. The same 12% peak power and 8% local evidence rules apply. The secondary peak must also exceed twice the power at its mirror frequency across the dominant peak. This guards against symmetric sidebands from amplitude modulation. Strong attacks and decays can produce asymmetric sidebands even on clean audio, so attack bins 0 and 3 retain the one- and two-frame tests alone.
 
 With the four-frame check, all 40 clean trios above passed and all 25 edits at amplitude 0.020 failed isolation. For the 1140 Hz edits at 48 and 60 fps the weakest windows had zero clean frames while layer and band coverage checks passed. The 25 edits at amplitude 0.012 still passed. Repeating the shared-octave test at 23, 29, 41, 49 and 59 fps gave ten clean passes across attack bins 1 and 2. Four of the five 1140 Hz additions at amplitude 0.020 with attack bin 1 failed. The 29 fps edit passed with 26 of 29 clean frames in its weakest window. Peak alignment and relative level still affect sensitivity.
+
+#### Mapping peaks between frequency bins
+
+A peak measured across multiple frames can fall halfway between two single-frame bins. The verifier uses the magnitudes on either side of the Hann peak to estimate its position within half a bin before rounding to the current frame. Both peaks must map to distinct local bins. This leaves the power thresholds unchanged.
+
+In the 29 fps example, the two-frame spectrum put the added 1140 Hz tone near 1146 Hz. Rounding directly could select the weaker bin near 1160 Hz. Refinement selected the stronger bin near 1131 Hz and reduced the weakest isolation window from 26 to 7 clean frames out of 29. The original set of 25 edits at amplitude 0.020 still failed isolation. A separate sweep of the shared-octave trio with attack bin 1 at every integer rate from 12 to 60 fps gave 49 clean passes. Adding 1140 Hz at amplitude 0.020 failed isolation in 46 of 49 clips. At 34, 39 and 53 fps the edits still passed with 28, 38 and 47 clean frames respectively in the weakest window.
 
 ### Shared octaves
 

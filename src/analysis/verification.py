@@ -1978,7 +1978,16 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, narrow=False):
             local_hz, local_power = local
             other = region[(separation >= 4) & (separation < (8 if narrow else 6))]
             for peak in other[power[other] >= .12*power[main]]:
-                indices = np.rint(frequencies[[main, peak]] / local_hz[1]).astype(int)
+                # A peak in a two-frame FFT can sit halfway between
+                # single-frame bins. Estimate its sub-bin position from
+                # the Hann lobe before rounding to the local spectrum.
+                bins = np.array([main, peak])
+                left, center, right = np.sqrt(power[bins + np.arange(-1, 2)[:, None]])
+                offset = 2*(right-left) / (left + 2*center + right)
+                refined = frequencies[bins] + np.clip(offset, -.5, .5)*frequencies[1]
+                indices = np.rint(refined / local_hz[1]).astype(int)
+                if indices[0] == indices[1]:
+                    continue
                 inside = (local_hz >= low) & (local_hz < high)
                 if np.any(indices >= local_hz.size) or not inside[indices].all():
                     continue
