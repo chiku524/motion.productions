@@ -11,6 +11,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
+from ..analysis.video_timing import inspect_video
 from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame, to_mono
 from .evidence import DECLARED, OBSERVED
 from ..analysis.metrics import (
@@ -43,7 +44,7 @@ def read_video_once(
 
 def _sampled_video(video_path, *, max_frames, sample_every):
     frames, fps, width, height, count = _decode_frames(
-        video_path, max_frames=max_frames, sample_every=sample_every
+        video_path, max_frames=max_frames, sample_every=sample_every, validate_clock=True
     )
     audio = _extract_audio_segments(video_path, fps, count, sample_every=sample_every)
     return frames, fps, width, height, audio, count
@@ -59,7 +60,7 @@ def _read_frames(
     return _decode_frames(video_path, max_frames=max_frames, sample_every=sample_every)[:4]
 
 
-def _decode_frames(video_path, *, max_frames, sample_every):
+def _decode_frames(video_path, *, max_frames, sample_every, validate_clock=False):
     """Keep the decoded source length, including a partial final sampling interval."""
     if sample_every < 1:
         raise ValueError("sample_every must be positive")
@@ -71,7 +72,10 @@ def _decode_frames(video_path, *, max_frames, sample_every):
     except ImportError:
         raise ImportError("extract_from_video needs imageio. pip install imageio imageio-ffmpeg") from None
 
-    reader = imageio.get_reader(str(path))
+    timed = validate_clock and path.suffix.lower() in (".mp4", ".mov", ".m4v")
+    options = {"format": "FFMPEG", "input_params": ["-xerror"],
+               "output_params": ["-map", "0:v:0", "-fps_mode", "passthrough"]} if timed else {}
+    reader = imageio.get_reader(str(path), **options)
     try:
         meta = reader.get_meta_data()
     except Exception:
@@ -90,9 +94,11 @@ def _decode_frames(video_path, *, max_frames, sample_every):
 
     frames_list: list = []
     count = 0
+    truncated = False
     try:
         for i, fr in enumerate(reader):
             if max_frames is not None and i >= max_frames * sample_every:
+                truncated = True
                 break
             count = i + 1
             if i % sample_every == 0:
@@ -103,6 +109,11 @@ def _decode_frames(video_path, *, max_frames, sample_every):
     if not frames_list:
         raise ValueError(f"No frames could be read from {path}")
 
+    if timed:
+        clock = inspect_video(path, count, prefix=truncated)
+        if clock.packets != count or not clock.continuous:
+            raise ValueError("Irregular video timing prevents synchronized discovery")
+        fps = clock.rate
     frames = [np.asarray(f) for f in frames_list]
     if frames[0].ndim == 2:
         frames = [np.stack([f, f, f], axis=-1) for f in frames]

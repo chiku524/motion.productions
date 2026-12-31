@@ -6,7 +6,6 @@ import logging
 import re
 import subprocess
 from collections import deque
-from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 
@@ -21,6 +20,7 @@ from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sam
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
 from .starfield import persistent_stars, star_centers
 from .weather import falling, particles
+from .video_timing import inspect_video
 
 VERSION = "motion.verification.v1"
 MAX_SECONDS = 60
@@ -1389,34 +1389,19 @@ def _field_metrics(native, previous, rgb):
 
 
 def _video_timing(path, frames, fps, check):
-    """Validate the presentation clock before interpreting frame indices as times."""
-    # MP4/H.264 packets arrive in decode order. Sort by presentation time to
-    # handle B-frames, retaining duplicates. One extra packet detects overflow.
-    command = ["ffprobe", "-v", "error", "-select_streams", "v:0",
-               "-read_intervals", f"%+#{frames+1}", "-show_entries",
-               "packet=pts:stream=avg_frame_rate,time_base", "-of", "json", str(path)]
+    """Return the measured rate only when frame indices represent playback times."""
     try:
-        data = json.loads(subprocess.run(command, capture_output=True, timeout=15, check=True).stdout)
-        stream = data["streams"][0]
-        rate = float(Fraction(stream["avg_frame_rate"]))
-        tick = float(Fraction(stream["time_base"]))
-        pts = np.sort([float(p["pts"]) for p in data["packets"]]) * tick
-        if not np.isfinite(pts).all() or tick <= 0 or not 1 <= rate <= 120:
-            raise ValueError("invalid video timestamps")
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, ZeroDivisionError, OverflowError):
+        clock = inspect_video(path, frames)
+    except ValueError:
         check("video_timing", None, None, "ffprobe presentation timestamps")
-        return False
-    # imageio reports fps rounded to two decimals. Use the rational stream
-    # rate for long fractional-rate clips to avoid accumulating rounding error.
-    if len(pts) != frames or abs(rate-fps) > .01:
-        check("video_timing", False, {"packets": len(pts), "fps": rate}, {"frames": frames, "fps": fps})
-        return False
-    error = np.abs(pts * rate - np.arange(frames))
-    worst = int(error.argmax())
-    ok = bool(error[worst] <= .1 + 1e-9)
-    check("video_timing", ok, {"frame": worst, "errorFrames": round(float(error[worst]), 5)},
+        return None
+    if clock.packets != frames or abs(clock.rate-fps) > .01:
+        check("video_timing", False, {"packets": clock.packets, "fps": clock.rate}, {"frames": frames, "fps": fps})
+        return None
+    check("video_timing", clock.continuous,
+          {"frame": clock.worst_frame, "errorFrames": round(clock.error_frames, 5)},
           "within 0.1 frame of constant cadence from time zero")
-    return ok
+    return clock.rate if clock.continuous else None
 
 
 def _video(path, wants):
@@ -2452,8 +2437,12 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         report["gridFrames"] = measurements["gridFrames"]
     if "fullFrame" in measurements:
         report["fullFrame"] = measurements["fullFrame"]
+    measured_rate = _video_timing(path, frames, fps, check)
+    # The decoder's display rate is rounded. Preserve the rational stream rate
+    # when converting audio sample boundaries and requested event times.
+    fps = report["fps"] = measured_rate or fps
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
-    if not _video_timing(path, frames, fps, check):
+    if measured_rate is None:
         return finish()
     if wants.get("skyline") or wants.get("mountain_range"):
         key = "skyline" if wants.get("skyline") else "mountain_range"

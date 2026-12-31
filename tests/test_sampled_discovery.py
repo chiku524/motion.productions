@@ -73,6 +73,39 @@ def test_unified_growth_sees_second_window(clip, tmp_path, monkeypatch):
     assert any(row["key"].startswith("s2.") for row in rows["static_sound"])
 
 
+@pytest.mark.parametrize("limit", [None, 7])
+def test_irregular_video_cannot_supply_sampled_evidence(tmp_path, limit):
+    path = tmp_path / "irregular.mp4"
+    # Frame eight is skipped at stride three. Validate its time before sampling.
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+                    "-i", "color=blue:s=128x80:r=24:d=2", "-vf",
+                    r"settb=1/120000,setpts=PTS+0.4*eq(N\,8)/(FR*TB)", "-enc_time_base:v", "1:120000",
+                    "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", "0", str(path)], check=True)
+    with pytest.raises(ValueError, match="Irregular video timing"):
+        read_video_once(path, sample_every=3, max_frames=limit)
+
+
+@pytest.mark.parametrize("limit", [None, 7])
+def test_fractional_clock_for_b_frames_and_sound(tmp_path, limit):
+    from src.analysis.verification import verify_output
+
+    path = tmp_path / "fractional.mp4"
+    samples = np.random.default_rng(17).integers(-6000, 6000, 90000, dtype="<i2")
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+                    "-i", "color=blue:s=128x80:r=24000/1001:d=2", "-f", "s16le", "-ar", "44100",
+                    "-ac", "1", "-i", "-", "-c:v", "libx264", "-bf", "3", "-c:a", "alac", str(path)],
+                   input=samples.tobytes(), check=True)
+    frames, fps, _, _, audio = read_video_once(path, max_frames=limit, sample_every=3)
+    report = verify_output(path, "A solid blue frame.", 2)
+    assert report["status"] == "pass", report
+    assert fps == report["fps"] == 24000/1001
+    assert len(frames) == len(audio) == (limit or 16)
+    for i, segment in enumerate(audio):
+        start, end = [round(frame * 44100 * 1001 / 24000) for frame in (3*i, 3*i+1)]
+        expected = np.sqrt(np.mean(samples[start:end].astype(float)**2))/32768
+        assert segment["amplitude"] == pytest.approx(expected, abs=1e-12)
+
+
 def test_invalid_stride(clip):
     with pytest.raises(ValueError, match="sample_every"):
         read_video_once(clip, sample_every=0)

@@ -16,6 +16,8 @@ This check targets the project's H.264 MP4 format with one packet per frame. Var
 
 We tested two-second solid blue clips with silent audio at 12, 24, 30, 60 and 30000/1001 fps. Three edits gradually advanced or delayed frames, reaching offsets of −1.4, +1.4 or +0.4 frames at frame eight and returning to the original clock by frame 16. Earlier checks passed 10 of these 15 edits. All 15 now fail timing despite retaining the expected frame count. All five controls passed. A separate sweep with B-frames enabled passed at all 49 integer rates from 12 to 60 fps and at 24000/1001, 30000/1001 and 60000/1001 fps. Uniform timestamps alone cannot detect a repeated image or prove that the requested event occurred.
 
+After a successful timing check, the report and event scoring use the stream's average rate calculated from its numerator and denominator. For example, 24000/1001 fps appears as approximately 23.976024. Using 23.98 to slice the PCM instead would shift some sound cell measurements. [Synchronized discovery](DISCOVERY_FEEDBACK.md#validating-the-source-video-clock) uses the same rate.
+
 ## Audio presentation timing
 
 Before scoring sound, the verifier uses ffprobe to read decoded audio blocks from the first audio stream. Starting at the first block's presentation time, it adds each block's sample count at the source rate. Every subsequent block must begin within one sample of the accumulated time. The `audio_timing` check gives the zero-based block index with the largest error, the deviation in samples and the source rate. Missing timestamps leave timing unsupported. A discontinuity stops sound scoring because a PCM array indexed by sample count can hide gaps or overlaps.

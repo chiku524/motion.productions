@@ -159,6 +159,14 @@ The extractor sets window boundaries in source frames before selecting samples. 
 
 We encoded two-second H.264/ALAC clips at 24, 25 and 30 fps with silence for the first second and an 860 Hz tone for the second. With strides two, three and five the previous extractor missed the tone in all nine runs. After correction, 164 of 164 retained images had the same frame index, timestamp and sound cell as the full-rate reference. All nine runs produced two one-second windows with the expected change in sound presence. In an isolated 25 fps run at stride three the unified growth path recorded four distinct sound cells locally. These counts depend on the signal and sampling positions.
 
+### Validating the source video clock
+
+For MP4, M4V and MOV, synchronized extraction checks the first video stream's [presentation times](OUTPUT_VERIFICATION.md#video-presentation-timing) against the source rate. The decoder preserves every frame. The check includes frames skipped by the sample stride. If timestamps are missing or inconsistent, unified growth skips the clip before associating colors, sound cells and window labels. Other containers and the separate visual reference reader retain their existing timing behavior.
+
+A frame cap limits the check to the decoded prefix. The probe reads up to 16 additional packets to account for H.264 frame reordering before sorting and selecting that prefix. A clean prefix cannot establish timing for the rest of a clip. The check assumes one video packet per frame and uses the stream's overall average rate.
+
+At stride three, the previous reader accepted all 15 timing edits in the presentation test and even returned an extra sampled image for five delayed clips. The updated reader rejected all 15 edits and accepted the five controls. We also decoded ten-second H.264/ALAC clips at 24000/1001, 30000/1001 and 60000/1001 fps. All 380 sampled audio amplitudes matched direct RMS measurements at the source frame boundaries. Using rates rounded to two decimals reproduced only 177 of them. These comparisons used the same decoded samples and a tolerance of 1e-12.
+
 ### Silent frames
 
 [Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples on each decoded channel and marks ineligible frames so rounded features cannot reconstruct a key.
