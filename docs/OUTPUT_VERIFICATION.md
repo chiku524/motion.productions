@@ -467,6 +467,14 @@ The two-second example matched 48 of 48 frames at 1280×720 and 45 of 48 at 320�
 
 At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression left isolated red pixels just outside the mirror rim. The verifier now removes disconnected pixels when one component contains at least 95% of the remaining subject pixels. The red cube fixture went from 46 to 48 tracked frames out of 48.
 
+## Following order and spacing
+
+For [horizontal following](COMPOSITION.md#following-a-subject) the verifier tracks the requested hue and shape of each subject in every frame. It needs at least six frames. When direction is unspecified it infers direction from the leader’s net travel. Each subject must move at least 10% of frame width in that direction and pass the backward drift and jump checks. Both tracks must fit in a vertical range of 5% of frame height.
+
+The follower must stay behind the leader by more than half the sum of their measured widths. Center spacing may vary by up to 3.5% of frame width across the clip. An explicit spacing must hold within 2.5% of frame width in every frame. The report lists measured travel, minimum signed distance and the range of center spacing.
+
+We decoded 72 two-second 320×192 clips across both renderers, four shape combinations, three spacings (16%, 30% and 50%) and 12, 24 and 60 fps. All passed and all failed after changing the requested spacing to 22%. In a 1280×720 studio render at 24 fps, a Bright Ember ball followed a Deep Ocean Blue cube leftward with measured spacing of 29.89% to 30.15% against a target of 30%. These tests cover a straight horizontal path and two distinguishable subjects.
+
 ## Depth order during a pass
 
 For a pass behind or in front, require both shapes at the endpoints, the moving subject on opposite sides of the target, and a close approach on each side. At the deepest overlap the foreground subject must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must lose over 62% of its area with partial cover on both sides of the minimum. A cut that removes the rear subject abruptly fails this test.

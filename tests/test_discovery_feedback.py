@@ -682,6 +682,8 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball moves right while a blue ball moves left.", "direction_1", "tracks"),
     ("A red cube moves down, then a blue ball moves up.", "direction_2", "tracks"),
     ("A red cube moves right while a blue ball moves left.", "two_subjects", "tracks"),
+    ("A red ball follows a blue cube to the left with centers 30% apart.", "follow_spacing", "following"),
+    ("A red ball follows a blue ball.", "follow_order", "following"),
     ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
     ("A red ball passes behind a blue cube at 1.25s.", "crossing_timing", "crossing"),
     ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),
@@ -701,6 +703,8 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
         assert fields["boxes"] == ["red cube" in prompt, "blue cube" in prompt]
         assert feedback._probe_prompt(fields).count("box") == prompt.count("cube")
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    if reason == "follow_spacing":
+        assert fields["heading"] == "left" and fields["separation"] == .30
     if reason == "crossing_timing":
         assert fields["crossingFrame"] == 15
     if reason == "contact_timing":

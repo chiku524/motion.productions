@@ -424,11 +424,26 @@ def compose(plan, motion_prompt=None):
                     actor.x = .85 if actor.x < partner.x else .15
                     _put(layer, end, actor.x, actor.y)
                 elif relation.startswith("follow"):
+                    tail = prompt[other[1]:entries[index+2][0] if index+2 < len(entries) else right]
+                    heading = re.match(r"\s+(?:to (?:the )?)?(left|right)\b", tail, re.I)
+                    spacing = re.search(r"\bwith cent(?:er|re)s\s+(-?\d+(?:\.\d+)?)\s*% apart\b", tail, re.I)
+                    gap = float(spacing[1])/100 if spacing else .22
+                    if not .16 <= gap <= .50:
+                        plan.warnings.append("Following centers must be 16% to 50% of frame width apart.")
+                        return False
+                    if start and (heading or spacing):
+                        plan.warnings.append("Directed following must start in the opening beat.")
+                        return False
+                    leftward = bool(heading and heading[1].lower() == "left")
+                    travel = (gap-.74) if leftward else (.74-gap)
                     if not start:
-                        actor.x, partner.x = .12, .34
+                        actor.x = .88 if leftward else .12
+                        partner.x = actor.x + (-gap if leftward else gap)
+                        actor.y = partner.y
+                        action.update(direction="left" if leftward else "right", separation=gap)
                     for obj in (actor, partner):
                         _put(layers[obj.key], start, obj.x, obj.y)
-                        obj.x = min(.9, obj.x + .52)
+                        obj.x = min(.9, obj.x + travel)
                         _put(layers[obj.key], end, obj.x, obj.y)
                 else:
                     # Equal masses, restitution 1. Transfer the incoming velocity

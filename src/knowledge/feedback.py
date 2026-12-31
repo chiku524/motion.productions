@@ -60,6 +60,7 @@ _GROUP_CHECKS = {
     "orbit": {"two_subjects", "orbit_center", "orbit_radius", "orbit_turns", "orbit_direction"},
     "tracks": {"two_subjects", "direction_1", "direction_2", "motion_timing"},
     "paths": {"two_subjects", "waypoints_1", "waypoints_2"},
+    "following": {"two_subjects", "follow_motion", "follow_order", "follow_spacing"},
     "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
 }
@@ -165,6 +166,13 @@ def _group_target(wants, failed, duration):
             fields["frame"] = round(frame)
     elif kind in ("orbit", "mirror_orbit"):
         fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
+    elif kind == "following":
+        if wants.get("heading"):
+            fields["heading"] = wants["heading"]
+        if "separation" in wants:
+            if not .16 <= wants["separation"] <= .50:
+                return None
+            fields["separation"] = round(wants["separation"], 6)
     elif kind == "crossing":
         fields["front"] = wants["front"]
         if "crossing_time" in wants:
@@ -711,6 +719,10 @@ def _probe_prompt(fields):
             scene = "city" if fields["landscape"] == "skyline" else "mountain"
             prompt += f" in a {scene} setting. Camera pans {fields['pan']}"
         return prompt + "."
+    if kind == "following":
+        direction = f" to the {fields['heading']}" if "heading" in fields else ""
+        spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
+        return f"A {first} {left} follows a {second} {right}{direction}{spacing}."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
@@ -793,6 +805,13 @@ def _probe_hit(fields, result):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
+    if kind == "following":
+        if "heading" in fields and checks.get("follow_motion", {}).get("expected") != fields["heading"]:
+            return False
+        if "separation" in fields:
+            expected = checks.get("follow_spacing", {}).get("expected")
+            if not isinstance(expected, (float, int)) or round(expected, 6) != fields["separation"]:
+                return False
     if kind == "crossing" and "crossingFrame" in fields:
         if (result.get("fps") != 24 or result.get("frames") != 48
                 or checks.get("crossing_timing", {}).get("expected") != fields["crossingFrame"]):

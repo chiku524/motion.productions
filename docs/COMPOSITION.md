@@ -129,6 +129,12 @@ Each point is a location the subject reaches. The first turn is at 0.65 seconds 
 
 The planner calculates a continuous velocity at each turn using the surrounding distances and durations. It records two cubic Bézier controls on each outgoing curved segment. Both rendering engines sample these controls at the current frame time. A second actor can follow a separate straight or curved route. Use “moves from” for straight segments. These are prescribed screen positions and do not simulate forces or collision avoidance.
 
+## Following a subject
+
+> A Bright Ember ball follows a Deep Ocean Blue cube to the left with centers 30% apart. Fixed camera.
+
+Use two distinct color bindings or try red and blue. The first subject trails the second on a horizontal line. Direction defaults to right and center spacing defaults to 22% of frame width. Set spacing between 16% and 50% in the opening action. Both subjects travel the same distance, which decreases as the requested spacing grows to keep them in frame. The spacing is measured between centers, including the widths of the two half-shapes. Both renderers support balls and boxes. [Decoded checks](OUTPUT_VERIFICATION.md#following-order-and-spacing) measure the visible motion. Following a curved path or changing the spacing mid-shot remains outside this instruction.
+
 ## Timed crossings
 
 > A red ball passes behind a blue cube at 0.75 seconds. Fixed camera.

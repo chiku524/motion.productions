@@ -86,6 +86,58 @@ def test_invalid_crossing_times(config, time):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("direction,gap", [("left", 30), ("right", 16)])
+def test_following_roles_and_gap(config, tmp_path, engine, direction, gap):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = f"A red ball follows a blue cube to the {direction} with centers {gap}% apart. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.spec.instance["actions"][0]["separation"] == gap/100
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "follow.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["follow_motion"]["expected"] == direction
+    opposite = "left" if direction == "right" else "right"
+    for edit, key in [
+        (prompt.replace(direction, opposite), "follow_motion"),
+        (prompt.replace(f"{gap}%", "22%"), "follow_spacing"),
+        (prompt.replace("red ball follows a blue cube", "blue cube follows a red ball"), "follow_order"),
+    ]:
+        assert verify_output(path, edit, 2)["checks"][key]["status"] == "fail"
+
+
+@pytest.mark.parametrize("gap", [0, 15, 51])
+def test_following_spacing_bounds(config, gap):
+    prompt = f"A blue cube follows a red ball with centres {gap}% apart."
+    assert any("centers" in w for w in compile_scene_plan(prompt, 2, config=config).warnings)
+
+
+def test_following_rejects_midpoint_jump_and_spacing_drift():
+    from src.analysis.verification import _following
+
+    def check_tracks(first, second):
+        checks = {}
+
+        def record(key, ok, *args):
+            checks[key] = ok
+
+        def point(x):
+            return (x, .5, (0, 0, 32, 32))
+
+        paired = [([point(a), point(b)], 320) for a, b in zip(first, second)]
+        _following(paired, 48, {"heading": None}, record)
+        return checks
+
+    follower = np.linspace(.12, .64, 48)
+    assert all(check_tracks(follower, follower+.22).values())
+    drift = .06*np.sin(np.linspace(0, np.pi, 48))
+    assert not check_tracks(follower, follower+.22+drift)["follow_spacing"]
+    jump = np.repeat([.12, .64], 24)
+    assert not check_tracks(jump, jump+.22)["follow_motion"]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("relation,inverse", [("behind", "in front of"), ("in front of", "behind")])
 def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
     prompt = f"A red ball passes {relation} a blue ball."
