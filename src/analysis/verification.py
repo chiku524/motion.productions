@@ -1954,7 +1954,17 @@ def _tonal(power):
     return power.size >= 2 and power.any() and np.partition(power, -2)[-2:].sum() >= .6 * power.sum()
 
 
-def _competing_tone(chunk, frequencies, intervals, *, local=None, narrow=False):
+def _local_pair(samples, refined, strongest):
+    """Fit two sinusoids jointly so a single off-bin carrier cannot support both."""
+    phase = (2*np.pi/RATE)*np.arange(samples.size)[:, None]*refined
+    design = np.column_stack((np.sin(phase), np.cos(phase)))
+    coefficients = np.linalg.lstsq(design, samples, rcond=None)[0].reshape(2, 2)
+    # Convert squared amplitudes to the same units as raw FFT power.
+    powers = np.sum(coefficients**2, axis=0)*(samples.size/2)**2
+    return bool(np.all(powers >= .08*max(strongest, powers.max())))
+
+
+def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
     """Detect separated spectral peaks inside a single requested tone interval."""
     power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
     # Find peaks before splitting into intervals. A neighboring carrier's
@@ -1974,9 +1984,11 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, narrow=False):
                 return True
         else:
             # Two frames resolve peaks two to three local bins apart.
-            # Four frames resolve peaks one to two local bins apart.
+            # Four frames also resolve peaks one bin apart and recover
+            # peaks split between two bins of the two-frame spectrum.
             local_hz, local_power = local
-            other = region[(separation >= 4) & (separation < (8 if narrow else 6))]
+            four_frames = current is not None
+            other = region[(separation >= 4) & (separation < (12 if four_frames else 6))]
             for peak in other[power[other] >= .12*power[main]]:
                 # A peak in a two-frame FFT can sit halfway between
                 # single-frame bins. Estimate its sub-bin position from
@@ -1991,14 +2003,21 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, narrow=False):
                 inside = (local_hz >= low) & (local_hz < high)
                 if np.any(indices >= local_hz.size) or not inside[indices].all():
                     continue
-                if narrow:
+                if four_frames:
                     # A changing amplitude envelope produces sidebands on
                     # both sides of a carrier. Require an asymmetric peak.
                     mirror = 2*main-peak
                     if not 0 <= mirror < len(power) or power[peak] <= 2*power[mirror]:
                         continue
                 strongest = local_power[inside].max()
-                if strongest and np.all(local_power[indices] >= .08*strongest):
+                if not strongest:
+                    continue
+                # Near a half-bin boundary the evidence can be divided
+                # between neighbors. Recheck only the current frame.
+                if four_frames and np.max(abs(refined/local_hz[1]-indices)) >= .35:
+                    if np.all((refined >= low) & (refined < high)) and _local_pair(current, refined, strongest):
+                        return True
+                elif np.all(local_power[indices] >= .08*strongest):
                     return True
     return False
 
@@ -2050,7 +2069,8 @@ def _mono_layers(path, samples, fps, frames, cells, check):
             span = samples[round(start*RATE/fps):round((start+4)*RATE/fps)]
             if span.size > 3*chunk.size:
                 hz = np.fft.rfftfreq(span.size, 1/RATE)
-                isolated_tones[i] = not _competing_tone(span, hz, balanced, local=(frequencies, power), narrow=True)
+                isolated_tones[i] = not _competing_tone(
+                    span, hz, balanced, local=(frequencies, power), current=chunk)
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
             band_power = power[selected]

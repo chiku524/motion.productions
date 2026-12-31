@@ -500,6 +500,23 @@ def test_half_bin_tone_maps_to_the_nearer_local_peak(offset):
         assert _competing_tone(mixed, hz, [(800, 1323)], local=local) is expected
 
 
+@pytest.mark.parametrize("offset", [1.5, -1.5, 2.5, -2.5])
+def test_split_peak_requires_two_local_tones(offset):
+    from src.analysis.verification import _competing_tone
+
+    size = 735
+    t = np.arange(4*size) / size
+    hz = np.fft.rfftfreq(t.size, 1/44100)
+    local_hz = np.fft.rfftfreq(size, 1/44100)
+    main = np.sin(2*np.pi*18*t)
+    extra = .38*np.sin(2*np.pi*(18+offset)*t)
+    mixed = main + extra
+    for signal, expected in [(main, False), (extra, False), (mixed, True), (main + .4*extra, False)]:
+        current = signal[:size]
+        local = local_hz, np.abs(np.fft.rfft(current))**2
+        assert _competing_tone(mixed, hz, [(800, 1323)], local=local, current=current) is expected
+
+
 def test_adjacent_tone_needs_asymmetry_and_local_support():
     from src.analysis.verification import _competing_tone
 
@@ -513,11 +530,13 @@ def test_adjacent_tone_needs_asymmetry_and_local_support():
     for span, current, expected in [(mixed, mixed, True), (mixed, main, False), (mixed, upper, False),
                                     (mixed + lower, mixed + lower, False)]:
         local = local_hz, np.abs(np.fft.rfft(current[:735]))**2
-        assert _competing_tone(span, hz, [(800, 1323)], local=local, narrow=True) is expected
+        assert _competing_tone(span, hz, [(800, 1323)], local=local, current=current[:735]) is expected
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
-@pytest.mark.parametrize("fps,attack", [(12, 3), (17, 2), (21, 0), (29, 1), (48, 1), (60, 1), (48, 3), (60, 0)])
+@pytest.mark.parametrize("fps,attack", [
+    (12, 3), (17, 2), (21, 0), (29, 1), (34, 1), (39, 1), (48, 1), (53, 1), (60, 1), (48, 3), (60, 0),
+])
 def test_mono_adjacent_tone_and_clean_envelopes(config, tmp_path, fps, attack):
     from src.analysis.verification import verify_output
     from src.pipeline import generate_full_video
