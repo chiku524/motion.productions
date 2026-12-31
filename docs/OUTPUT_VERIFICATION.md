@@ -721,6 +721,14 @@ We tested two-second local H.264/AAC probes at every integer rate from 12 throug
 
 With the cells reversed, a 1.25-second switch and seed 16, 17 of 18 probes passed at 12, 15, 20, 24, 30, 42, 48, 50 and 60 fps. At 60 fps the stereo right-channel switch remained ambiguous from frames 72 to 75 against target 75. These results cover two cells and the local encoder. Other cell combinations, codecs and rates can behave differently.
 
+### Whole-cycle carriers for individual sound cells
+
+In a local baseline at 24, 48 and 60 fps, 22 of 39 two-second named tones passed after H.264/AAC encoding. All 17 misses failed the spectral flatness check. At 24 fps a randomly phased 696 Hz tone for `s2.08-3-0-1-1` passed all three calibration trials but matched only 20 of 48 delivered frames.
+
+For low-flatness cells, calibration now also tries a whole number of cycles per frame near the midpoint of the compatible pitch and zero-crossing ranges. For frames within the 2,048-sample analysis window it tries a smooth amplitude envelope with matching endpoint levels and a fixed phase offset. This reduces spectral leakage and avoids counting a sampled zero as two sign changes. Deterministic candidates take precedence over random phases and noise. The separate mono mix carrier restrictions, measurement bins and delivery thresholds stay unchanged.
+
+All 39 original cases passed on retest. An expanded run passed 195 of 195 decoded clips at 12, 24, 30, 48 and 60 fps. It used amplitude bins 8, 6 and 7 with seeds 8, 16 and 42 respectively. The 13 pitch/zero-crossing pairs were 0/0, 1/0, 2/0, 3/0, 3/1, 4/0, 4/1, 4/2, 5/1, 5/2, 6/2, 6/3 and 7/3. All used flatness bin 0 and attack bin 1. Four regression clips also compare the discovery extractor's measured matches against the verification report. These are local results for isolated tones. Other attack envelopes, noisy cells, simultaneous layers and desktop recovery still need separate measurement.
+
 ### Rapid stereo changes
 
 Above 30 fps the Python muxer now selects FFmpeg's fast AAC coder for generated registry stereo pairs and isolated channels at the existing 320 kbps target. The change leaves supplied audio files, mono encoding and the decoder's tolerances unchanged. In a 60 fps six-phase stereo swap the fourth phase improved from 10/20 joint matches to 20/20. In a twelve-phase handoff the highest inactive-channel sample magnitude outside the cut margins fell from 6 to 1 in 16-bit PCM. The fifth switch changed from an ambiguous range of 48–50 to exactly frame 50. Shifting the requested cut by three frames failed verification in both clips.

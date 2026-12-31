@@ -1,7 +1,10 @@
 """Sound v2: widened synth range, peak limiter, closed-loop cell synth (deterministic by seed)."""
 from __future__ import annotations
 
+import shutil
+
 import numpy as np
+import pytest
 
 from src.audio import sound as S
 from src.audio.features import measure_audio_frame
@@ -125,6 +128,30 @@ def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
     for i in range(24):
         m = measure_audio_frame(pcm[round(i * 44100 / 24):round((i + 1) * 44100 / 24)], 44100)
         assert K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"]) == key
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps,key", [
+    (24, "s2.08-3-0-1-1"), (30, "s2.08-6-0-1-2"), (48, "s2.08-6-0-1-3"), (60, "s2.08-7-0-1-3")])
+def test_whole_cycle_tones_survive_aac_and_discovery(tmp_path, fps, key):
+    from src.knowledge.extractor_per_instance import read_audio_segments_only
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config = {"generation_mode": "production", "feedback_probe": True,
+              "output": {"dir": str(tmp_path), "width": 160, "height": 96, "fps": fps},
+              "render": {"engine": "procedural"},
+              "registry_mappings": [dict(domain="sound", name="Silver Bell", key=key)]}
+    prompt = "A solid red frame. Sound named Silver Bell."
+    generator = ProceduralVideoGenerator(config=config)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, seed=8, output_path=tmp_path / "tone.mp4")
+    report = generator.last_verification
+    assert report["status"] == "pass", report
+    frames = read_audio_segments_only(path, fps=fps, duration_seconds=2)
+    assert len(frames) == 2*fps
+    matches = sum(K.measured_sound_key(frame) == key for frame in frames)
+    assert matches > fps
+    assert report["checks"]["sound_cell"]["observed"] == round(matches / len(frames), 3)
 
 
 def test_plan_cell_reports_expected_hit_rate_honestly():

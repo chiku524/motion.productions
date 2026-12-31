@@ -57,9 +57,12 @@ def render_frame(
         # extractor's analysis window, even for slow video rates.
         n = min(n, FFT_MAX)
     t = np.arange(n) / sr
-    if colour == "periodic":
+    if colour in ("periodic", "smooth"):
         # Whole cycles keep the carrier concentrated in its own octave.
-        tone = np.sin(2 * np.pi * round(freq * n / sr) * np.arange(n) / n)
+        # A fixed offset keeps exact zero samples from counting twice as
+        # sign changes when the carrier and frame length share factors.
+        offset = .37 if colour == "smooth" else 0.
+        tone = np.sin(2 * np.pi * round(freq * n / sr) * np.arange(n) / n + offset)
     elif colour == "gated":
         # Two smooth bursts keep the carrier dominant while reducing zero
         # crossings. A quiet fundamental keeps the gaps stable through AAC.
@@ -75,13 +78,18 @@ def render_frame(
     x = tone + noise_ratio * _noise(rng, n, colour, sr) if noise_ratio > 0 else tone
     # first-half vs second-half level share -> measured attack_ratio
     r = min(0.97, max(0.03, attack_ratio))
-    env = np.empty(n)
-    long_tone = colour == "periodic" and n > FFT_MAX
-    half = FFT_MAX // 2 if long_tone else max(1, n // 2)
-    env[:half] = r
-    env[half:] = 1.0 - r
-    k = FFT_MAX // 8 if long_tone else max(1, n // 64)
-    env = np.convolve(np.pad(env, (k, k), mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")[:n]
+    long_tone = colour in ("periodic", "smooth") and n > FFT_MAX
+    if colour == "smooth" and not long_tone:
+        # Match the mean level of each half with one smooth modulation cycle.
+        # Equal levels at both ends avoid high-frequency leakage at the join.
+        env = .5 + np.clip((r-.5)*np.pi/2, -.5, .5)*np.sin(2*np.pi*np.arange(n)/n)
+    else:
+        env = np.empty(n)
+        half = FFT_MAX // 2 if long_tone else max(1, n // 2)
+        env[:half] = r
+        env[half:] = 1.0 - r
+        k = FFT_MAX // 8 if long_tone else max(1, n // 64)
+        env = np.convolve(np.pad(env, (k, k), mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")[:n]
     if long_tone:
         # The extractor measures only the first window. Taper both ends
         # of that window to suppress leakage from fractional cycles.
@@ -136,10 +144,23 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
-    # Prefer a measured tonal match over one that depends on a lucky
-    # noise realization. Preserve original indices for seeded noise trials.
-    candidates = enumerate(_candidates(ordinal))
-    for i, cand in sorted(candidates, key=lambda item: item[1]["noise_ratio"] > 0):
+    options = _candidates(ordinal)
+    # A whole-cycle carrier limits leakage into adjacent FFT bins. Append it
+    # before sorting to preserve the seeded noise candidates' original indices.
+    carrier = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(ordinal))), sr, single=True)
+    if carrier is not None:
+        if sr/fps <= FFT_MAX:
+            options.append({"freq": carrier, "noise_ratio": 0., "colour": "smooth"})
+        options.append({"freq": carrier, "noise_ratio": 0., "colour": "periodic"})
+
+    # Prefer repeatable waveforms over three lucky random starting phases.
+    def priority(item):
+        candidate = item[1]
+        if candidate["noise_ratio"] > 0:
+            return 2
+        return 1 if candidate["colour"] == "white" else 0
+
+    for i, cand in sorted(enumerate(options), key=priority):
         hits = 0
         for trial in range(_TRIALS):
             n = max(256, round((trial + 1) * sr / fps) - round(trial * sr / fps))
@@ -163,15 +184,17 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     }
 
 
-def tonal_carrier(bins, sample_rate=44100):
+def tonal_carrier(bins, sample_rate=44100, *, single=False):
     """Midpoint of frequencies compatible with both the octave and a sine's crossing rate."""
     band, zcr = bins["band"], bins["zcr"]
-    if bins["flat"] or not bins["amp"] or not 2 <= band <= 6:
+    if bins["flat"] or not bins["amp"] or (not single and not 2 <= band <= 6):
         return None
     crossings = (0., *K.SOUND_V2_ZCR_EDGES, 1.)
-    low = max(K.SOUND_V2_BAND_EDGES[band-1], crossings[zcr] * sample_rate / 2)
-    high = min(K.SOUND_V2_BAND_EDGES[band], crossings[zcr+1] * sample_rate / 2)
-    return (low + high) / 2 if high - low >= 120 else None
+    edges = (0., *K.SOUND_V2_BAND_EDGES, 12800.)
+    low = max(edges[band], crossings[zcr] * sample_rate / 2)
+    high = min(edges[band+1], crossings[zcr+1] * sample_rate / 2)
+    # Mixes require extra separation. A single tone is measured before use.
+    return (low + high) / 2 if high - low >= (80 if single else 120) else None
 
 
 def synth_v2_cells(
