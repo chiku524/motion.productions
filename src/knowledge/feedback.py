@@ -35,7 +35,11 @@ def _run(operation, default=None):
                 updated INTEGER, outcome TEXT, PRIMARY KEY(role,target))""")
             db.execute("""CREATE TABLE IF NOT EXISTS followups (
                 role TEXT, target TEXT, brief TEXT, baseline TEXT, probe TEXT,
-                delivery TEXT, updated INTEGER)""")
+                delivery TEXT, updated INTEGER, recovery TEXT)""")
+            # Existing desktops have first-delivery results only. Leave
+            # those closed rows unclassified rather than inferring history.
+            if not any(row["name"] == "recovery" for row in db.execute("PRAGMA table_info(followups)")):
+                db.execute("ALTER TABLE followups ADD COLUMN recovery TEXT")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS pending_followup
                 ON followups(role,target,brief) WHERE delivery IS NULL""")
             now = int(time.time())
@@ -390,7 +394,7 @@ def _targets(prompt, plan, report):
 
 
 def capture(prompt, plan, report):
-    """Pair a probe with the next comparable production delivery, once per target."""
+    """Record the first comparable delivery and whether a pass holds for two more."""
     status = report.get("status")
     if not plan or status not in ("pass", "fail", "unsupported"):
         return
@@ -401,8 +405,16 @@ def capture(prompt, plan, report):
         if rate != 24:
             identity.append(float(rate))
         brief = _fingerprint(json.dumps(identity))
-        db.execute("""UPDATE followups SET delivery=?, updated=?
-            WHERE brief=? AND probe IS NOT NULL AND delivery IS NULL""", (status, now, brief))
+        # Advance existing streaks before opening new ones. Stop at the
+        # first non-pass so another probe cannot share an active streak.
+        db.execute("""UPDATE followups SET recovery=CASE
+                WHEN ? != 'pass' THEN ?
+                WHEN recovery='one' THEN 'two'
+                ELSE 'sustained' END, updated=?
+            WHERE brief=? AND recovery IN ('one','two')""", (status, status, now, brief))
+        db.execute("""UPDATE followups SET delivery=?, recovery=?, updated=?
+            WHERE brief=? AND probe IS NOT NULL AND delivery IS NULL""",
+                   (status, "one" if status == "pass" else None, now, brief))
         # A fresh delivery supersedes failures that never reached a probe.
         db.execute("DELETE FROM followups WHERE brief=? AND probe IS NULL", (brief,))
         if status == "pass":
@@ -468,6 +480,19 @@ def delivery_outcomes():
                COUNT(*) FILTER (WHERE delivery='fail') AS failed,
                COUNT(*) FILTER (WHERE delivery='unsupported') AS unsupported
         FROM followups WHERE probe IS NOT NULL
+        GROUP BY role, baseline, probe ORDER BY role, baseline, probe""")], [])
+
+
+def recovery_outcomes():
+    """Track three consecutive passes among cases whose first delivery passed."""
+    return _run(lambda db, _: [dict(row) for row in db.execute("""
+        SELECT role, baseline, probe, COUNT(*) AS total,
+               SUM(recovery='one') AS one_pass,
+               SUM(recovery='two') AS two_passes,
+               SUM(recovery='sustained') AS sustained,
+               SUM(recovery='fail') AS failed,
+               SUM(recovery='unsupported') AS unsupported
+        FROM followups WHERE recovery IS NOT NULL
         GROUP BY role, baseline, probe ORDER BY role, baseline, probe""")], [])
 
 
@@ -831,5 +856,10 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--outcomes", action="store_true", help="Summarize later production deliveries")
-    print(json.dumps(delivery_outcomes() if parser.parse_args().outcomes else priorities(), indent=2))
+    view = parser.add_mutually_exclusive_group()
+    view.add_argument("--outcomes", action="store_const", dest="summary", const=delivery_outcomes,
+                      help="Summarize first production deliveries after probes")
+    view.add_argument("--recovery", action="store_const", dest="summary", const=recovery_outcomes,
+                      help="Check whether a first pass held for two more deliveries")
+    parser.set_defaults(summary=priorities)
+    print(json.dumps(parser.parse_args().summary(), indent=2))

@@ -50,6 +50,50 @@ def test_followup_needs_a_probe_and_matching_delivery(monkeypatch):
     assert feedback.delivery_outcomes() == []
 
 
+@pytest.mark.parametrize("outcome", ["fail", "unsupported"])
+@pytest.mark.parametrize("prior", [1, 2])
+def test_recovery_stops_at_first_nonpass(monkeypatch, prior, outcome):
+    now = 10000000
+    monkeypatch.setattr(feedback.time, "time", lambda: now)
+    prompt = "A solid blue frame."
+    record(prompt, "solid_rgb")
+    feedback.finish("explorer", feedback.claim("explorer"), True)
+    assert not feedback.recovery_outcomes()
+    for _ in range(prior):
+        record(prompt, "solid_rgb", status="pass")
+    record(prompt, "solid_rgb", status="pass", engine="photoreal")
+    record(prompt, "solid_rgb", status="pass", duration=3)
+    record(prompt, "solid_rgb", status=outcome)
+    for _ in range(3):
+        record(prompt, "solid_rgb", status="pass")
+    row, = feedback.recovery_outcomes()
+    assert row["total"] == row["failed" if outcome == "fail" else "unsupported"] == 1
+    assert row["sustained"] == row["one_pass"] == row["two_passes"] == 0
+    assert feedback.delivery_outcomes()[0]["passed"] == 1
+    now += feedback.TTL + 1
+    assert not feedback.recovery_outcomes()
+
+
+def test_recovery_migrates_existing_desktop_without_backfilling(monkeypatch, tmp_path):
+    import sqlite3
+
+    root = tmp_path / "legacy"
+    root.mkdir()
+    monkeypatch.setenv("DISCOVERY_FEEDBACK_DIR", str(root))
+    with sqlite3.connect(root / "priorities.sqlite3") as db:
+        db.execute("""CREATE TABLE followups (role TEXT, target TEXT, brief TEXT, baseline TEXT,
+                      probe TEXT, delivery TEXT, updated INTEGER)""")
+        db.execute("INSERT INTO followups VALUES ('explorer','255','old','fail','hit','pass',?)",
+                   (int(feedback.time.time()),))
+    assert feedback.delivery_outcomes()[0]["passed"] == 1
+    assert not feedback.recovery_outcomes()
+    record("A solid blue frame.", "solid_rgb")
+    feedback.finish("explorer", feedback.claim("explorer"), True)
+    record("A solid blue frame.", "solid_rgb", status="pass")
+    assert feedback.delivery_outcomes()[0]["passed"] == 2
+    assert feedback.recovery_outcomes()[0]["total"] == 1
+
+
 def test_language_followups_are_private_and_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(feedback, "LIMIT", 2)
     for i in range(12):
@@ -60,7 +104,9 @@ def test_language_followups_are_private_and_bounded(tmp_path, monkeypatch):
     rows = feedback.delivery_outcomes()
     assert len(rows) == 1 and rows[0]["probe"] == "processed"
     assert rows[0]["unsupported"] == 1 and rows[0]["measured"] == feedback.LIMIT * 4 - 1
-    assert "private" not in json.dumps(rows)
+    recovery, = feedback.recovery_outcomes()
+    assert recovery["one_pass"] == feedback.LIMIT * 4 - 2
+    assert "private" not in json.dumps([rows, recovery])
     assert b"private scene" not in (tmp_path / "priorities" / "priorities.sqlite3").read_bytes()
 
 
@@ -88,9 +134,17 @@ def test_decoded_followup_after_color_survey(tmp_path, monkeypatch):
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
     generate_full_video(prompt, 1, generator=generator, config=config, output_path=tmp_path / "green.mp4")
     assert generator.last_verification["status"] == "pass"
-    assert feedback.delivery_outcomes() == [
+    first = feedback.delivery_outcomes()
+    assert first == [
         dict(role="explorer", baseline="fail", probe="hit", total=1,
              awaiting=0, measured=1, failed=0, passed=1, unsupported=0)]
+    assert feedback.recovery_outcomes()[0]["one_pass"] == 1
+    for seed, stage in [(44, "two_passes"), (45, "sustained")]:
+        generator.prepare(prompt, 1, seed=seed)
+        generate_full_video(prompt, 1, generator=generator, config=config, output_path=tmp_path / f"{seed}.mp4")
+        assert generator.last_verification["status"] == "pass"
+        assert feedback.recovery_outcomes()[0][stage] == 1
+    assert feedback.delivery_outcomes() == first
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
@@ -437,6 +491,8 @@ def test_audio_probe_preserves_delivery_rate_and_followup(monkeypatch, fps):
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
     feedback.capture(prompt, plan, {"status": "pass", "fps": fps, "checks": {}})
     assert feedback.delivery_outcomes()[0]["passed"] == 1
+    feedback.capture(prompt, plan, {"status": "pass", "fps": 24, "checks": {}})
+    assert feedback.recovery_outcomes()[0]["one_pass"] == 1
 
 
 def test_joint_audio_queue_keeps_rates_distinct_and_bounded():

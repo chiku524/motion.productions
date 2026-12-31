@@ -178,3 +178,27 @@ The summary groups observations by worker role, original whole-clip status (`fai
 * The SQLite table is created automatically and holds at most 1,024 cases. Cases expire after seven days without an update. The summary excludes fingerprints and targets. Keep the database private. No media or raw prompts are stored, no additional renders are scheduled, and no data is sent to D1.
 
 The offline integration test deliberately presented a decoded red MP4 against a green brief. A successful color survey left one case awaiting delivery. Only the subsequent decoded green MP4 recorded a production pass. This controlled test checks the accounting. Observed changes do not establish that a probe caused an improvement.
+
+### Repeated production deliveries
+
+Use this second view to check whether a first pass lasted for two more comparable deliveries.
+
+```powershell
+docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback --recovery
+```
+
+Each case enters this view only if its first delivery after a probe passed. The same brief, duration, engine and frame rate must match on every subsequent report. Each case appears in one column.
+
+| Column | Meaning |
+| --- | --- |
+| `one_pass` | Waiting for the second delivery |
+| `two_passes` | Waiting for the third delivery |
+| `sustained` | All three deliveries passed |
+| `failed` | The second or third delivery failed |
+| `unsupported` | Verification could not assess the second or third delivery |
+
+The first non-pass ends the observation. Later reports cannot change a completed result. For completed cases divide `sustained` by the sum of `sustained`, `failed` and `unsupported`. If the sum is zero, there is no estimate yet. Use `--outcomes` alongside this view to include initial misses. Both views count targets, and a repeat means another production report. Identical renders can recur.
+
+The desktop adds one nullable column to the existing local table on first use. Previously closed cases retain their original outcomes and have no repeat history. The same expiry and size limits apply. No extra rendering or remote telemetry is required.
+
+In a controlled local test we muted a named sound at 12, 24 and 60 fps, ran the balanced probe for each rate and decoded three further clips per rate. We muted the third 24 fps clip again. The initial view reported three passes. The repeat view reported two sustained cases and one failure. These figures validate the accounting and do not measure the desktop fleet.
