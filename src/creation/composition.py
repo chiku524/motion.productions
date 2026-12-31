@@ -410,6 +410,17 @@ def compose(plan, motion_prompt=None):
                     actor.y = partner.y
                     layer.z = 0 if "behind" in relation else 2
                     _put(layer, start, actor.x, actor.y)
+                    arrival = _ARRIVAL.match(prompt, other[1], right)
+                    if arrival:
+                        when = float(arrival[1])
+                        if not start < when < end:
+                            plan.warnings.append("Crossing time must be strictly inside the action interval.")
+                            return False
+                        _put(layer, when, partner.x, partner.y)
+                        action["crossing"] = when
+                    elif re.match(r"\s+at\s+[-.\d]", prompt[other[1]:right], re.I):
+                        plan.warnings.append("Specify crossing time in seconds, for example at 0.75s.")
+                        return False
                     actor.x = .85 if actor.x < partner.x else .15
                     _put(layer, end, actor.x, actor.y)
                 elif relation.startswith("follow"):

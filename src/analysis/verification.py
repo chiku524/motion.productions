@@ -341,7 +341,8 @@ def _requirements(prompt, bindings):
     link = rf",? which (?:then )?{strike}{impact_target}"
     collision = take(rf"{sphere} {strike}{impact_target}" + f"(?:{link})?"*4)
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
-    crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}")
+    crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}"
+                    r"(?: at (?P<when>\d+(?:\.\d+)?)\s*(?:s|seconds?))?")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
     orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
@@ -380,6 +381,8 @@ def _requirements(prompt, bindings):
             wants["crossing"] = colors
             wants["pair_boxes"] = _pair_boxes(crossing)
             wants["front"] = 1 if crossing["relation"] == "behind" else 0
+            if crossing["when"]:
+                wants["crossing_time"] = float(crossing["when"])
         else:
             unsupported.append("indistinct_subjects")
     elif collision:
@@ -1529,7 +1532,7 @@ def _video(path, wants):
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
 
 
-def _crossing(paired, front, check, boxes):
+def _crossing(paired, front, check, boxes, *, timed=False):
     """Check a horizontal pass by measuring the disappearance and return of the rear hue."""
     if len(paired) < 12:
         check("occlusion", None)
@@ -1568,6 +1571,26 @@ def _crossing(paired, front, check, boxes):
                                  "minimumFrontFraction": round(float(fraction[:, front].min()), 3),
                                  "partialBeforeAndAfter": bool(gradual)},
           f"rear loss above {required:.1%}, foreground above 65% at the crossing")
+    if not timed or not overlap:
+        return None
+    # A smaller mover can vanish for several frames. Estimate alignment
+    # from fully exposed motion on each side, independently of the prompt.
+    estimates = []
+    for side in (range(i), range(len(paired)-1, i, -1)):
+        points = []
+        for n in side:
+            mover = paired[n][0][0]
+            if not mover or rear[n] < .95:
+                break
+            points.append((n, mover[0]-stationary[0]))
+        if len(points) < 3:
+            return None
+        t, x = np.asarray(points).T
+        speed, offset = np.polyfit(t, x, 1)
+        if abs(speed) < 1e-6 or np.max(abs(x-(speed*t+offset))) > .015:
+            return None
+        estimates.append(round(float(-offset/speed), 2))
+    return estimates, rear, required
 
 
 def _beat_times(wants, duration):
@@ -2349,7 +2372,18 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("orbit"):
         _orbit(paired, frames, wants, check)
     if wants.get("crossing"):
-        _crossing(paired, wants["front"], check, wants["pair_boxes"])
+        timed = "crossing_time" in wants
+        evidence = _crossing(paired, wants["front"], check, wants["pair_boxes"], timed=timed)
+        if timed:
+            when = wants["crossing_time"]
+            target = when*fps if 0 < when < duration else None
+            if evidence is None or target is None or not 0 < round(target) < frames:
+                check("crossing_timing", None)
+            else:
+                estimates, rear, required = evidence
+                covered = any(1-rear[i] > required for i in range(frames) if abs(i-target) <= 1)
+                check("crossing_timing", covered and all(abs(i-target) <= 1 for i in estimates),
+                      {"alignmentFrames": estimates, "covered": covered}, round(target, 4))
     if wants.get("tracks"):
         _tracks(paired, frames, fps, duration, wants, check, drift, report)
     if wants.get("paths"):

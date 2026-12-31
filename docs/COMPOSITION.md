@@ -129,6 +129,12 @@ Each point is a location the subject reaches. The first turn is at 0.65 seconds 
 
 The planner calculates a continuous velocity at each turn using the surrounding distances and durations. It records two cubic Bézier controls on each outgoing curved segment. Both rendering engines sample these controls at the current frame time. A second actor can follow a separate straight or curved route. Use “moves from” for straight segments. These are prescribed screen positions and do not simulate forces or collision avoidance.
 
+## Timed crossings
+
+> A red ball passes behind a blue cube at 0.75 seconds. Fixed camera.
+
+The time specifies when the two centers align. The first subject moves horizontally and the second stays fixed. Set the depth order with “passes behind” or “passes in front of”. Both procedural and studio renders use the same keyframe. The mover travels at a constant speed on each side of the crossing, changing speed at alignment when the two intervals differ. Omitting the time keeps the original midpoint pass. Use an absolute time strictly inside the action and leave several visible frames on each side for [decoded verification](OUTPUT_VERIFICATION.md#timing-a-pass).
+
 ## Three-ball collisions
 
 > A red ball hits a green ball, which then hits a blue ball with impact sounds. Fixed camera.

@@ -60,6 +60,32 @@ def test_occlusion_order(config, rel, channel):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("action", ["ball passes behind a blue cube", "cube passes in front of a blue ball"])
+def test_timed_crossing_requires_measured_alignment(config, tmp_path, engine, action):
+    prompt = f"A red {action} at 0.75 seconds. Fixed camera."
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.spec.instance["actions"][0]["crossing"] == .75
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "timed.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    timing = report["checks"]["crossing_timing"]
+    assert timing["expected"] == 18
+    assert timing["observed"]["alignmentFrames"] == pytest.approx([18, 18], abs=1)
+    wrong = verify_output(path, prompt.replace("0.75 seconds", "1.25s"), 2)
+    assert wrong["checks"]["occlusion"]["status"] == "pass"
+    assert wrong["checks"]["crossing_timing"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("time", ["0s", "-1s", "2 seconds", "0.4 minutes"])
+def test_invalid_crossing_times(config, time):
+    plan = compile_scene_plan(f"A red ball passes behind a blue ball at {time}.", 2, config=config)
+    assert any("crossing time" in warning.lower() for warning in plan.warnings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("relation,inverse", [("behind", "in front of"), ("in front of", "behind")])
 def test_decoded_occlusion_order(config, tmp_path, relation, inverse):
     prompt = f"A red ball passes {relation} a blue ball."

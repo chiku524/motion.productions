@@ -120,6 +120,8 @@ def _group_target(wants, failed, duration):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
+    if kind == "crossing" and "crossing_time" in wants:
+        required = required | {"crossing_timing"}
     if kind == "collision" and "contact_times" in wants:
         required = required | {"contact_timing"}
     pan = wants.get("pan") if kind in ("tracks", "paths") else None
@@ -165,6 +167,14 @@ def _group_target(wants, failed, duration):
         fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
     elif kind == "crossing":
         fields["front"] = wants["front"]
+        if "crossing_time" in wants:
+            when = wants["crossing_time"]
+            if not 0 < when < duration:
+                return None
+            frame = round(48*(when/duration))
+            if not 8 <= frame <= 40:
+                return None
+            fields["crossingFrame"] = frame
     elif kind == "collision":
         fields["impact"] = bool(wants.get("impacts") or wants.get("quieter"))
         if "contact_times" in wants:
@@ -703,7 +713,8 @@ def _probe_prompt(fields):
         return prompt + "."
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
-        return f"A {first} {left} passes {relation} a {second} {right}."
+        time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
+        return f"A {first} {left} passes {relation} a {second} {right}{time}."
     raise ValueError("Unknown group probe")
 
 
@@ -782,6 +793,11 @@ def _probe_hit(fields, result):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
+    if kind == "crossing" and "crossingFrame" in fields:
+        if (result.get("fps") != 24 or result.get("frames") != 48
+                or checks.get("crossing_timing", {}).get("expected") != fields["crossingFrame"]):
+            return False
+        required = required | {"crossing_timing"}
     if kind == "collision" and "contacts" in fields:
         if (result.get("fps") != 24 or result.get("frames") != 48
                 or checks.get("contact_timing", {}).get("expected") != fields["contacts"]):

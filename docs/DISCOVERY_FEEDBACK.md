@@ -139,6 +139,10 @@ The balanced worker shares its existing slot between setting checks, single-subj
 
 The worker builds a new test from those parameters. For custom registry colors it saves the RGB hex value and builds a temporary local mapping. This keeps private aliases out of the backlog. Group probes omit camera placement, setting, unrelated text and detailed material parameters. A hit requires the relevant group checks to be present and passing in the decoded clip. A successful probe leaves the production outcome pending.
 
+### Timed crossing probes
+
+The balanced worker retains depth order, shape flags, colors and the relative crossing time. For a four-second request at 1.25 seconds it tests frame 15 of a two-second, 24 fps clip. The worker skips schedules leaving fewer than eight frames on either side. A hit requires the normal depth checks and a passing [timing measurement](OUTPUT_VERIFICATION.md#timing-a-pass) for the intended frame at that rate.
+
 ### Scheduled collision probes
 
 For two to six balls the balanced slot preserves requested contact times as frame numbers scaled to its 48-frame clip. Unspecified contacts stay null. A four-second request at 1 and 2.8 seconds becomes frames 12 and 34. The queue skips invalid schedules and gaps shorter than three frames per movement phase. A hit requires the 24 fps, 48-frame delivery to pass [contact timing](OUTPUT_VERIFICATION.md#requested-contact-times) against that same schedule as well as the usual collision checks.

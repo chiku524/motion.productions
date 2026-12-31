@@ -473,6 +473,14 @@ For a pass behind or in front, require both shapes at the endpoints, the moving 
 
 When a ball passes in front of a box, the corners can stay visible throughout. Use 80% of the ball’s average endpoint area as the required loss, clamped to 40–62% of the box’s endpoint area. In a 720p studio clip with a Bright Ember ball passing in front of a Deep Ocean Blue cube, the cube lost 56% of its area at frame 25 of 48. The ball retained at least 98.4%. Regression tests rescore mixed pairs with either shape changed or depth reversed across both renderers.
 
+### Timing a pass
+
+A small ball can be fully hidden behind a box for several frames. The first frame of maximum cover can therefore precede center alignment. For a [timed crossing](COMPOSITION.md#timed-crossings), the verifier fits horizontal position against frame number separately from each clip endpoint toward the overlap. It stops at a missing mover or when rear visibility drops below 95%. Each side needs three samples, nonzero speed and a maximum residual of 1.5% of frame width. A missing fit leaves timing unsupported.
+
+The `crossing_timing` check requires both fitted alignments within one frame of the requested time and sufficient rear cover within that same tolerance. The measurement uses the decoded stationary center and hue footprints. It cannot establish the exact path while the mover is hidden.
+
+In two-second 320×192 clips we tested both depth orders and both assignments of ball and cube across procedural and studio renders. Passes at 0.75 seconds covered 12, 24, 30 and 60 fps. Passes at 1.25 seconds covered 24 and 60 fps. All 48 passed and all 48 failed after exchanging the requested times. A 1280×720 studio clip at 24 fps with Bright Ember behind Deep Ocean Blue reached full cover at frame 17. The fitted alignments were 18.01 and 18.00 against frame 18.
+
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
 
 ## Mirror box pass
