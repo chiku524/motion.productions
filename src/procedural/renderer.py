@@ -1214,7 +1214,15 @@ def render_frame(
     When t_content is None, t is used for both (single-shot / short clips).
     """
     if getattr(spec, "creation_mode", None) == "solid":
-        return np.full((height, width, 3), spec.palette_colors[0], dtype=np.uint8)
+        color = spec.palette_colors[0]
+        edit = (spec.instance or {}).get("color_edit")
+        if edit and t >= edit["start"]:
+            if t >= edit["end"]:
+                color = spec.palette_colors[1]
+            else:
+                mix = (t-edit["start"]) / (edit["end"]-edit["start"])
+                color = np.rint(np.asarray(color)*(1-mix) + np.asarray(spec.palette_colors[1])*mix)
+        return np.full((height, width, 3), color, dtype=np.uint8)
     t_motion = float(t)
     t_abs = float(t if t_content is None else t_content)
     render_engine = (getattr(spec, "render_engine", None) or "procedural").lower()

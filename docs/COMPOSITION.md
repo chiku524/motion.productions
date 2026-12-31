@@ -2,6 +2,17 @@
 
 The production Python planner builds a shared timeline for two to six individually colored balls, circles, spheres, boxes, cubes, squares or blocks. Name each color immediately before its subject. A registry color ID and shape identify an unnamed actor across clauses. An unqualified later action can continue the most recent actor. The planner warns about ambiguous duplicates and unsupported timing.
 
+## Timed solid color edits
+
+Use a two-second clip for these examples.
+
+* `A solid red frame. Cut to solid blue at 0.75 seconds. No sound.`
+* `A solid Bright Ember frame. Dissolve to solid Deep Ocean Blue at 0.75 seconds over 0.5 seconds. Sound named Glass Chime.`
+
+The second example requires those three names in the registry. The first works with primitive colors. A cut switches on the first frame at or after the requested time. A dissolve interpolates the two RGB values linearly, beginning at the requested time. A named sound can continue across the edit. The preview lists both color bindings and the timed action.
+
+This initial edit control supports one transition between two uniform fields. It uses the ungraded procedural renderer even if the studio is selected. Leave at least one visible frame at each endpoint and three frame intervals for a dissolve. The two colors must differ by at least 32 levels on one channel. Editing between actor scenes remains open. See [delivery checks](OUTPUT_VERIFICATION.md#timed-color-edits).
+
 ## Referring to individual subjects
 
 Give each copy a unique name in double quotes after `named` or `called`. Declare it once and repeat the quoted name in later actions. Names start with an English letter and contain up to 32 letters, digits, underscores or hyphens. Matching ignores case. These names belong to the current scene. They do not create registry entries or on-screen text.

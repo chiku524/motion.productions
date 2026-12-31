@@ -168,8 +168,11 @@ class ProceduralVideoGenerator(VideoGenerator):
             if base_spec.creation_mode == "solid":
                 from .renderer import render_frame
 
-                frame = render_frame(base_spec, 0, width, height)
-                for _ in range(num_frames):
+                edit = (base_spec.instance or {}).get("color_edit")
+                frame = None
+                for i in range(num_frames):
+                    if edit or frame is None:
+                        frame = render_frame(base_spec, i / fps_val, width, height)
                     writer.append_data(frame)
                 return output_path
             for i in range(num_frames):

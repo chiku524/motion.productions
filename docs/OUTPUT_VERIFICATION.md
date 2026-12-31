@@ -26,6 +26,12 @@ An initial offset is allowed. The resampler preserves it for the duration, silen
 
 We tested 30 two-second H.264 clips with AAC and ALAC audio at 22.05, 44.1 and 48 kHz. Each combination had an unchanged control, a 25 ms initial offset, a 7 ms or 125 ms gap at one second and a gradual delay peaking at 30 ms. All 12 controls and initial offsets passed. All 18 internal edits failed timing. Duration alone previously caught only the six 125 ms gaps. At 44.1 kHz the 7 ms edit created a 308-sample discrepancy in both codecs. These trials used silent tracks. Separate regression tests apply the smaller gap and gradual delay to two audible impacts and verify that neither clip supplies [discovery evidence](DISCOVERY_FEEDBACK.md#matching-the-delivery-sample-rate).
 
+## Timed color edits
+
+For a [cut or dissolve](COMPOSITION.md#timed-solid-color-edits), the verifier independently reads the transition and times from the prompt. Registry values supply the two RGB endpoints. The `color_edit` check compares every decoded frame's mean RGB with the requested color at its presentation time. Each channel must be within eight levels. The `field_uniformity` check separately requires at least 99% of each frame's pixels to fall within eight levels of its rounded mean on all channels. A split red and blue frame substituted at the midpoint of a dissolve passed the mean check and failed uniformity.
+
+We rendered a red field changing to the local Deep Ocean Blue alias at 0.75 seconds, using both a cut and a half-second dissolve. All eight two-second H.264/AAC deliveries at 12, 24, 30 and 60 fps passed. The largest channel error was 3.361 levels. All eight failed when rescored for a 0.5-second start. At 24 fps, clips using two color aliases and a named sound also passed. Small timing differences that keep the same sampled colors within tolerance may go undetected.
+
 ## Registry alias checks
 
 The verifier resolves each explicit sound name against its complete cue, regardless of binding order. End the cue with a comma, semicolon, sentence punctuation or the end of the prompt. A single cue needs one matching sound.L1 binding with all five integer bins in range. Repeated cues may reuse a consistent mapping. A duplicate binding for a single cue yields `ambiguous_sound`. A missing or malformed cell leaves the cue unsupported. Words in that cue cannot supply a subject or color.

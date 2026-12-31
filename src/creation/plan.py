@@ -116,6 +116,10 @@ def _sound_sequence(prompt):
 
 _PAN = re.compile(r"\b(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)\b", re.I)
 _SIZE = re.compile(r"\b(diameter|width)\s+(?:of\s+)?(-?\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+)?frame width\b", re.I)
+_COLOR_EDIT = re.compile(
+    r"(?:a |an )?solid (.+?) frame[.,]\s*(cut|dissolve) to solid (.+?) at (\d+(?:\.\d+)?)\s*(?:s|seconds?)"
+    r"(?: over (\d+(?:\.\d+)?)\s*(?:s|seconds?))?[.,! ]*", re.I,
+)
 _FIXED = re.compile(
     r"\b(?:(?:keep (?:the )?|the )?camera (?:is |stays |remains )?(?:fixed|locked|static|stationary|still)"
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
@@ -334,6 +338,7 @@ def compile_scene_plan(
     knowledge = get_knowledge_for_creation(config)
     matches, warnings = [], []
     visual = prompt
+    edit = None
     motion_prompt = prompt
     if mode == "production":
         matches, warning = lookup_prompt(prompt, config, knowledge, linguistic)
@@ -356,6 +361,9 @@ def compile_scene_plan(
             motion_prompt = visual = motion_prompt[:start] + " " * (end - start) + motion_prompt[end:]
         for directive in (_FIXED, _SILENCE, _SOUND, _PAN):
             visual = directive.sub(" ", visual)
+        edit = _COLOR_EDIT.fullmatch(visual.strip())
+        if edit:
+            visual = motion_prompt = f"A solid {edit[1]} frame."
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
             from ..photoreal.studio import geometry_prompt
@@ -436,6 +444,33 @@ def compile_scene_plan(
         for binding in ([] if group else spec.instance.get("color_bindings", [])):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})
+        if edit:
+            from .builder import _directed_colors
+            from ..cinematography import ShotSpec
+
+            kind = edit[2].lower()
+            start, length = float(edit[4]), float(edit[5] or 0)
+            name = " ".join(edit[3].lower().split())
+            target = _directed_colors(knowledge).get(name)
+            if spec.creation_mode != "solid" or not target:
+                plan.warnings.append("A color edit requires two resolved colors.")
+            elif not (0 < start <= start + length < duration) or (
+                    kind == "cut" and edit[5] is not None or kind == "dissolve" and not length):
+                plan.warnings.append("Place the edit inside the clip and give a positive duration only for a dissolve.")
+            elif max(abs(a-b) for a, b in zip(spec.palette_colors[0], target["rgb"])) < 32:
+                plan.warnings.append("Choose colors at least 32 levels apart on one RGB channel.")
+            else:
+                action = {"verb": kind, "start": start, "end": start + length}
+                spec.instance["color_edit"] = action
+                spec.instance["actions"] = [action]
+                spec.palette_colors = [spec.palette_colors[0], target["rgb"]]
+                second = re.search(r"to solid (" + re.escape(edit[3]) + r") at \d", prompt, re.I)
+                plan.bindings.append({**target, "target": "second_frame",
+                                      "span": list(second.span(1)) if second else None})
+                plan.bindings.append({"domain": "transition", "key": kind, **action,
+                                      "source": "instruction", "locked": True})
+                plan.script = SceneScript([ShotSpec(duration_seconds=duration)])
+                spec.cut_times = spec.cut_transitions = None
         if fixed:
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
@@ -522,6 +557,8 @@ def compile_scene_plan(
                                           "locked": True, "span": list(size.span())})
         _direct_audio(plan)
         _language_bindings(plan)
+        if edit and spec.creation_mode == "solid":
+            spec.render_engine = "procedural"
         if spec.render_engine in ("photoreal", "realistic"):
             from ..photoreal.studio import prepare
             if not prepare(plan):

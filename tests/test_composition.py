@@ -19,6 +19,63 @@ def config(tmp_path):
             "render": {"engine": "procedural"}}
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("verb,span", [("Cut", ""), ("Dissolve", " over 0.5 seconds")])
+def test_timed_color_edit(config, tmp_path, verb, span):
+    config["registry_mappings"] = [
+        dict(domain="color", name="Deep Ocean Blue", key="sea", r=14, g=70, b=121),
+        dict(domain="color", name="Bright Ember", key="ember", r=240, g=48, b=18),
+        dict(domain="sound", name="Glass Chime", key="s2.08-4-0-1-0"),
+    ]
+    prompt = (f"A solid Bright Ember frame. {verb} to solid Deep Ocean Blue at 0.75 seconds{span}. "
+              "Sound named Glass Chime.")
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    assert not plan.warnings
+    assert plan.preview()["actions"][0]["verb"] == verb.lower()
+    colors = [b for b in plan.bindings if b["domain"] == "color"]
+    assert [prompt[slice(*b["span"])] for b in colors] == ["Bright Ember", "Deep Ocean Blue"]
+    path = generate_full_video(prompt, 2, generator=generator, config=config, output_path=tmp_path / "edit.mp4")
+    result = generator.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["sound_window"]["status"] == "pass"
+    alternate = prompt.replace("Dissolve", "Cut").replace(span, "") if span else (
+        prompt.replace("Cut", "Dissolve").replace("0.75 seconds", "0.75 seconds over 0.5 seconds"))
+    for wrong in [prompt.replace("0.75", "0.5"), prompt.replace("Deep Ocean Blue", "green"), alternate]:
+        checks = verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]
+        assert checks["color_edit"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("edit", ["Cut to solid red at 1s", "Cut to solid blue at 2s",
+                                  "Dissolve to solid green at 1s", "Cut to solid Unknown Shade at 1s"])
+def test_invalid_color_edit(config, edit):
+    plan = compile_scene_plan(f"A solid red frame. {edit}.", 2, config=config)
+    assert plan.warnings
+    assert not plan.spec.instance.get("color_edit")
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_color_edit_rejects_a_split_frame_with_matching_mean(tmp_path):
+    import subprocess
+    import imageio_ffmpeg
+
+    path = tmp_path / "split.mp4"
+    values = np.clip((np.arange(48)-12)/24, 0, 1)
+    frames = np.zeros((48, 96, 160, 3), dtype=np.uint8)
+    frames[..., 0] = np.rint(255*(1-values[:, None, None]))
+    frames[..., 2] = np.rint(255*values[:, None, None])
+    frames[24, :, :80] = (255, 0, 0)
+    frames[24, :, 80:] = (0, 0, 255)
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "160x96", "-r", "24", "-i", "-", "-f", "lavfi", "-i", "anullsrc=d=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)],
+                   input=frames.tobytes(), check=True)
+    prompt = "A solid red frame. Dissolve to solid blue at 0.5 seconds over 1 second."
+    checks = verify_output(path, prompt, 2)["checks"]
+    assert checks["color_edit"]["status"] == "pass"
+    assert checks["field_uniformity"]["status"] == "fail"
+
+
 def test_independent_identity_and_explicit_boundary(config):
     prompt = "A red ball moves right, then at 1.5 seconds a blue ball moves right."
     plan = compile_scene_plan(prompt, 3.5, config=config, seed=42)

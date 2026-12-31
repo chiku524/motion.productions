@@ -251,6 +251,21 @@ def _requirements(prompt, bindings):
     if take(r"(?:keep (?:the )?)?camera (?:is |stays |remains )?(?:still|locked|fixed|static|stationary)|"
             r"(?:fixed|locked|static|stationary) camera|no camera movement"):
         wants["camera"] = True
+    edit = re.fullmatch(
+        rf"(?:a |an )?solid ({palette}) frame[.,]\s*(cut|dissolve) to solid ({palette}) "
+        r"at (\d+(?:\.\d+)?)\s*(?:seconds?|s)(?: over (\d+(?:\.\d+)?)\s*(?:seconds?|s))?",
+        text.strip(" .,!"))
+    if edit:
+        before, after = terms[edit[1]], terms[edit[3]]
+        if (edit[2] == "cut") != (edit[5] is None) or (edit[5] and not float(edit[5])):
+            unsupported.append("edit_duration")
+        elif max(abs(a-b) for a, b in zip(before, after)) < 32:
+            unsupported.append("indistinct_colors")
+        else:
+            wants["color_edit"] = (before, after, float(edit[4]), float(edit[5] or 0))
+        if wants.pop("camera", False):
+            unsupported.append("camera_on_solid")
+        return wants, unsupported
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
     settings = {"rain": "rain", "snow": "snow", "space": "space", "outer space": "space", "starfield": "space"}
@@ -1455,6 +1470,15 @@ def _video(path, wants):
                 if not frames or not wants.get("camera"):
                     previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
+            if "color_edit" in wants:
+                # Store measured RGB only. Verify the schedule once the exact
+                # presentation rate is known, including repeated held frames.
+                if raw != last_raw:
+                    mean = native.mean(axis=(0, 1))
+                    fraction, _ = _field_metrics(native, None, np.rint(mean))
+                    coverage = min(coverage, fraction)
+                measurements.setdefault("field_colors", []).append(mean)
+                last_raw = raw
             if "fullFrame" in measurements:
                 # Identical frames preserve coverage and contribute zero change.
                 if raw != last_raw:
@@ -2468,6 +2492,19 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                   evidence + " in >= 60% of comparisons in each roughly one-second window")
         else:
             check(key, None)
+    if "color_edit" in wants:
+        before, after, start, length = wants["color_edit"]
+        times = np.arange(frames) / fps
+        if not 0 < start <= start+length <= times[-1] or (length and length*fps < 3):
+            check("color_edit", None, None, "visible endpoints and at least three dissolve intervals")
+        else:
+            mix = np.clip((times-start)/length, 0, 1) if length else (times >= start).astype(float)
+            expected = np.asarray(before) + mix[:, None]*(np.asarray(after)-before)
+            error = np.abs(np.asarray(measurements["field_colors"])-expected).max(axis=1)
+            check("color_edit", error.max() <= 8,
+                  {"worstFrame": int(error.argmax()), "maxError": round(float(error.max()), 3)},
+                  {"from": before, "to": after, "start": start, "duration": length})
+        check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
     if wants.get("solid"):
         check("solid_rgb", coverage >= .99 if "rgb" in wants else None,
               round(coverage, 4) if "rgb" in wants else None, wants.get("rgb"))
