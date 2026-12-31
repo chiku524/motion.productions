@@ -1,4 +1,4 @@
-﻿"""Evidence tiers: observed / verified / declared, and the extractor measurements behind them."""
+"""Evidence tiers: observed / verified / declared, and the extractor measurements behind them."""
 from __future__ import annotations
 
 import numpy as np
@@ -162,6 +162,27 @@ def test_seeding_is_declared_everywhere(cfg):
             seen += 1
             assert e["evidence_tier"] == "declared", (aspect, e["key"])
     assert seen > 50
+
+
+def test_declared_audio_profiles_keep_all_presence_variants(cfg):
+    from types import SimpleNamespace
+    from src.knowledge.origins import AUDIO_ORIGINS
+
+    legacy = {"role": "ambient", "mood": "calm", "tempo": "slow"}
+    G.ensure_dynamic_audio_semantic_in_registry({"audio_semantic": legacy}, config=cfg)
+    G.ensure_dynamic_primitives_seeded(cfg)
+    rows = _entries(cfg, "audio_semantic")
+    assert "ambient_calm_slow" in rows
+    profiles = [r for k, r in rows.items() if k.startswith("audio2:")]
+    assert len(profiles) == len({r["name"] for r in profiles}) == 300
+    assert all(r["evidence_tier"] == "declared" for r in profiles)
+    for presence in AUDIO_ORIGINS["presence"]:
+        spec = SimpleNamespace(audio_presence=presence, audio_mood="calm", audio_tempo="slow")
+        audio = G.derive_audio_semantic_from_spec(spec)
+        key = G._audio_semantic_key(audio)
+        assert rows[key]["presence"] == presence
+        assert rows[key]["name"].startswith("Calm Slow ")
+    assert G._audio_semantic_key(dict(legacy, presence="ambient")) == "audio2:ambient:calm:slow:ambient"
 
 
 def test_static_sound_tier_follows_the_source(cfg):

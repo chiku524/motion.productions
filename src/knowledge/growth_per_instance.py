@@ -11,6 +11,7 @@ import contextlib
 import contextvars
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from .evidence import DECLARED, OBSERVED, best_tier, entry_tier, window_tiers
 from .extractor_per_instance import (
@@ -137,7 +138,7 @@ def derive_audio_semantic_from_spec(spec: Any) -> dict[str, Any]:
     Recorded in DYNAMIC (audio_semantic) so spec-derived sound is non-pure / time-bound.
     """
     presence = getattr(spec, "audio_presence", None) or "ambient"
-    role = "music" if presence == "full" else ("sfx" if presence == "sfx" else "ambient")
+    role = "music" if presence in ("music", "full") else ("sfx" if presence == "sfx" else "ambient")
     mood = getattr(spec, "audio_mood", None) or "neutral"
     tempo = getattr(spec, "audio_tempo", None) or "medium"
     return {"role": role, "type": role, "mood": str(mood), "tempo": str(tempo), "presence": str(presence)}
@@ -314,9 +315,18 @@ def _audio_semantic_key(audio: dict[str, Any]) -> str:
     role = (audio.get("role") or audio.get("type") or "ambient").strip().lower()
     mood = (audio.get("mood") or "").strip().lower()
     tempo = (audio.get("tempo") or "").strip().lower()
-    if mood or tempo:
-        return f"{role}_{mood}_{tempo}".rstrip("_")
-    return role
+    presence = (audio.get("presence") or "").strip().lower()
+    if presence:
+        return "audio2:" + ":".join(quote(field, safe="") for field in (role, mood, tempo, presence))
+    return f"{role}_{mood}_{tempo}".rstrip("_")
+
+
+def _audio_profile_name(audio: dict[str, Any]) -> str:
+    """Give each declared combination a readable label using its own vocabulary."""
+    presence = audio["presence"].lower()
+    label = {"ambient": "Ambience", "silence": "Silence", "sfx": "Sound Effects",
+             "full": "Full Mix", "music": "Music"}.get(presence, presence.title())
+    return " ".join(part for part in (audio["mood"].title(), audio["tempo"].title(), label) if part)
 
 
 def _entries_keys(data: dict[str, Any]) -> set[str]:
@@ -952,7 +962,12 @@ def _ensure_dynamic_in_registry(
             out_novel.append(payload)
         return None
     names = {e.get("name", "") for e in data.get("entries", []) if e.get("name")}
-    name = generate_sensible_name(aspect, key, existing_names=names)
+    if aspect == "audio_semantic" and entry_payload.get("presence"):
+        name = _audio_profile_name(entry_payload)
+        if name in names:
+            name += " " + entry_payload["role"].title()
+    else:
+        name = generate_sensible_name(aspect, key, existing_names=names)
     entry = {"key": key, "name": name, "count": 1, "sources": [source_prompt[:80]] if source_prompt else ["primitive_seed"], "evidence_tier": tier, **entry_payload}
     data.setdefault("entries", []).append(entry)
     data["count"] = len(data["entries"])
@@ -1262,7 +1277,7 @@ def ensure_dynamic_audio_semantic_in_registry(
     registry_cache: dict[str, dict[str, Any]] | None = None,
     force_novel: bool = False,
 ) -> str | None:
-    """Add audio_semantic (role, mood, tempo) to dynamic registry if novel."""
+    """Record a distinct semantic profile for each role, mood, tempo and presence."""
     audio = window.get("audio_semantic", {})
     if not audio:
         return None
@@ -1283,7 +1298,8 @@ def ensure_dynamic_audio_semantic_in_registry(
     # Depth breakdown: what this non-pure blend consists of (per REGISTRY_FOUNDATION)
     depth_breakdown: dict[str, Any] = {"role": role, "mood": mood or "neutral", "tempo": tempo or "medium", "presence": presence or "ambient"}
     payload["depth_breakdown"] = depth_breakdown
-    api = {"key": key, "role": role, "mood": mood, "tempo": tempo, "depth_breakdown": depth_breakdown}
+    api = {"key": key, "role": role, "mood": mood, "tempo": tempo, "presence": presence,
+           "depth_breakdown": depth_breakdown}
     return _ensure_dynamic_in_registry("audio_semantic", key, payload, source_prompt=source_prompt, config=config, out_novel=out_novel, api_payload=api, registry_cache=registry_cache, force_novel=force_novel, window=window)
 
 

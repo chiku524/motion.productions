@@ -318,13 +318,16 @@ def _derive_audio_semantic_from_segments(
     end_i: int,
 ) -> dict[str, Any]:
     """Infer audio_semantic (role, mood, tempo) from per-frame audio segments in the window."""
-    segs = [audio_segments[i] for i in range(start_i, min(end_i, len(audio_segments))) if i < len(audio_segments) and audio_segments[i]]
-    if not segs:
+    segs = audio_segments[start_i:end_i]
+    if not segs or len(segs) != end_i - start_i or not all(segs):
         return {}
-    amps = [float(s.get("amplitude") or s.get("weight") or 0) for s in segs]
-    mean_amp = sum(amps) / len(amps) if amps else 0
+    # A downmix cancels opposite signals and attenuates isolated speakers.
+    # Use one RMS value per sampled instant, independent of channel count.
+    amps = [max((float(c.get("amplitude") or c.get("weight") or 0)
+                 for c in frame.get("v2_channels", (frame,))), default=0.) for frame in segs]
+    mean_amp = sum(amps) / len(amps)
     amp_std = (sum((a - mean_amp) ** 2 for a in amps) / len(amps)) ** 0.5 if len(amps) > 1 else 0
-    if mean_amp < 0.05:
+    if max(amps) <= 1 / 32768:
         role, presence = "ambient", "silence"
     elif mean_amp > 0.3:
         role, presence = "music", "full"

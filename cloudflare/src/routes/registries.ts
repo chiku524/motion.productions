@@ -2,6 +2,7 @@
  * Registries export, coverage, health, backfill API routes.
  */
 import type { Env } from "../env";
+import { audioProfile } from "../audioProfile";
 import {
   getDb,
   getPrimaryDb,
@@ -1149,6 +1150,7 @@ if (path === "/api/registries" && request.method === "GET") {
   const audioFromSemantic = learnedAudioSemanticRows.map((r) => ({
     name: r.name || r.role,
     key: r.profile_key || r.role,
+    ...audioProfile(r.profile_key, r.role),
     depth_pct: 0,
     depth_breakdown: {} as Record<string, number>,
   }));

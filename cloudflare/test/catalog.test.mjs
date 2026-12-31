@@ -2,6 +2,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHarness } from "./helpers/harness.mjs";
 
+test("audio profile presence survives discovery and both read paths", async t => {
+  const h = await createHarness();
+  t.after(() => h.dispose());
+  const rows = ["silence", "ambient"].map(presence => ({
+    key: "audio2:ambient:calm:slow:" + presence, name: "Calm Slow " + presence, role: "ambient"
+  }));
+  rows.push({ key: "ambient_calm_slow", name: "Legacy", role: "ambient" });
+  const write = await h.call("POST", "/api/knowledge/discoveries", { audio_semantic: rows });
+  assert.ok([200, 201].includes(write.status), JSON.stringify(write.data));
+  const creation = await h.call("GET", "/api/knowledge/for-creation?limit=20");
+  const registry = await h.call("GET", "/api/registries?section=dynamic");
+  for (const list of [creation.data.learned_audio_semantic, registry.data.dynamic.sound]) {
+    for (const row of rows) {
+      const match = list.find(r => r.key === row.key);
+      assert.equal(match.name, row.name);
+      if (row.name === "Legacy") assert.equal(match.presence, undefined);
+      else assert.deepEqual([match.mood, match.tempo, match.presence], ["calm", "slow", row.key.split(":").at(-1)]);
+    }
+  }
+});
+
 test("private registry pages retain all four keys and exclude discovery history", async t => {
   const h = await createHarness({ bindings: { MOTION_API_SECRET: "catalog-test" } });
   t.after(() => h.dispose());

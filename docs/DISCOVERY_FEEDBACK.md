@@ -167,6 +167,16 @@ A frame cap limits the check to the decoded prefix. The probe reads up to 16 add
 
 At stride three, the previous reader accepted all 15 timing edits in the presentation test and even returned an extra sampled image for five delayed clips. The updated reader rejected all 15 edits and accepted the five controls. We also decoded ten-second H.264/ALAC clips at 24000/1001, 30000/1001 and 60000/1001 fps. All 380 sampled audio amplitudes matched direct RMS measurements at the source frame boundaries. Using rates rounded to two decimals reproduced only 177 of them. These comparisons used the same decoded samples and a tolerance of 1e-12.
 
+### Sound presence in blended windows
+
+The semantic audio profile now distinguishes silence, ambience, music, sound effects and a full mix. Previously the key included only role, mood and tempo, so silence and ambience could share one entry. Music and full mixes could also collide. The primitive grid contains 300 distinct declared profiles across 20 moods, three tempos and five presence settings. Names such as **Calm Slow Ambience** and **Calm Slow Silence** describe the settings. These declared combinations do not count as verified discoveries.
+
+New profiles with an explicit presence use the key format `audio2:role:mood:tempo:presence` with each value lowercased and URL-escaped. The Worker reads these fields directly from the key for the creation and dynamic registry endpoints. Older rows retain their keys. The Worker leaves their ambiguous presence unspecified. Local primitive initialization adds the new profiles without rewriting existing rows. No D1 migration or remote reseed is required to read newly submitted profiles. Existing D1 rows remain unchanged.
+
+For each sampled frame the window classifier uses the strongest channel's RMS amplitude. This preserves a signal isolated to one speaker and prevents opposite polarities from cancelling. It estimates silence when every sampled RMS is at most one signed 16-bit unit, a full mix when the mean exceeds 0.3 of full scale, and ambience otherwise. An incomplete window with missing audio observations gets no profile. These are coarse estimates. They do not identify music or sound effects by ear, and brief quiet signals can be missed. The separate delivery silence check measures peaks across all samples.
+
+In 18 three-second clips we encoded silence, then a quiet 800 Hz tone, then the same tone at full test level. We used mono, opposite-polarity stereo and one active surround speaker, AAC and ALAC, and 24, 44.1 and 48 kHz. The original classifier labeled every quiet second silent and missed the loud second on all six opposite-polarity clips. The new classifier returned silence, ambience and full mix in order on all 18 clips. A local Worker test wrote and read both new presence variants and an older profile via both endpoints.
+
 ### Silent frames
 
 [Silent or incomplete audio frames](OUTPUT_VERIFICATION.md#silence-and-named-sound-evidence) cannot earn a sound cell observation, promotion or retry hit. The extractor measures signed 16-bit samples on each decoded channel and marks ineligible frames so rounded features cannot reconstruct a key.

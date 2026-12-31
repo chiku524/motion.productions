@@ -2,6 +2,7 @@
  * Knowledge discoveries, for-creation, colors, name reserve API routes.
  */
 import type { Env } from "../env";
+import { audioProfile } from "../audioProfile";
 import { getDb } from "../db";
 import { rowsWrittenOf } from "../d1Meta";
 import { json, err, corsHeaders } from "../http";
@@ -328,6 +329,7 @@ if (path === "/api/knowledge/for-creation" && request.method === "GET") {
     learned_audio_semantic = (asResult.results || []).map((r) => ({
       key: r.profile_key,
       role: r.role || "ambient",
+      ...audioProfile(r.profile_key, r.role),
       name: r.name || r.profile_key,
       count: r.count,
     }));

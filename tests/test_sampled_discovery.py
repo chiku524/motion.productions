@@ -106,6 +106,21 @@ def test_fractional_clock_for_b_frames_and_sound(tmp_path, limit):
         assert segment["amplitude"] == pytest.approx(expected, abs=1e-12)
 
 
+@pytest.mark.parametrize("layout", ["mono", "opposite", "surround"])
+def test_window_presence_follows_active_channel(tmp_path, layout):
+    path = tmp_path / "levels.mp4"
+    tone = np.rint(22000*np.sin(2*np.pi*800*np.arange(44100)/44100)).astype("<i2")
+    active = np.concatenate([tone*0, tone//100, tone])
+    channels = {"mono": [active], "opposite": [active, -active],
+                "surround": [active*0]*4 + [active, active*0]}[layout]
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi",
+                    "-i", "color=blue:s=128x80:r=24:d=3", "-f", "s16le", "-ar", "44100",
+                    "-ac", str(len(channels)), "-i", "-", "-c:v", "libx264", "-c:a", "alac", str(path)],
+                   input=np.column_stack(channels).tobytes(), check=True)
+    windows = list(extract_dynamic_per_window(path, sample_every=3))
+    assert [w["audio_semantic"]["presence"] for w in windows] == ["silence", "ambient", "full"]
+
+
 def test_invalid_stride(clip):
     with pytest.raises(ValueError, match="sample_every"):
         read_video_once(clip, sample_every=0)
