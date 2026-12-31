@@ -6,6 +6,7 @@ import logging
 import re
 import subprocess
 from collections import deque
+from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
 
@@ -822,29 +823,47 @@ def _crossed_bands(frame, x, y, box):
 
 
 def _diagonal_grid(frame, x, y, box, candidates=None):
-    """Test perpendicular grids at 45 degrees and both 2:1 orientations."""
-    for slope in (1, 2, -2):
-        point = _angled_bands(frame, x, y, box, slope, candidates)
+    """Test perpendicular grids at several inclinations and their mirrors."""
+    for a, slope in ((1, 1), (1, 2), (1, -2), (1, 3), (1, -3), (2, 3), (2, -3)):
+        point = _angled_bands(frame, x, y, box, a, slope, candidates)
         if point:
             return point
     return None
 
 
-def _angled_bands(frame, x, y, box, slope, candidates=None):
+@lru_cache(maxsize=32)
+def _line_lengths(span, steps, a, b):
+    """Count lattice points on a*u + b*v = i for coprime positive a,b."""
+    indices = np.arange(a*(span-1) + b*(steps-1) + 1)
+    # The span bounds v. Only one residue class gives integral u.
+    first = np.maximum(0, (indices-a*(span-1)-1)//b + 1)
+    last = np.minimum(steps-1, indices//b)
+    if a > 1:
+        first += (indices*pow(b, -1, a) - first) % a
+    lengths = np.maximum(0, 1 + (last-first)//a)
+    lengths.setflags(write=False)
+    return lengths
+
+
+def _angled_bands(frame, x, y, box, a, slope, candidates=None):
     h, w = frame.shape[:2]
     k = abs(slope)
     v = y if slope > 0 else h-1-y
     bands = []
-    for coords, span, steps in ((x+k*v, w, h), (k*x+h-1-v, h, w)):
-        # Count the integer solutions of u + k*v = i inside each frame
-        # without materializing two full-resolution coordinate maps.
-        n = span+k*(steps-1)
-        indices = np.arange(n)
-        first = np.maximum(0, (indices-span)//k + 1)
-        lengths = np.minimum(steps, indices//k + 1) - first
+    for coords, span, steps in ((a*x+k*v, w, h), (k*x+a*(h-1-v), h, w)):
+        lengths = _line_lengths(span, steps, a, k)
         reliable = lengths >= max(16, lengths.max()//4)
-        counts = np.bincount(coords, minlength=n)
+        if a > 1:
+            # Lengths can alternate at the cutoff. Drop isolated corner lines.
+            reliable[1:-1] &= reliable[:-2] | reliable[2:]
+        if not reliable.any():
+            return None
+        counts = np.bincount(coords, minlength=len(lengths))
         lines = reliable & (counts >= .8*lengths)
+        if k == 3:
+            # At these angles chroma subsampling can split a band near
+            # its edge. Bridge just one missing line between strong ones.
+            lines[1:-1] |= reliable[1:-1] & lines[:-2] & lines[2:]
         if not .06 < lines[reliable].mean() <= .25:
             return None
         edges = np.flatnonzero(np.diff(np.r_[False, lines, False]))
@@ -861,7 +880,7 @@ def _angled_bands(frame, x, y, box, slope, candidates=None):
     def exposed(margin):
         kernel = np.ones(2*margin+1, dtype=int)
         first, second = [valid & (np.convolve(lines, kernel, "same") == 0) for lines, valid in bands]
-        return first[xx+k*yy] & second[k*xx+h-1-yy]
+        return first[a*xx+k*yy] & second[k*xx+a*(h-1-yy)]
 
     visible = exposed(2*k+1)
     point = _visible_shape(visible, x, y, box)
@@ -878,6 +897,10 @@ def _angled_bands(frame, x, y, box, slope, candidates=None):
     # On 45-degree stripes, chroma bleed can overwhelm the fit. Retry
     # with stronger edge pixels, then exclude the nearest line as well.
     margins = ((1, .65), (1, .9), (2, .9)) if k == 1 else ((1, .9),)
+    if k == 3:
+        # On the 3:2 grid a single line of clearance can turn chroma
+        # spill into a false straight edge. Keep at least two lines clear.
+        margins = ((2 if a == 2 else 1, .9), (3, .9), (5, .9))
     provisional = []
     for margin, cutoff in margins:
         near = exposed(margin)

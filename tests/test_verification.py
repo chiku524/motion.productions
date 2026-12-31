@@ -67,9 +67,11 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
-            elif texture in ("tilt", "reverse_tilt"):
-                v = y if texture == "tilt" else 143-y
-                grid = ((x+2*v+grid_shift) % 112 < grid_width) | ((2*x-v+grid_shift) % 112 < grid_width)
+            elif texture in ("tilt", "reverse_tilt", "shallow", "reverse_shallow", "oblique", "reverse_oblique"):
+                v = 143-y if texture.startswith("reverse_") else y
+                a, b, period = {"tilt": (1, 2, 112), "shallow": (1, 3, 160),
+                                "oblique": (2, 3, 184)}[texture.removeprefix("reverse_")]
+                grid = ((a*x+b*v+grid_shift) % period < grid_width) | ((b*x-a*v+grid_shift) % period < grid_width)
                 frame[grid] = (12, 12, 225)
             elif texture in ("diamond", "vertical_diamond"):
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
@@ -89,7 +91,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
             radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
-                                       "diamond", "vertical_diamond", "tilt", "reverse_tilt") else 15
+                                       "diamond", "vertical_diamond", "tilt", "reverse_tilt", "shallow",
+                                       "reverse_shallow", "oblique", "reverse_oblique") else 15
             square = not box if i == swap_at else box
             mask = np.maximum(abs(dx), abs(dy)) < radius if square else dx**2 + dy**2 < radius**2
             if not (missing and i == 20):
@@ -630,6 +633,8 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
       for width, shift in [(12, 0), (14, 0), (12, 32)]],
     ("diamond", "right", 14, 20), ("vertical_diamond", "down", 14, 20),
     ("tilt", "right", 16, 0), ("reverse_tilt", "right", 16, 0),
+    ("shallow", "right", 22, 84), ("reverse_shallow", "right", 22, 36),
+    ("oblique", "right", 26, 72), ("reverse_oblique", "right", 26, 24),
 ])
 def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width, shift):
     path = encode(tmp_path / "diamond.mp4", texture=texture, box=box, grid_width=width, grid_shift=shift)
@@ -641,7 +646,8 @@ def test_diagonal_grid_preserves_shape(tmp_path, box, texture, direction, width,
 
 
 @pytest.mark.parametrize("missing,partner,expected", [(True, False, 47), (False, True, 0)])
-@pytest.mark.parametrize("texture,width", [("diamond", 12), ("tilt", 16), ("reverse_tilt", 16)])
+@pytest.mark.parametrize("texture,width", [("diamond", 12), ("tilt", 16), ("reverse_tilt", 16),
+                                           ("shallow", 22), ("oblique", 26)])
 def test_diagonal_grid_cannot_supply_a_missing_or_ambiguous_ball(tmp_path, missing, partner, expected, texture, width):
     path = encode(tmp_path / "missing.mp4", texture=texture, grid_width=width, missing=missing, partner=partner)
     result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
@@ -678,6 +684,26 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
         else:
             assert result["status"] == "pass", result
             assert 20 in result["gridFrames"]
+
+
+@pytest.mark.parametrize("a,b", [(1, 1), (1, 2), (1, 3), (2, 3)])
+def test_grid_line_lengths_match_pixel_counts(a, b):
+    from src.analysis.verification import _line_lengths
+
+    for width, height in [(256, 144), (145, 253), (2, 5)]:
+        y, x = np.indices((height, width))
+        actual = _line_lengths(width, height, a, b)
+        assert np.array_equal(actual, np.bincount((a*x+b*y).ravel()))
+        assert not actual.flags.writeable
+
+
+def test_oblique_grid_requires_enough_reliable_lines():
+    from src.analysis.verification import _angled_bands
+
+    frame = np.zeros((31, 46, 3), dtype=np.int16)
+    y, x = np.nonzero(frame[..., 0])
+    with np.errstate(all="raise"):
+        assert _angled_bands(frame, x, y, False, 2, 3) is None
 
 
 def test_grid_run_rejects_jump_or_size_change():
