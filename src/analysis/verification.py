@@ -15,6 +15,7 @@ import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame
+from ..audio.timing import inspect_audio
 from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, sound_v2_bins
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -1918,13 +1919,6 @@ def _chain_contacts(paired, frames, check, count=3):
     return hits
 
 
-def _audio_channels(path):
-    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
-                            "stream=channels", "-of", "csv=p=0", str(path)],
-                           capture_output=True, timeout=10, check=True)
-    return int(probe.stdout.strip())
-
-
 def _audio(path, *, channels=1):
     # Preserve any initial audio offset. Never infer silence from a missing stream.
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
@@ -2180,10 +2174,11 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
     return False
 
 
-def _mono_layers(path, samples, fps, frames, cells, check):
+def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     """Check distinct tonal intervals in the actual mono delivery."""
     try:
-        channels = _audio_channels(path)
+        if channels is None:
+            channels = inspect_audio(path, MAX_SECONDS + 1).channels
     except (ValueError, OSError, subprocess.SubprocessError):
         check("mono_channels", None)
         return
@@ -2624,18 +2619,21 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                   len(hits) if visible else None, count or "at least one")
             report["contactFrames"] = hits[:12]
     try:
-        channels = 1
-        if any(wants.get(k) for k in ("silence", "impacts", "quieter", "stereo", "acoustics", "sound_cells")):
-            try:
-                channels = _audio_channels(path)
-            except FileNotFoundError:
-                check("audio_channels", None, None, "ffprobe to inspect delivered channels")
-                return finish()
-            if not 1 <= channels <= 8:
-                check("audio_channels", None, channels, "one to eight channels")
-                return finish()
-            report["audioChannels"] = channels
+        clock = inspect_audio(path, MAX_SECONDS + 1)
+        channels = clock.channels
+        if not 1 <= channels <= 8:
+            check("audio_channels", None, channels, "one to eight channels")
+            return finish()
+        report["audioChannels"] = channels
+        check("audio_timing", clock.continuous,
+              {"block": clock.worst_block, "errorSamples": round(clock.error_samples, 3), "rate": clock.rate},
+              "within one source sample of continuous playback")
+        if not clock.continuous:
+            return finish()
         samples, onsets, energies = _audio(path, channels=channels)
+    except (FileNotFoundError, KeyError, ZeroDivisionError):
+        check("audio_timing", None, None, "ffprobe decoded audio timestamps")
+        return finish()
     except (ValueError, OSError, subprocess.SubprocessError):
         check("audio_decode", False)
         return finish()
@@ -2681,7 +2679,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         else:
             check("sound_overlap", False, channels, "two delivered channels")
     if "mono_mix" in wants:
-        _mono_layers(path, samples, fps, frames, wants["mono_mix"], check)
+        _mono_layers(path, samples, fps, frames, wants["mono_mix"], check, channels=channels)
     if wants.get("impacts") or wants.get("quieter"):
         report["onsetSeconds"] = onsets[:12]
         check("audible_impacts", bool(onsets) and (not hits or len(onsets) == len(hits)),

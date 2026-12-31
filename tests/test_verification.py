@@ -257,14 +257,37 @@ def test_final_partial_block_cannot_hide_an_extra_impact(delivery, tmp_path):
 
 def test_unknown_channel_count_cannot_certify_silence(delivery, monkeypatch):
     from src.analysis import verification
+    from src.audio.timing import AudioClock
 
-    def unavailable(path):
+    def unavailable(path, seconds):
         raise FileNotFoundError("ffprobe")
 
-    for probe in (unavailable, lambda path: 9):
-        monkeypatch.setattr(verification, "_audio_channels", probe)
+    for probe, key in [(unavailable, "audio_timing"), (lambda *_: AudioClock(9, 44100, 0, 0), "audio_channels")]:
+        monkeypatch.setattr(verification, "inspect_audio", probe)
         report = verify_output(delivery, "A red ball. Silent.", 2)
-        assert report["status"] == report["checks"]["audio_channels"]["status"] == "unsupported"
+        assert report["status"] == report["checks"][key]["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("codec", ["aac", "alac"])
+@pytest.mark.parametrize("offset", [r"0.007*gte(T\,1)", "0.03*sin(PI*T/2)", "0"])
+def test_audio_clock_before_impact_scoring(delivery, tmp_path, codec, offset):
+    from src.knowledge.extractor_per_instance import read_audio_segments_only
+
+    path = tmp_path / "audio-clock.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(delivery),
+                    "-af", f"asetpts=PTS+({offset})/TB", "-c:v", "copy", "-c:a", codec, str(path)],
+                   check=True)
+    report = verify_output(path, BRIEF, 2)
+    timing = report["checks"]["audio_timing"]
+    segments = read_audio_segments_only(path, fps=24, num_frames=48)
+    if offset == "0":
+        assert timing["status"] == report["status"] == "pass", report
+        assert len(segments) == 48
+    else:
+        assert timing["status"] == report["status"] == "fail"
+        assert timing["observed"]["errorSamples"] > 100
+        assert "impact_sync" not in report["checks"]
+        assert segments == []
 
 
 @pytest.mark.parametrize("prompt,key", [

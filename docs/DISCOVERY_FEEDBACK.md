@@ -169,6 +169,8 @@ We compared ten one-second 44.1 kHz clips at 24 fps, encoding each layout with A
 
 Discovery and verification both measure signed 16-bit audio at 44.1 kHz. This matters because zero crossings per sample and spectral flatness can change with sampling rate. The extractor reads native 44.1 kHz 16-bit PCM survey WAVs directly. For other media it uses FFmpeg to resample the first audio stream, preserve channel layout and fill any initial delay with silence. It reads only the requested duration. The legacy mono descriptors also use the resampled signal. Existing keys and stored observations are unchanged.
 
+Before resampling, the extractor checks [audio block timestamps](OUTPUT_VERIFICATION.md#audio-presentation-timing) with ffprobe. A discontinuous stream supplies no frame observations or sound retry hits. This adds a decode pass over the requested interval for media outside the direct PCM WAV path. Initial delays remain supported.
+
 We repeated the five layouts above with AAC and ALAC at 22.05, 32 and 48 kHz. Before resampling, discovery and delivery verification agreed on the complete set of measured cells in 0, 169 and 234 of 240 frames respectively. With resampling, they agreed in all 720 frames. Agreement measures consistency between the two paths. Encoding can still move a sound into a different cell.
 
 Six additional stereo clips used a quarter-second delay at 22.05, 44.1 and 48 kHz. Both paths agreed on all 144 frames. In ALAC the first six frames contained no observations. AAC priming produced some earlier measurements, and the requested Glass Chime cell matched in 18 of 24 frames per clip for both codecs. These results cover short constant-frame-rate files with a single audio stream.

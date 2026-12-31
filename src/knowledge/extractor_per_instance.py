@@ -131,7 +131,10 @@ def _discovery_pcm(path, duration):
                                         sample_width=2, frame_rate=CELL_SAMPLE_RATE, channels=wav.getnchannels())
         except (wave.Error, EOFError):
             pass  # Older Python versions cannot read extensible WAV headers.
-    # WAV retains the channel count without a second probe. first_pts inserts
+    from ..audio.timing import inspect_audio
+    if not inspect_audio(path, duration).continuous:
+        raise ValueError("discontinuous audio cannot supply frame-level evidence")
+    # WAV retains the channel count. first_pts inserts
     # leading silence for a delayed stream instead of shifting its observations.
     command = [imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error", "-xerror",
                "-i", str(path), "-map", "0:a:0", "-t", str(duration),
