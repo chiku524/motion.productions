@@ -452,7 +452,8 @@ def _requirements(prompt, bindings):
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
-    mixed = (wants.get("position") in ("left of", "right of") and sum(wants["pair_boxes"]) == 1)
+    mixed = ((wants.get("position") in ("left of", "right of") or "following" in wants)
+             and sum(wants["pair_boxes"]) == 1)
     if wants.get("box") or mixed:
         width = take(r"width (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if width:
@@ -1519,8 +1520,8 @@ def _video(path, wants):
                 elif wants.get("paths"):
                     # Preserve the other track if one subject is obscured.
                     paired.append((pair, None))
-                elif wants.get("placement") and all(pair):
-                    paired.append((pair, frame.shape[1::-1]))
+                elif (wants.get("placement") or wants.get("following")) and all(pair):
+                    paired.append((pair, frame.shape[1::-1] if wants.get("placement") else frame.shape[1]))
                     for is_box, bounds in zip(shapes, pair_boxes):
                         if is_box and "box_width" in measurements:
                             measurements["box_width"].append(bounds[2]/frame.shape[1])
@@ -2506,7 +2507,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
     if "box_width" in wants or "diameter" in wants:
-        if wants.get("placement"):
+        if wants.get("placement") or wants.get("following"):
             visible = len(paired) == frames
         if "box_width" in wants:
             widths = np.asarray(measurements["box_width"])

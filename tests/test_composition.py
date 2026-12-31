@@ -162,13 +162,19 @@ def test_pair_placement(config, tmp_path, engine, relation, opposite):
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
 @pytest.mark.parametrize("first,second", [("cube", "ball"), ("ball", "cube")])
-def test_mixed_placement_dimensions(config, tmp_path, engine, first, second):
+@pytest.mark.parametrize("following", [True, False])
+def test_mixed_placement_dimensions(config, tmp_path, engine, first, second, following):
     config["render"].update(engine=engine, upgrade_resolution=False)
     config["registry_mappings"] = [dict(domain="color", key="leaf", name="Emerald Leaf", r=10, g=194, b=25)]
-    prompt = (f"A red {first} right of an Emerald Leaf {second} with centers 40% apart. "
+    relation = "follows" if following else "right of"
+    heading = " to the left" if following else ""
+    prompt = (f"A red {first} {relation} an Emerald Leaf {second}{heading} with centers 40% apart. "
               "Diameter 12% of frame width. Width 23% of frame width. Fixed camera.")
     gen = ProceduralVideoGenerator(config=config)
     plan = gen.prepare(prompt, 2, seed=42)
+    if following:
+        for layer in plan.spec.scene_layers:
+            assert all(.13 <= frame["x"] <= .87 for frame in layer["keyframes"])
     subjects = {layer["kind"]: layer["id"] for layer in plan.spec.scene_layers}
     assert {b["key"]: b["subject"] for b in plan.bindings if b["domain"] == "geometry"} == {
         "diameter": subjects["circle"], "width": subjects["rect"]}
@@ -178,6 +184,13 @@ def test_mixed_placement_dimensions(config, tmp_path, engine, first, second):
         checks = verify_output(path, prompt.replace(size, "17%"), 2, bindings=plan.bindings)["checks"]
         assert checks[key]["status"] == "fail"
         assert checks[unchanged]["status"] == "pass"
+
+
+def test_sized_following_needs_clearance(config):
+    prompt = "A blue cube follows a red ball. Diameter 20% of frame width. Width 20% of frame width."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("between the ball and box edges" in w for w in plan.warnings)
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
 
 
 @pytest.mark.parametrize("gap,width", [(20, 22), (50, 27)])

@@ -151,6 +151,12 @@ A missed diameter, silhouette or travel direction on a sized ball can queue a tw
 
 The balanced worker can retry a [static pair](COMPOSITION.md#placing-two-subjects) when either subject is missing, the ordering is reversed, a subject drifts or the requested spacing fails. It stores both colors and shapes in prompt order, the spatial relation and any requested center spacing. The decoded probe must show both subjects, hold their positions and verify the same relation and any explicit spacing. Local probes passed for a ball above a cube at 40% separation and a cube to the right of a ball without a specified distance.
 
+### Two-subject size probes
+
+For [individually sized pairs](STUDIO.md#sizing-two-subjects), failures in either dimension or in the placement or following checks produce a single balanced retry. The target keeps both fractions, the engine choice, the two colors and shapes, and any direction and spacing. Incomplete dimensions and insufficient edge clearance do not generate sized retries. A hit requires both requested dimensions to match the decoded checks, a fixed background and all applicable group checks.
+
+Local retries for a 20% red cube and a 16% blue ball with centers 30% apart passed in both engines, covering static placement and following. These four probes test local recovery logic. Sustained recovery on the desktop still needs repeat production reports.
+
 ### Following probes
 
 When a delivery misses subject visibility, motion, order or spacing for a [following pair](COMPOSITION.md#following-a-subject), the balanced worker retains the colors and shapes in follower-first order. It keeps an explicit heading and center spacing when supplied. A hit requires both subjects throughout the clip and all three following checks. A red ball following a blue cube leftward at 30% spacing and an undirected two-ball request both passed the local 256×144 probe at 24 fps.

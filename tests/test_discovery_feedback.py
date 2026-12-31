@@ -227,6 +227,26 @@ def test_size_probe(monkeypatch, engine, shape, control, key):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("relation,reason", [("left of", "box_width"), ("follows", "diameter")])
+def test_pair_size_probe(monkeypatch, engine, relation, reason):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = (f"A red cube {relation} a blue ball with centers 30% apart. "
+              "Width 20% of frame width. Diameter 16% of frame width. Fixed camera.")
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": engine}}, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["dimensions"] == {"box_width": .2, "diameter": .16}
+    assert fields["boxes"] == [True, False] and fields["separation"] == .30
+    assert fields["studio"] == (engine == "photoreal")
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

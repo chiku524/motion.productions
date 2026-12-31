@@ -113,7 +113,7 @@ def _probe_route(route, duration, start, end):
     return fields
 
 
-def _group_target(wants, failed, duration):
+def _group_target(wants, failed, duration, *, studio=False):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
     if not kind:
@@ -122,6 +122,15 @@ def _group_target(wants, failed, duration):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
+    dimensions = {}
+    if kind in ("placement", "following") and ("diameter" in wants or "box_width" in wants):
+        if not {"diameter", "box_width"} <= wants.keys():
+            return None
+        dimensions = {k: round(wants[k], 6) for k in ("diameter", "box_width")}
+        gap = wants.get("separation", .22 if kind == "following" else .5)
+        if gap + 1e-9 < sum(dimensions.values())/2 + .03:
+            return None
+        required = required | dimensions.keys()
     if kind == "placement" and "separation" in wants:
         required = required | {"position_spacing"}
     if kind == "crossing" and "crossing_time" in wants:
@@ -135,6 +144,8 @@ def _group_target(wants, failed, duration):
     if not failed & required:
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
+    if dimensions:
+        fields.update(dimensions=dimensions, studio=bool(studio))
     if pan:
         fields.update(pan=pan, landscape=setting)
     if any(wants.get("pair_boxes", ())):
@@ -391,7 +402,7 @@ def _targets(prompt, plan, report):
         if wants.get("box"):
             surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
-    group = _group_target(wants, failed, plan.duration)
+    group = _group_target(wants, failed, plan.duration, studio=studio)
     if group and (wants.get("mirror") or wants.get("face_pass")):
         if not studio or not studio.get("reflectors"):
             group = None
@@ -749,7 +760,12 @@ def _probe_prompt(fields):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
         relation = fields.get("position", "follows")
         spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
-        return f"A {first} {left} {relation} a {second} {right}{direction}{spacing}."
+        brief = f"A {first} {left} {relation} a {second} {right}{direction}{spacing}."
+        if "dimensions" in fields:
+            sizes = fields["dimensions"]
+            brief += (f" Diameter {100*sizes['diameter']:.4f}% of frame width."
+                      f" Width {100*sizes['box_width']:.4f}% of frame width. Fixed camera.")
+        return brief
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
@@ -843,6 +859,11 @@ def _probe_hit(fields, result):
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
     if kind in ("placement", "following"):
+        for key, value in fields.get("dimensions", {}).items():
+            expected = checks.get(key, {}).get("expected")
+            if not isinstance(expected, (float, int)) or round(expected, 6) != value:
+                return False
+            required = required | {key, "fixed_background"}
         if kind == "placement" and checks.get("relative_position", {}).get("expected") != fields["position"]:
             return False
         if "heading" in fields and checks.get("follow_motion", {}).get("expected") != fields["heading"]:
