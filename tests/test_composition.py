@@ -191,6 +191,45 @@ def test_timed_crossing_requires_measured_alignment(config, tmp_path, engine, ac
     assert wrong["checks"]["crossing_timing"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("route", ["right to left", "left to right", "top to bottom", "bottom to top"])
+def test_directed_pass_checks_axis_depth_and_time(config, tmp_path, engine, route):
+    prompt = f"A red ball passes behind a blue cube from {route} at 0.75 seconds. Fixed camera."
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.spec.instance["actions"][0]["direction"] == route
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "pass.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["crossing_timing"]["observed"]["alignmentFrames"] == pytest.approx([18, 18], abs=1)
+    opposite = " to ".join(route.split(" to ")[::-1])
+    for old, new, key in [(route, opposite, "crossing_direction"), ("behind", "in front of", "occlusion"),
+                          ("0.75", "1.25", "crossing_timing")]:
+        wrong = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings)
+        assert wrong["checks"][key]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_vertical_box_pass_uses_visible_foreground(config, tmp_path):
+    prompt = "A red cube passes in front of a blue cube from bottom to top at 0.75 seconds. Fixed camera."
+    config["render"].update(engine="photoreal", upgrade_resolution=False)
+    config["output"].update(width=256, height=144)
+    gen = ProceduralVideoGenerator(config=config)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "boxes.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    wrong = verify_output(path, prompt.replace("0.75", "1.25"), 2)
+    assert wrong["checks"]["crossing_timing"]["status"] == "fail"
+    sideways = verify_output(path, prompt.replace("bottom to top", "left to right"), 2)
+    assert sideways["checks"]["crossing_direction"]["status"] == "fail"
+
+
+def test_invalid_pass_route_warns(config):
+    plan = compile_scene_plan("A red ball passes behind a blue ball from left to top.", 2, config=config)
+    assert any("opposite edges" in warning for warning in plan.warnings)
+
+
 @pytest.mark.parametrize("time", ["0s", "-1s", "2 seconds", "0.4 minutes"])
 def test_invalid_crossing_times(config, time):
     plan = compile_scene_plan(f"A red ball passes behind a blue ball at {time}.", 2, config=config)

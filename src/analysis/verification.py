@@ -371,6 +371,7 @@ def _requirements(prompt, bindings):
     collision = take(rf"{sphere} {strike}{impact_target}" + f"(?:{link})?"*4)
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}"
+                    r"(?: from (?P<route>left to right|right to left|top to bottom|bottom to top))?"
                     r"(?: at (?P<when>\d+(?:\.\d+)?)\s*(?:s|seconds?))?")
     surface = r"matte|glossy|polished"
     first_surface = rf"(?:(?P<finish1>{surface}) )?{first}"
@@ -437,6 +438,8 @@ def _requirements(prompt, bindings):
             wants["crossing"] = colors
             wants["pair_boxes"] = _pair_boxes(crossing)
             wants["front"] = 1 if crossing["relation"] == "behind" else 0
+            if crossing["route"]:
+                wants["crossing_route"] = crossing["route"]
             if crossing["when"]:
                 wants["crossing_time"] = float(crossing["when"])
         else:
@@ -2245,8 +2248,8 @@ def _following(paired, frames, wants, check):
           requested if requested is not None else "steady center spacing")
 
 
-def _crossing(paired, front, check, boxes, *, timed=False):
-    """Check a horizontal pass by measuring the disappearance and return of the rear hue."""
+def _crossing(paired, front, check, boxes, *, timed=False, route=None):
+    """Check a pass by measuring the disappearance and return of the rear hue."""
     if len(paired) < 12:
         check("occlusion", None)
         return
@@ -2257,7 +2260,12 @@ def _crossing(paired, front, check, boxes, *, timed=False):
         return
     stationary = np.array(start[1][:2])
     change = np.linalg.norm(np.array(end[1][:2]) - stationary)
-    offsets = [pair[0][0] - stationary[0] for pair in (start, end)]
+    axis = int(route in ("top to bottom", "bottom to top"))
+    offsets = [pair[0][axis] - stationary[axis] for pair in (start, end)]
+    if route:
+        sign = -1 if route in ("right to left", "bottom to top") else 1
+        check("crossing_direction", sign*offsets[0] <= -.1 and sign*offsets[1] >= .1,
+              [round(d, 3) for d in offsets], route)
     crossed = min(offsets) <= -.1 and max(offsets) >= .1 and change < .035
     check("changes_sides", crossed, [round(x, 3) for x in offsets], "opposite sides of fixed target")
     areas = np.array([counts for _, counts in paired], dtype=float)
@@ -2271,8 +2279,10 @@ def _crossing(paired, front, check, boxes, *, timed=False):
     required = .62
     if boxes[1-front] and not boxes[front]:
         required = min(required, max(.4, .8 * baseline[front] / baseline[1-front]))
-    near = [(n, pair[0][0] - stationary[0]) for n, (pair, _) in enumerate(paired) if all(pair)
-            and abs(pair[0][0] - stationary[0]) < .16 and abs(pair[0][1] - stationary[1]) < .06]
+    # A full silhouette occupies a larger fraction of the shorter image axis.
+    near = [(n, pair[0][axis] - stationary[axis]) for n, (pair, _) in enumerate(paired) if all(pair)
+            and abs(pair[0][axis] - stationary[axis]) < (.28 if axis else .16)
+            and abs(pair[0][1-axis] - stationary[1-axis]) < .06]
     approach = (any(n < i and dx * offsets[0] > 0 for n, dx in near)
                 and any(n > i and dx * offsets[1] > 0 for n, dx in near))
     partial = (rear > .15) & (rear < .88)
@@ -2293,9 +2303,16 @@ def _crossing(paired, front, check, boxes, *, timed=False):
         points = []
         for n in side:
             mover = paired[n][0][0]
-            if not mover or rear[n] < .95:
+            if not mover:
                 break
-            points.append((n, mover[0]-stationary[0]))
+            distance = mover[axis]-stationary[axis]
+            if rear[n] < .95:
+                # On the short axis a box can cover most of the approach.
+                # A foreground mover remains visible during overlap. Use its
+                # intact silhouette until it reaches the central region.
+                if not axis or front != 0 or fraction[n, front] < .90 or abs(distance) < .04:
+                    break
+            points.append((n, distance))
         if len(points) < 3:
             return None
         t, x = np.asarray(points).T
@@ -3215,7 +3232,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         _following(paired, frames, wants, check)
     if wants.get("crossing"):
         timed = "crossing_time" in wants
-        evidence = _crossing(paired, wants["front"], check, wants["pair_boxes"], timed=timed)
+        evidence = _crossing(paired, wants["front"], check, wants["pair_boxes"], timed=timed,
+                             route=wants.get("crossing_route"))
         if timed:
             when = wants["crossing_time"]
             target = when*fps if 0 < when < duration else None

@@ -665,9 +665,15 @@ For a pass behind or in front, require both shapes at the endpoints, the moving 
 
 When a ball passes in front of a box, the corners can stay visible throughout. Use 80% of the ball’s average endpoint area as the required loss, clamped to 40–62% of the box’s endpoint area. In a 720p studio clip with a Bright Ember ball passing in front of a Deep Ocean Blue cube, the cube lost 56% of its area at frame 25 of 48. The ball retained at least 98.4%. Regression tests rescore mixed pairs with either shape changed or depth reversed across both renderers.
 
+### Directed passes
+
+The `crossing_direction` check compares the mover's two decoded endpoints with the stationary target on the requested axis. The mover must start and finish on the specified sides, each at least 10% of the frame dimension from the target. Depth and timing remain separate checks. During a vertical pass the approach must come within 28% of frame height and 6% of frame width on each side of maximum cover.
+
+We tested all four directions, both depth orders, four ball and cube combinations and both renderers at 256×144 and 320×192. The 128 two-second clips used 24 fps and requested alignment at frame 18. Five vertical studio passes between boxes initially missed timing because too few frames showed the entire rear box. Reducing the vertical pair's radius and extending its travel left one miss. Including the visible foreground track during partial cover resolved that case. All 64 vertical and 64 horizontal clips passed, and reversing the requested direction failed all 128 direction checks. Severe overlap, very wide frames and crossings near a clip boundary can still leave too few observations.
+
 ### Timing a pass
 
-A small ball can be fully hidden behind a box for several frames. The first frame of maximum cover can therefore precede center alignment. For a [timed crossing](COMPOSITION.md#timed-crossings), the verifier fits horizontal position against frame number separately from each clip endpoint toward the overlap. It stops at a missing mover or when rear visibility drops below 95%. Each side needs three samples, nonzero speed and a maximum residual of 1.5% of frame width. A missing fit leaves timing unsupported.
+A small ball can be fully hidden behind a box for several frames. The first frame of maximum cover can therefore precede center alignment. For a [timed crossing](COMPOSITION.md#timed-crossings), the verifier fits position along the travel axis against frame number separately from each clip endpoint toward the overlap. It stops at a missing mover or when rear visibility drops below 95%. For a vertical pass with the mover in front, it can keep measuring the mover during overlap while at least 90% of its endpoint area remains visible and its center stays at least 4% of frame height from the target. Each side needs three samples, nonzero speed and a maximum residual of 1.5% of the travel dimension. A missing fit leaves timing unsupported.
 
 The `crossing_timing` check requires both fitted alignments within one frame of the requested time and sufficient rear cover within that same tolerance. The measurement uses the decoded stationary center and hue footprints. It cannot establish the exact path while the mover is hidden.
 

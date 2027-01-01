@@ -237,6 +237,8 @@ When a delivery misses subject visibility, motion, order or spacing for a [follo
 
 The balanced worker retains depth order, shape flags, colors and the relative crossing time. For a four-second request at 1.25 seconds it tests frame 15 of a two-second, 24 fps clip. The worker skips schedules leaving fewer than eight frames on either side. A hit requires the normal depth checks and a passing [timing measurement](OUTPUT_VERIFICATION.md#timing-a-pass) for the intended frame at that rate.
 
+For [directed passes](OUTPUT_VERIFICATION.md#directed-passes) the worker also retains the requested route and studio choice. A retry must pass direction verification for the original route. A simulated bottom-to-top failure at 1.5 seconds in a four-second brief produced a passing local retry with alignment requested at frame 18.
+
 ### Scheduled collision probes
 
 For two to six balls the balanced slot preserves requested contact times as frame numbers scaled to its 48-frame clip. Unspecified contacts stay null. A four-second request at 1 and 2.8 seconds becomes frames 12 and 34. The queue skips invalid schedules and gaps shorter than three frames per movement phase. A hit requires the 24 fps, 48-frame delivery to pass [contact timing](OUTPUT_VERIFICATION.md#requested-contact-times) against that same schedule as well as the usual collision checks.
@@ -261,7 +263,7 @@ A local two-second test with Bright Ember measured −31 for left lighting and +
 
 ### Mirror probes
 
-For a failed orbit around a white mirror sphere or a ball crossing a white mirror box, the worker uses the analytic studio in the same two-second slot. It disables resolution upgrades and requires an active reflector in both the original and probe plans. Other groups use the procedural renderer.
+For a failed orbit around a white mirror sphere or a ball crossing a white mirror box, the worker uses the analytic studio in the same two-second slot. It disables resolution upgrades and requires an active reflector in both the original and probe plans. Groups without a studio requirement use the procedural renderer.
 
 The decoded clip must show a fixed background and a moving reflection along with the orbit measurements or the box face and foreground pass. At 256×144 and 24 fps, the red ball and red cube orbits matched the reflection in 42 and 48 frames respectively out of 48. The box pass showed the reflection in 11 frames over 1.65 ball radii. These offline fixtures cover isolated subjects under studio lighting. Desktop delivery rates remain unmeasured.
 

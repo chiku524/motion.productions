@@ -418,12 +418,36 @@ def compose(plan, motion_prompt=None):
                     _orbit(layer, actor, partner, end, turns, direction)
                     action.update(verb="orbit", count=turns, direction=direction)
                 elif relation.startswith("pass"):
-                    if not start:
+                    offset = other[1]
+                    route = re.match(r"\s+from (left to right|right to left|top to bottom|bottom to top)\b",
+                                     prompt[offset:right], re.I)
+                    vertical = False
+                    if route:
+                        if start:
+                            plan.warnings.append("A directed pass must start in the opening beat.")
+                            return False
+                        direction = route[1].lower()
+                        action["direction"] = direction
+                        offset += route.end()
+                        vertical = direction in ("top to bottom", "bottom to top")
+                        if vertical:
+                            # Leave a longer unobstructed approach on the
+                            # shorter axis so the crossing time is observable.
+                            actor.x = partner.x = partner.y = .5
+                            actor.y = .14 if direction == "top to bottom" else .86
+                        else:
+                            actor.x = .15 if direction == "left to right" else .85
+                            partner.x = .5
+                    elif re.match(r"\s+from\b", prompt[offset:right], re.I):
+                        plan.warnings.append("Specify a pass between opposite edges, for example from right to left.")
+                        return False
+                    elif not start:
                         actor.x, partner.x = .15, .5
-                    actor.y = partner.y
+                    if not vertical:
+                        actor.y = partner.y
                     layer.z = 0 if "behind" in relation else 2
                     _put(layer, start, actor.x, actor.y)
-                    arrival = _ARRIVAL.match(prompt, other[1], right)
+                    arrival = _ARRIVAL.match(prompt, offset, right)
                     if arrival:
                         when = float(arrival[1])
                         if not start < when < end:
@@ -431,10 +455,13 @@ def compose(plan, motion_prompt=None):
                             return False
                         _put(layer, when, partner.x, partner.y)
                         action["crossing"] = when
-                    elif re.match(r"\s+at\s+[-.\d]", prompt[other[1]:right], re.I):
+                    elif re.match(r"\s+at\s+[-.\d]", prompt[offset:right], re.I):
                         plan.warnings.append("Specify crossing time in seconds, for example at 0.75s.")
                         return False
-                    actor.x = .85 if actor.x < partner.x else .15
+                    if vertical:
+                        actor.y = 1 - actor.y
+                    else:
+                        actor.x = .85 if actor.x < partner.x else .15
                     _put(layer, end, actor.x, actor.y)
                 elif relation.startswith("follow"):
                     tail = prompt[other[1]:entries[index+2][0] if index+2 < len(entries) else right]
@@ -522,7 +549,10 @@ def compose(plan, motion_prompt=None):
             if layer.keyframes[-1].t < end:
                 _put(layer, end, actor.x, actor.y)
     spec, inst = plan.spec, plan.instruction
-    spec.scene_layers = [{**layer.to_dict(), "width_radius": radius, "linear": True} for layer in layers.values()]
+    vertical_pass = {key for action in actions if action.get("direction") in ("top to bottom", "bottom to top")
+                     for key in (action["subject"], action["object"])}
+    spec.scene_layers = [{**layer.to_dict(), "width_radius": .044 if key in vertical_pass else radius, "linear": True}
+                         for key, layer in layers.items()]
     for actor, layer in zip(actors, spec.scene_layers):
         for keyframe in layer["keyframes"]:
             if keyframe["t"] in controls[actor.key]:
