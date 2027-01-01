@@ -651,7 +651,9 @@ At [desktop probe resolution](DISCOVERY_FEEDBACK.md#mirror-probes), compression 
 
 ## Two-subject dimensions
 
-For a [sized horizontal pair](STUDIO.md#sizing-two-subjects), the verifier associates each hue with the shape requested in the prompt. It measures the box width and both ball spans independently with the single-subject tolerances below. Both silhouettes must be found in every frame. Center spacing and order are checked separately, along with either stillness or [following motion](#following-order-and-spacing).
+For a [sized horizontal or vertical pair](STUDIO.md#sizing-two-subjects), the verifier associates each hue with the shape requested in the prompt. It measures the box width and both ball spans independently with the single-subject tolerances below. Both silhouettes must be found in every frame. Center spacing and order are checked separately, along with either stillness or [following motion](#following-order-and-spacing).
+
+For [vertical pairs](STUDIO.md#vertical-pair-dimensions), both renderers passed 64 two-second clips at 24 fps and seed 42 across 256×144 and 320×192. We tested above, below, following up and following down in both subject orders with a red ball at 12% or 16% diameter, a green cube at 18% width and centers 40% apart. Eight more 1280×720 studio clips passed with a 12% ball and the cube bound to the local Emerald Leaf registry alias. Rescoring the same 72 videos at 22% diameter failed all 72 diameter checks.
 
 At 320×192 and 24 fps, both engines rendered two-second clips with the red subject left of the blue one, centers 40% apart. Swapping the shapes between the colors and pairing widths of 10%, 16%, 20% and 26% with diameters of 26%, 20%, 16% and 10% gave 16 passing deliveries. All 16 failed the width check when rescored at 13%. The largest observed ball span error was 1.25 percentage points.
 

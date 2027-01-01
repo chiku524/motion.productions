@@ -278,7 +278,7 @@ def test_vertical_following_spacing_bounds(config, gap):
 def test_vertical_following_does_not_apply_horizontal_size_track(config):
     prompt = "A blue cube follows a red ball up. Diameter 16% of frame width. Width 16% of frame width."
     plan = compile_scene_plan(prompt, 2, config=config)
-    assert plan.warnings and not any(b["domain"] == "geometry" for b in plan.bindings)
+    assert {b["key"] for b in plan.bindings if b["domain"] == "geometry"} == {"diameter", "width"}
     assert plan.spec.instance["actions"][0]["separation"] == .36
     for layer in plan.spec.scene_layers:
         first, last = layer["keyframes"][0], layer["keyframes"][-1]
@@ -352,6 +352,39 @@ def test_mixed_placement_dimensions(config, tmp_path, engine, first, second, fol
         checks = verify_output(path, prompt.replace(size, "17%"), 2, bindings=plan.bindings)["checks"]
         assert checks[key]["status"] == "fail"
         assert checks[unchanged]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("subjects", ["red ball above a green cube", "green cube below a red ball",
+                                      "green cube follows a red ball down", "red ball follows a green cube up"])
+def test_vertical_pair_dimensions(config, tmp_path, engine, subjects):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = (f"A {subjects} with centers 40% apart. Diameter 12% of frame width. "
+              "Width 18% of frame width. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert plan.spec.render_engine == engine
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "pair.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for size, key, unchanged in [("12%", "diameter", "box_width"), ("18%", "box_width", "diameter")]:
+        checks = verify_output(path, prompt.replace(size, "15%"), 2, bindings=plan.bindings)["checks"]
+        assert checks[key]["status"] == "fail"
+        assert checks[unchanged]["status"] == "pass"
+
+
+@pytest.mark.parametrize("relation,gap,size,width", [
+    ("above", 30, 16, 320), ("below", 60, 22, 320),
+    ("follows", 48, 20, 320), ("above", 40, 16, 512),
+])
+def test_vertical_dimensions_require_spacing_and_frame_clearance(config, relation, gap, size, width):
+    config["output"]["width"] = width
+    heading = " up" if relation == "follows" else ""
+    prompt = (f"A red ball {relation} a green cube{heading} with centers {gap}% apart. "
+              f"Diameter {size}% of frame width. Width {size}% of frame width.")
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("vertical pair sizes" in w for w in plan.warnings)
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
 
 
 def test_sized_following_needs_clearance(config):

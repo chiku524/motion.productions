@@ -183,7 +183,7 @@ Use two distinct color bindings or try red and blue. The first subject trails th
 
 > A Bright Ember ball follows a Deep Ocean Blue cube up with centers 40% apart. Fixed camera.
 
-Use “up” or “down” after the leader to follow vertically. The pair travels along the horizontal center of the frame. Spacing defaults to 36% of frame height and accepts 32% to 48%. The outermost centers reach 18% and 82% of frame height. The larger minimum gap leaves room for a pair of studio cubes in a 16:9 frame. Very wide aspect ratios can still cause overlap. Explicit width and diameter controls for following pairs apply only to horizontal travel.
+Use “up” or “down” after the leader to follow vertically. The pair travels along the horizontal center of the frame. Spacing defaults to 36% of frame height and accepts 32% to 48%. The outermost centers reach 18% and 82% of frame height. The larger minimum gap leaves room for a pair of studio cubes in a 16:9 frame. Very wide aspect ratios can still cause overlap. For a ball and cube, [set both dimensions](STUDIO.md#vertical-pair-dimensions) as percentages of frame width while keeping center spacing relative to frame height.
 
 ## Timed crossings
 

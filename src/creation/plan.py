@@ -441,7 +441,7 @@ def compile_scene_plan(
             event["t_sec"] = 0.5
     plan = ScenePlan(prompt, duration, seed, instruction, spec, script, warnings=warnings, resolutions=matches)
     if mode == "production":
-        from .composition import compose
+        from .composition import compose, vertical_pair_fits
         group = compose(plan, motion_prompt)
         if group:
             from ..cinematography import ShotSpec
@@ -541,20 +541,29 @@ def compile_scene_plan(
             dimensions = {s[1].lower(): float(s[2])/100 for s in sizes}
             mixed = (len(layers) == 2 and {layer["kind"] for layer in layers} == {"circle", "rect"}
                      and len(actions) == 1 and actions[0]["start"] == 0 and actions[0]["end"] == duration
-                     and actions[0]["verb"] in ("left of", "right of", "follow", "follows")
-                     and actions[0].get("direction") not in ("up", "down")
+                     and actions[0]["verb"] in ("left of", "right of", "above", "below", "follow", "follows")
                      and set(dimensions) == {"width", "diameter"} and len(sizes) == 2)
+            vertical = mixed and (actions[0]["verb"] in ("above", "below")
+                                  or actions[0].get("direction") in ("up", "down"))
+            output = config.get("output") or {}
             measure = sizes[0][1].lower()
             shape, label = ("circle", "ball") if measure == "diameter" else ("rect", "box")
             if (not mixed and len(sizes) != 1) or any(not .10 <= f <= .26 for f in dimensions.values()):
                 plan.warnings.append(f"Specify one {measure} between 10% and 26% of frame width."
                                      if not mixed else "Both width and diameter must be 10% to 26% of frame width.")
-            elif mixed and actions[0].get("separation", .5) + 1e-9 < sum(dimensions.values())/2 + .03:
+            elif vertical and not vertical_pair_fits(
+                dimensions["diameter"], dimensions["width"], actions[0].get("separation"),
+                actions[0]["verb"].startswith("follow"),
+                float(output.get("width") or 1280)/max(1, float(output.get("height") or 720))
+            ):
+                plan.warnings.append("Reduce vertical pair sizes to leave 3% of frame height between subjects "
+                                     "and 1.5% at the frame edges.")
+            elif mixed and not vertical and actions[0].get("separation", .5) + 1e-9 < sum(dimensions.values())/2 + .03:
                 plan.warnings.append("Leave at least 3% of frame width between the ball and box edges.")
             elif not mixed and (len(layers) != 1 or layers[0]["kind"] != shape or layers[0].get("bounce")):
                 plan.warnings.append(f"A fixed {measure} requires a single non-bouncing {label}.")
             else:
-                if mixed and actions[0]["verb"].startswith("follow"):
+                if mixed and not vertical and actions[0]["verb"].startswith("follow"):
                     margin = max(.14, max(dimensions.values())/2 + .02)
                     _fit_horizontal_follow(layers, actions[0], duration, margin)
                 for size in sizes:

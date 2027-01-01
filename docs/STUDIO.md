@@ -27,11 +27,17 @@ For a single non-bouncing ball, set a diameter from 10% to 26% of frame width. A
 
 `A red ball left of a blue cube with centers 40% apart. Diameter 20% of frame width. Width 16% of frame width. Fixed camera.`
 
-For a static horizontal arrangement or a single following action with one ball and one box, give both dimensions in either order. Each can span 10% to 26% of frame width. Diameter binds to the ball and width to the box by subject ID. The studio compensates for box rotation even when the box appears second. Both engines preserve the requested center spacing. Leave at least 3% of frame width between edges so the silhouettes stay distinct. If the sizes would bring the edges too close, the planner warns and applies neither override.
+For a static horizontal arrangement or a single horizontal following action with one ball and one box, give both dimensions in either order. Each can span 10% to 26% of frame width. Diameter binds to the ball and width to the box by subject ID. The studio compensates for box rotation even when the box appears second. Both engines preserve the requested center spacing. Leave at least 3% of frame width between edges so the silhouettes stay distinct. If the sizes would bring the edges too close, the planner warns and applies neither override.
 
 Try `A red cube follows a blue ball to the left with centers 30% apart. Width 26% of frame width. Diameter 10% of frame width. Fixed camera.` Both centers travel together. The outermost center stays at least 14% of frame width from the edge, increasing to 15% for the largest size. The default following distance of 22% can be too small for a large pair. Give a larger center spacing in this case.
 
-Vertical arrangements, other moving pairs and pairs of the same shape still use default sizes. See [decoded measurements](OUTPUT_VERIFICATION.md#two-subject-dimensions).
+### Vertical pair dimensions
+
+Try “A red ball follows a green cube up with centers 40% apart. Diameter 12% of frame width. Width 18% of frame width. Fixed camera.” You can also use “down”, “above” or “below”. Both sizes use frame width. Vertical center spacing uses frame height.
+
+The planner reserves 3% of frame height between silhouettes and 1.5% at the top and bottom. It accounts for the pitched cube by allowing 2% extra height relative to its projected width. It checks the wider of the configured aspect ratio and 16:9 so the shot also fits a standard studio upgrade and local feedback replay. A tall frame may therefore have unused space. If either size would violate these limits the planner warns and leaves both sizes at their defaults.
+
+Other moving pairs and pairs of the same shape still use default sizes. See [decoded measurements](OUTPUT_VERIFICATION.md#two-subject-dimensions).
 
 ## Projected box width
 

@@ -231,7 +231,7 @@ Six additional stereo clips used a quarter-second delay at 22.05, 44.1 and 48 kH
 
 ### Two-subject size probes
 
-For [individually sized pairs](STUDIO.md#sizing-two-subjects), failures in either dimension or in the placement or following checks produce a single balanced retry. The target keeps both fractions, the engine choice, the two colors and shapes, and any direction and spacing. Incomplete dimensions and insufficient edge clearance do not generate sized retries. A hit requires both requested dimensions to match the decoded checks, a fixed background and all applicable group checks.
+For [individually sized pairs](STUDIO.md#sizing-two-subjects), failures in either dimension or in the placement or following checks produce a single balanced retry. The target keeps both fractions, the engine choice, the two colors and shapes, and any direction and spacing. Incomplete dimensions and insufficient edge clearance do not generate sized retries. A hit requires both requested dimensions to match the decoded checks, a fixed background and all applicable group checks. Vertical retries use the same [clearance rules](STUDIO.md#vertical-pair-dimensions) at 256×144. Local probes passed for a cube above a ball and a cube following a ball upward in both renderers.
 
 Local retries for a 20% red cube and a 16% blue ball with centers 30% apart passed in both engines, covering static placement and following. These four probes test local recovery logic. Sustained recovery on the desktop still needs repeat production reports.
 

@@ -264,6 +264,16 @@ def _transfer_chain(actors, layers, times, radius):
     return actions, events
 
 
+def vertical_pair_fits(diameter, width, separation, following, aspect=16/9):
+    """Reserve clearance for the 16:9 studio upgrade and balanced replay."""
+    aspect = max(16/9, aspect)
+    # The pitched studio cube projects slightly taller than its declared width.
+    ball, box = diameter*aspect/2, width*aspect*1.02/2
+    gap = separation if separation is not None else (.36 if following else .42)
+    edge = .18 if following else (1-gap)/2
+    return ball + box + .03 <= gap + 1e-9 and max(ball, box) + .015 <= edge + 1e-9
+
+
 def compose(plan, motion_prompt=None):
     """Return False for ordinary single-subject or unsupported briefs."""
     prompt, duration = motion_prompt or plan.prompt, plan.duration

@@ -137,7 +137,13 @@ def _group_target(wants, failed, duration, *, studio=False):
             return None
         dimensions = {k: round(wants[k], 6) for k in ("diameter", "box_width")}
         gap = wants.get("separation", .22 if kind == "following" else .5)
-        if gap + 1e-9 < sum(dimensions.values())/2 + .03:
+        if wants.get("heading") in ("up", "down") or wants.get("position") in ("above", "below"):
+            from ..creation.composition import vertical_pair_fits
+
+            if not vertical_pair_fits(dimensions["diameter"], dimensions["box_width"], wants.get("separation"),
+                                      kind == "following"):
+                return None
+        elif gap + 1e-9 < sum(dimensions.values())/2 + .03:
             return None
         required = required | dimensions.keys()
     if kind == "placement" and "separation" in wants:

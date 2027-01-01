@@ -503,8 +503,7 @@ def _requirements(prompt, bindings):
     color = take(palette)
     if color:
         wants["rgb"] = list(terms[color[0]])
-    mixed = ((wants.get("position") in ("left of", "right of") or "following" in wants)
-             and wants.get("heading") not in ("up", "down") and sum(wants["pair_boxes"]) == 1)
+    mixed = ("placement" in wants or "following" in wants) and sum(wants["pair_boxes"]) == 1
     if wants.get("box") or mixed:
         width = take(r"width (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if width:

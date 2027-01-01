@@ -323,19 +323,23 @@ def test_size_probe(monkeypatch, engine, shape, control, key):
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
-@pytest.mark.parametrize("relation,reason", [("left of", "box_width"), ("follows", "diameter")])
+@pytest.mark.parametrize("relation,reason", [("left of", "box_width"), ("follows", "diameter"),
+                                             ("above", "diameter"), ("up", "box_width")])
 def test_pair_size_probe(monkeypatch, engine, relation, reason):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = (f"A red cube {relation} a blue ball with centers 30% apart. "
-              "Width 20% of frame width. Diameter 16% of frame width. Fixed camera.")
+    vertical = relation in ("above", "up")
+    gap, width = (40, 18) if vertical else (30, 20)
+    action = "follows a blue ball up" if relation == "up" else f"{relation} a blue ball"
+    prompt = (f"A red cube {action} with centers {gap}% apart. "
+              f"Width {width}% of frame width. Diameter 16% of frame width. Fixed camera.")
     plan = compile_scene_plan(prompt, 2, config={"render": {"engine": engine}}, seed=42)
     feedback.capture(prompt, plan, {"status": "fail", "checks": {reason: {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields["dimensions"] == {"box_width": .2, "diameter": .16}
-    assert fields["boxes"] == [True, False] and fields["separation"] == .30
+    assert fields["dimensions"] == {"box_width": width/100, "diameter": .16}
+    assert fields["boxes"] == [True, False] and fields["separation"] == gap/100
     assert fields["studio"] == (engine == "photoreal")
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"
