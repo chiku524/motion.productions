@@ -775,6 +775,14 @@ For low-flatness cells, calibration now also tries a whole number of cycles per 
 
 All 39 original cases passed on retest. An expanded run passed 195 of 195 decoded clips at 12, 24, 30, 48 and 60 fps. It used amplitude bins 8, 6 and 7 with seeds 8, 16 and 42 respectively. The 13 pitch/zero-crossing pairs were 0/0, 1/0, 2/0, 3/0, 3/1, 4/0, 4/1, 4/2, 5/1, 5/2, 6/2, 6/3 and 7/3. All used flatness bin 0 and attack bin 1. Four regression clips also compare the discovery extractor's measured matches against the verification report. These are local results for isolated tones. Other attack envelopes, noisy cells, simultaneous layers and desktop recovery still need separate measurement.
 
+### Strong attack and decay envelopes
+
+We repeated the 13 pitch and crossing-rate pairs above with attack bins 0, 2 and 3, amplitude bin 8 and seed 8. Three of 195 two-second H.264/AAC deliveries missed a one-second window despite passing the overall majority check. At 30 fps cells 4494 and 4559 lost spectral flatness matches near the quiet part of the envelope. At 60 fps cell 4364 had too many zero crossings in 53 of 120 decoded frames.
+
+The smooth envelope now bottoms out at 0.07 before level normalization. For gated tones above 30 fps where even a pure sine at the bottom of the octave has too many crossings, calibration also tests a carrier half a frame-frequency bin above that lower boundary. Whole-cycle rounding moves the 60 fps candidate from a nominal 830 Hz to 840 Hz. The verifier and discovery extractor still use the original five bin boundaries.
+
+The three cells improved from 40/60, 43/60 and 67/120 matching frames to 60/60, 59/60 and 117/120 respectively. All 195 expanded attack cases passed, as did all 195 earlier attack-bin-1 cases. In a separate sweep of band 4 with the lowest crossing rate, all four attack bins passed at every integer rate from 31 to 60 fps. The weakest window had 50 of 56 matches. Sixty stereo swaps of cells 4356 and 3268 at those rates also passed with the two orders and switch times of 0.75 and 1.25 seconds. These local checks cover low-flatness tones. Broadband noise and the effect on later desktop deliveries remain unmeasured.
+
 ### Rapid stereo changes
 
 Above 30 fps the Python muxer now selects FFmpeg's fast AAC coder for generated registry stereo pairs and isolated channels at the existing 320 kbps target. The change leaves supplied audio files, mono encoding and the decoder's tolerances unchanged. In a 60 fps six-phase stereo swap the fourth phase improved from 10/20 joint matches to 20/20. In a twelve-phase handoff the highest inactive-channel sample magnitude outside the cut margins fell from 6 to 1 in 16-bit PCM. The fifth switch changed from an ambiguous range of 48–50 to exactly frame 50. Shifting the requested cut by three frames failed verification in both clips.

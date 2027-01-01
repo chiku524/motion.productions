@@ -132,7 +132,8 @@ def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("fps,key", [
-    (24, "s2.08-3-0-1-1"), (30, "s2.08-6-0-1-2"), (48, "s2.08-6-0-1-3"), (60, "s2.08-7-0-1-3")])
+    (24, "s2.08-3-0-1-1"), (30, "s2.08-6-0-1-2"), (48, "s2.08-6-0-1-3"), (60, "s2.08-7-0-1-3"),
+    (30, "s2.08-6-0-3-2"), (30, "s2.08-7-0-3-3"), (60, "s2.08-4-0-3-0")])
 def test_whole_cycle_tones_survive_aac_and_discovery(tmp_path, fps, key):
     from src.knowledge.extractor_per_instance import read_audio_segments_only
     from src.pipeline import generate_full_video
@@ -152,6 +153,21 @@ def test_whole_cycle_tones_survive_aac_and_discovery(tmp_path, fps, key):
     matches = sum(K.measured_sound_key(frame) == key for frame in frames)
     assert matches > fps
     assert report["checks"]["sound_cell"]["observed"] == round(matches / len(frames), 3)
+    assert report["checks"]["sound_window"]["observed"]["matches"] > fps/2
+
+
+@pytest.mark.parametrize("attack", range(4))
+def test_short_gated_frames_keep_the_requested_attack_and_crossing_bins(attack):
+    key = f"s2.08-4-0-{attack}-0"
+    ordinal = K.sound_v2_key_to_ordinal(key)
+    for fps in (48, 56, 59, 60):
+        segment, _ = synth_v2_cells([ordinal], 1000, fps=fps, seed=8)
+        pcm = _pcm(segment)
+        for i in range(fps):
+            frame = pcm[round(i*44100/fps):round((i+1)*44100/fps)]
+            m = measure_audio_frame(frame, 44100)
+            assert K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"],
+                                  m["attack_ratio"], m["zcr"]) == key
 
 
 def test_plan_cell_reports_expected_hit_rate_honestly():

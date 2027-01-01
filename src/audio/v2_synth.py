@@ -82,7 +82,9 @@ def render_frame(
     if colour == "smooth" and not long_tone:
         # Match the mean level of each half with one smooth modulation cycle.
         # Equal levels at both ends avoid high-frequency leakage at the join.
-        env = .5 + np.clip((r-.5)*np.pi/2, -.5, .5)*np.sin(2*np.pi*np.arange(n)/n)
+        # Leave a 7% floor at the trough. Near-zero carrier levels let
+        # AAC residue dominate crossing counts under steep attacks.
+        env = .5 + np.clip((r-.5)*np.pi/2, -.43, .43)*np.sin(2*np.pi*np.arange(n)/n)
     else:
         env = np.empty(n)
         half = FFT_MAX // 2 if long_tone else max(1, n // 2)
@@ -124,7 +126,7 @@ def _hit(x: np.ndarray, sr: int, ordinal: int) -> bool:
     return K.sound_v2_key_to_ordinal(key) == ordinal
 
 
-def _candidates(ordinal: int) -> list[dict[str, Any]]:
+def _candidates(ordinal: int, sr: int, fps: float) -> list[dict[str, Any]]:
     c = K.sound_v2_cell_center(ordinal)
     _, band, flatness, _, zcr = K.decode_sound_v2_ordinal(ordinal)
     lo = 0.0 if band == 0 else K.SOUND_V2_BAND_EDGES[band - 1]
@@ -136,6 +138,11 @@ def _candidates(ordinal: int) -> list[dict[str, Any]]:
             for f in freqs:
                 out.append({"freq": float(min(max(f, 30.0), 20000.0)), "noise_ratio": ratio, "colour": colour})
     if flatness == 0 and zcr < 2:
+        # When even the lowest full sine exceeds the crossing limit,
+        # try the first whole cycle count in the band. A half-bin offset
+        # keeps rounding from sending a short burst below its octave.
+        if fps > 30 and 2*lo >= sr*K.SOUND_V2_ZCR_EDGES[zcr]:
+            freqs.append(lo + fps/2)
         out.extend({"freq": f, "noise_ratio": 0.0, "colour": "gated"} for f in sorted(freqs))
     return out
 
@@ -144,7 +151,7 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
-    options = _candidates(ordinal)
+    options = _candidates(ordinal, sr, fps)
     # A whole-cycle carrier limits leakage into adjacent FFT bins. Append it
     # before sorting to preserve the seeded noise candidates' original indices.
     carrier = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(ordinal))), sr, single=True)
