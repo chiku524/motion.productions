@@ -92,13 +92,13 @@ MAX_MONO_LAYERS = 6
 
 
 def broadband_mix(cells):
-    """One or two low tones and one higher noisy carrier in separate octaves."""
-    if len(cells) not in (2, 3):
+    """Distinct lower tone intervals and one higher noisy carrier."""
+    if not 2 <= len(cells) <= MAX_MONO_LAYERS:
         return False
     *tones, high = sorted(cells, key=lambda c: c["band"])
     return (all(c["amp"] > 0 for c in cells)
-            and len({c["band"] for c in tones}) == len(tones)
-            and all(c["band"] in (2, 3) and c["flat"] == 0 for c in tones)
+            and len({(c["band"], c["zcr"]) for c in tones}) == len(tones)
+            and all(2 <= c["band"] < high["band"] and c["flat"] == 0 for c in tones)
             and high["band"] in (4, 5, 6) and high["flat"] in (2, 3))
 
 

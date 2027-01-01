@@ -287,8 +287,9 @@ def _direct_audio(plan: ScenePlan) -> None:
                     or any(tonal_carrier(c, single=bool(noisy and c["flat"])) is None for c in cells)
                     or len(regions) != len(cells)):
                 plan.warnings.append("Mono mix needs two to six audible tonal cells with compatible crossing rates "
-                                     "in bands 2–6 and distinct band and crossing-rate combinations, or one or two tones "
-                                     "in distinct bands 2–3 plus a broadband cell in bands 4–6 with flatness 2 or 3.")
+                                     "in bands 2–6 and distinct band and crossing-rate combinations, or one to five tones "
+                                     "in distinct lower intervals starting at band 2 plus a broadband cell in bands 4–6 "
+                                     "with flatness 2 or 3.")
                 return
             starts = [0.] * len(cells)
         phases = list(zip(keys[::2], keys[1::2])) if stereo else keys

@@ -825,9 +825,15 @@ All 288 local two-second H.264/AAC renders passed at 160×96. They combined low 
 
 ### Broadband mono trios
 
-For [two tones plus one broadband sound](COMPOSITION.md#two-tones-and-a-broadband-sound-in-mono), the verifier measures both lower octaves separately. It excludes the combined span of those adjacent octaves before measuring the broadband layer. All three layers must match in the same frames. The verifier still checks the original spectrum for unrequested energy and competing peaks. The mix cannot establish how much of the noise inside the two lower octaves came from the higher layer.
+For [two tones plus one broadband sound](COMPOSITION.md#two-tones-and-a-broadband-sound-in-mono), the verifier measures both lower octaves separately. It excludes both tone intervals before measuring the broadband layer. All three layers must match in the same frames. The verifier still checks the original spectrum for unrequested energy and competing peaks. The mix cannot establish how much of the noise inside the two lower octaves came from the higher layer.
 
 All 240 local two-second 160×96 H.264/AAC clips passed. The low tones were `s2.06-2-0-1-0` and `s2.07-3-0-1-1`. We used the four high band/crossing pairs, two flatness bins and three amplitude/seed pairs from the preceding sweep at 12, 16, 20, 21, 22, 24, 30, 48, 50 and 60 fps. Each used attack bin 1. We also tested 36 mismatched flatness requests, including 12 clean trios scored as noisy. All failed the high layer. In 24 AAC edits, filtering out either low tone, the high carrier or the noise floor failed the targeted layer and joint check. Local balanced-worker probes replayed a trio at 12 and 60 fps using only cell IDs and frame rate.
+
+### One broadband layer with up to five tones
+
+For [larger mono mixes](COMPOSITION.md#up-to-five-tones-with-a-broadband-sound), the verifier removes the union of the lower tone intervals before measuring the highest layer. It preserves the noise between nonadjacent intervals. It rebuilds this mask on the shorter frequency grid for frames longer than 2,048 samples. The original signal still supplies coverage and competing-peak evidence. The mix cannot identify noise hidden inside removed intervals or separate multiple independent noise floors.
+
+All 192 local two-second 160×96 H.264/AAC clips passed at 12, 21, 24, 30, 48 and 60 fps. We used 16 combinations of lower tones and a higher carrier in band 5 or 6, each with flatness 2 and 3, attack bin 1 and seed 8. The six-layer mix also passed 12 cases with attack bin 2 and seed 42. Changing the expected flatness between 2 and 3 failed both the noisy layer and the joint check in all 204 cases. Five separately filtered AAC tracks failed those checks while retaining a clean tone. Very quiet tones and stronger attacks still need broader testing.
 
 ### Slow broadband pairs
 

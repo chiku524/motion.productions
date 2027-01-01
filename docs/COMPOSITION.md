@@ -103,7 +103,7 @@ The frequency interval compatible with each tone's band and zero-crossing rate m
 
 > Mono mix: sound named Low Reed, plus sound named Wind Chime. A solid red frame.
 
-For this example map Low Reed to `s2.07-3-0-1-1` and Wind Chime to `s2.08-5-3-1-2`. Either order works. Choose one tonal cell in band 2 or 3 and one broadband cell in band 4, 5 or 6 with flatness bin 2 or 3. Both need nonzero amplitude and compatible crossing rates. The noisy layer needs at least 80 Hz of usable carrier range. The renderer averages the low tone and the seeded broadband waveform at equal gain and requests 192 kbps mono AAC.
+For this example map Low Reed to `s2.07-3-0-1-1` and Wind Chime to `s2.08-5-3-1-2`. Either order works. Choose one broadband cell in band 4, 5 or 6 with flatness bin 2 or 3 and one clean tone in a lower band starting at band 2. Both need nonzero amplitude and compatible crossing rates. The noisy layer needs at least 80 Hz of usable carrier range. The renderer averages the low tone and the seeded broadband waveform at equal gain and requests 192 kbps mono AAC.
 
 Use 12–60 fps for [independent broadband verification](OUTPUT_VERIFICATION.md#broadband-mono-pairs). At [12–21 fps](OUTPUT_VERIFICATION.md#slow-broadband-pairs) the renderer tapers the envelope inside each frame to keep both layers separable. This can change the perceived rhythm. Two noisy layers and flatness bin 1 remain unsupported.
 
@@ -111,7 +111,13 @@ Use 12–60 fps for [independent broadband verification](OUTPUT_VERIFICATION.md#
 
 > Mono mix: sound named Wind Chime, plus sound named Low Reed, plus sound named Copper Pipe. A solid red frame.
 
-Add Copper Pipe (`s2.06-2-0-1-0`) to the pair above. The two clean tones must occupy bands 2 and 3 separately. The higher layer uses the same broadband rules as the pair. All three play simultaneously at one-third gain in any prompt order. The [decoded checks](OUTPUT_VERIFICATION.md#broadband-mono-trios) report the individual layers in prompt order.
+Add Copper Pipe (`s2.06-2-0-1-0`) to the pair above. These clean tones occupy bands 2 and 3 separately. The higher layer uses the same broadband rules as the pair. All three play simultaneously at one-third gain in any prompt order. The [decoded checks](OUTPUT_VERIFICATION.md#broadband-mono-trios) report the individual layers in prompt order.
+
+## Up to five tones with a broadband sound
+
+Try “Mono mix: sound named Low Reed, plus sound named Silver Bell, plus sound named Copper Pipe, plus sound named Glass Note, plus sound named Wood Chime, plus sound named High Wind.”
+
+For this standalone example, map the six names in order to `s2.06-2-0-1-0`, `s2.07-3-0-1-1`, `s2.08-4-0-1-1`, `s2.07-4-0-1-2`, `s2.07-5-0-1-2` and `s2.08-6-3-1-3`. These are example aliases. Use names available in your registry. The two tones in band 4 use separate crossing-rate intervals. Every clean interval must span at least 120 Hz and sit in a band below the noisy carrier. You can omit any subset of the five tones as long as one remains. Each layer gets an equal share of the mono mix. [Decoded verification](OUTPUT_VERIFICATION.md#one-broadband-layer-with-up-to-five-tones) checks the remaining noise floor and every tone.
 
 ## Paired travel with a moving camera
 

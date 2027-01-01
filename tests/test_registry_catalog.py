@@ -775,7 +775,42 @@ def test_broadband_trio_measures_all_layers_in_prompt_order(config, tmp_path, fp
         assert checks["sound_mix"]["status"] == "fail"
 
 
-@pytest.mark.parametrize("key", ["s2.08-4-3-1-1", "s2.08-4-0-1-1", "s2.07-2-0-1-0"])
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps,order", [(12, (2, 4)), (21, (0, 4, 2)), (24, (3, 1, 4, 0)),
+                                        (48, (4, 0, 3, 2, 1)), (60, (1, 2, 3, 4, 5, 0))])
+def test_broadband_mix_distinct_lower_intervals(config, tmp_path, fps, order):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    mappings = [TONES[0], dict(TONES[0], name="Glass Note", key="s2.07-3-0-1-1"),
+                TRIO_TONES[0], TONES[1], dict(TRIO_TONES[2], key="s2.08-6-3-1-3"),
+                dict(TONES[0], name="Wood Chime", key="s2.07-4-0-1-2")]
+    if len(order) == 2:
+        mappings[4] = dict(TRIO_TONES[2], key="s2.08-5-2-1-2")
+    config["registry_mappings"] = [mappings[i] for i in order]
+    prompt = "A solid red frame. Mono mix: " + ", plus ".join(
+        f"sound named {mappings[i]['name']}" for i in order) + "."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    assert [b["gain"] for b in shot.bindings if b["domain"] == "sound"] == [1/len(order)]*len(order)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "mix.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    # The high carrier survives this filter, but its upper noise floor does not.
+    changed = tmp_path / "filtered.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af",
+                    "lowpass=f=7500:p=2,lowpass=f=7500:p=2", "-c:a", "aac", "-b:a", "192k", str(changed)],
+                   check=True)
+    checks = verify_output(changed, prompt, 2, bindings=shot.bindings[::-1])["checks"]
+    assert checks[f"sound_layer_{order.index(4)+1}"]["status"] == checks["sound_mix"]["status"] == "fail"
+    assert checks[f"sound_layer_{order.index(2 if 2 in order else 0)+1}"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("key", ["s2.08-4-3-1-1", "s2.08-6-0-1-3", "s2.07-2-0-1-0"])
 def test_broadband_trio_rejects_multiple_floors_and_conflicting_tones(config, key):
     config.pop("api_base")
     config["registry_mappings"] = [dict(TRIO_TONES[0], key=key), TONES[0],
@@ -788,7 +823,7 @@ def test_broadband_trio_rejects_multiple_floors_and_conflicting_tones(config, ke
 def test_broadband_mono_needs_separation(config):
     config.pop("api_base")
     config["registry_mappings"] = [TONES[0], dict(TONES[1], key="s2.08-5-2-1-2")]
-    for key in ("s2.08-5-3-1-2", "s2.08-4-0-1-1"):
+    for key in ("s2.08-5-3-1-2", "s2.08-5-0-1-2", "s2.08-6-0-1-3"):
         config["registry_mappings"][0] = dict(TONES[0], key=key)
         rejected = plan.compile_scene_plan(MONO, 2, config=config, seed=42)
         assert not any(b["domain"] == "sound" for b in rejected.bindings)

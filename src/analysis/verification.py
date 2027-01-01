@@ -2950,11 +2950,14 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     noisy = broadband_mix(cells)
     intervals = list(_tone_intervals(cells))
     if noisy:
-        # The clean layers occupy band 2, band 3 or both adjacent bands.
-        # Determine their joint span independently of prompt order.
+        # Gaps between clean octaves still carry the broadband layer.
         tones = [span for span, cell in zip(intervals, cells) if not cell["flat"]]
-        tone_low = min(low for low, _ in tones)
-        tone_high = max(high for _, high in tones)
+
+        def retain_floor(hz):
+            keep = np.ones(hz.shape, dtype=bool)
+            for low, high in tones:
+                keep &= (hz < low) | (hz >= high)
+            return keep
     if any((high - low) * min(2, frames) < 6 * fps for low, high in intervals):
         check("sound_mix", None, fps, "at least six frequency bins per tone interval within two frames")
         return
@@ -3016,17 +3019,17 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
                 continue
             if noisy and cell["flat"]:
                 # Retain the broadband floor when measuring the noisy layer.
-                # Exclude only the clean tones' octaves.
-                selected = (frequencies < tone_low) | (frequencies >= tone_high)
+                # Exclude only the clean tone intervals.
+                selected = retain_floor(frequencies)
             isolated = np.where(selected, spectrum, 0)
             recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
             m = measure_audio_frame(recovered, RATE)
             if noisy and cell["flat"]:
-                # Exclude the masked octave from both means. Artificial
+                # Exclude masked intervals from both means. Artificial
                 # zeros in a band stop would collapse the geometric mean.
                 if chunk.size > FFT_MAX:
                     hz = np.fft.rfftfreq(FFT_MAX, 1/RATE)
-                    retained = (hz < tone_low) | (hz >= tone_high)
+                    retained = retain_floor(hz)
                     magnitudes = np.abs(np.fft.rfft(recovered[:FFT_MAX])[retained])
                 else:
                     magnitudes = np.abs(spectrum[selected])
