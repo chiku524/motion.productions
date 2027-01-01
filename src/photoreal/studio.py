@@ -81,6 +81,16 @@ def prepare(plan):
     }
     spec.instance["studio"] = recipe
     recipe["surfaces"] = {}
+    actions = spec.instance.get("actions") or []
+    if (softness and len(layers) == 2 and len(actions) == 1 and actions[0]["verb"] == "orbit"
+            and not re.search(r"\bmirror\b", lighting_text, re.I)):
+        # Leave room below the orbit for the cast shadow and clear floor.
+        # At 16:9 the strip extends 2.1 projected radii from the center.
+        reach = actions[0].get("radius", .27)
+        projection = float(np.abs(_BOX_AXES[:, 1]).sum()) if any(layer["kind"] == "rect" for layer in layers) else 1.
+        limit = min(.058, (.49 - reach) * 9/16 / 2.1) / projection
+        for layer in layers:
+            layer["width_radius"] = min(layer["width_radius"], limit)
     for binding in plan.bindings:
         if binding["domain"] == "geometry" and binding["key"] == "width":
             # Project all three local half-axes onto the screen's x axis.

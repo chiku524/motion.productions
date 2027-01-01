@@ -534,7 +534,7 @@ In two-second 320×192 procedural and studio clips at 12, 24, 30 and 60 fps, req
 
 ## Hard and soft studio shadows
 
-The `shadow_softness` check looks beside a single tracked ball or box, opposite the requested light. It measures a vertical brightness profile across a narrow strip of floor. The baseline interpolates between the median brightness at each end of the strip. A shadow needs a dip of at least ten RGB levels near the subject's base and one connected interval at half that depth. The verifier interpolates the two crossings and divides the width by the larger tracked dimension. An absent shadow fails. A clipped strip, a lost track or a subject under 20 sampled pixels tall leaves the check unsupported.
+The `shadow_softness` check looks beside a single tracked ball or box, opposite the requested light. It measures a vertical brightness profile across a narrow strip of floor. The baseline interpolates between the median brightness at each end of the strip. A shadow needs a dip of at least ten RGB levels near the subject's base and one connected interval at half that depth. The verifier interpolates the two crossings and divides the width by the larger tracked dimension. An absent shadow fails. A lost track leaves the check unsupported. A clipped strip or a subject under 20 sampled pixels tall prevents a pass. Other frames can still establish a failure.
 
 | Subject | Hard shadow | Soft shadow |
 | --- | --- | --- |
@@ -579,13 +579,21 @@ All 48 two-second clips passed at 24 fps across six red and blue pair arrangemen
 
 ### Lighting during independent moves and orbits
 
-The verifier tracks sphere finishes in prompt order during both simultaneous travel and timed handoffs. It checks lighting even during the stationary portion of each track. Both shapes must remain visible. A requested shadow measurement stays unsupported if either floor sample is obstructed or clipped.
+The verifier tracks sphere finishes in prompt order during both simultaneous travel and timed handoffs. It checks lighting even during the stationary portion of each track. Both shapes must remain visible. See [partial shadow visibility](#partial-shadow-visibility) for how the verifier handles obstruction and clipping.
 
-At 256×144 and 320×192, 24 two-second studio clips passed with warm hard or cool soft light from either side. These included simultaneous moves by two spheres, two spheres following successive paths and a cube moving alongside a sphere. In 16 additional orbits, direction and cast passed, but shadow width was unavailable in part of the orbit. All 16 reports correctly remained unsupported. At 1280×720 we used the Bright Ember registry alias and omitted the shadow requirement on orbits. All 20 HD clips passed. Reversing the requested light direction failed the direction check on all 60 files. The sweep used 24 fps and seed 42.
+At 256×144 and 320×192, 24 two-second studio clips passed with warm hard or cool soft light from either side. These included simultaneous moves by two spheres, two spheres following successive paths and a cube moving alongside a sphere. In 16 additional orbits, direction and cast passed, but shadow width was unavailable in part of the orbit. The original check marked all 16 unsupported. At 1280×720 we used the Bright Ember registry alias and omitted the shadow requirement on orbits. All 20 HD clips passed. Reversing the requested light direction failed the direction check on all 60 files. The sweep used 24 fps and seed 42.
 
 ### Paired shadows
 
-For these pairs, the verifier measures a floor strip beside each subject using the [shape-specific shadow thresholds](#hard-and-soft-studio-shadows). Both widths must match in the same frames, covering at least 80% of each window. The `shadow_softness` report gives the two median width ratios in prompt order. A strip that crosses the other subject's bounding box, extends outside the frame or loses its track leaves the check unsupported. Nearby shadows can still blend.
+For these pairs, the verifier measures a floor strip beside each subject using the [shape-specific shadow thresholds](#hard-and-soft-studio-shadows). Both widths must match in the same frames, covering at least 80% of each window. The `shadow_softness` report gives the two median width ratios in prompt order. The verifier excludes the neighboring bounding box from the floor sample. Nearby shadows can still blend.
+
+#### Partial shadow visibility
+
+If a neighbor intrudes on a strip, the verifier uses the larger clear section only when it still contains at least four columns and 75% of the original width. Otherwise the sample is unknown. Obscured frames remain in the denominator and never count as matches. If fewer than 80% match, the verifier tests the most favorable interpretation of every unknown. A window still below 80% proves failure. Otherwise the result is unsupported. A mismatch on one visible subject counts against both interpretations even when the other strip is hidden.
+
+The report records `obscuredFrames` for the reported window and `clippedOrSmallFrames` for the whole shot. A clipped or undersized sample anywhere prevents a pass. Medians use measured widths only. A wholly hidden subject has a null median.
+
+We tested two clockwise turns at 24 fps for two seconds with seed 42. With the new visibility check alone, 21 of 36 clips passed and 15 lacked enough evidence. The studio now reserves floor space for a tilted cube and its shadow in non-mirror orbits. All 36 rerenders passed and all 36 reversed softness requests failed. The sweep covered sphere around sphere, sphere around cube and cube around sphere, with warm hard and cool soft lighting from either side. The smaller renders used red and blue at 256×144 and 320×192. The 1280×720 renders replaced red with the Bright Ember registry alias. These measurements use the default 27% radius.
 
 A blue cube following a red ball under cool light from the left at 1280×720 measured 0.1553 and 0.1984 for hard shadows, then 0.2572 and 0.3269 for soft. Both weakest windows matched 24 of 24 frames. Combining a hard shadow on one side with a soft shadow on the other in a separate split-screen test matched zero frames for either request.
 

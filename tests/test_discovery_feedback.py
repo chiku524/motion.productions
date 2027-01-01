@@ -420,18 +420,16 @@ def test_motion_pair_lighting_probe(monkeypatch, group, action):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    light = "warm" if group == "orbit" else "warm hard"
-    prompt = f"A glossy red ball {action}. {light} light from the left. Fixed camera."
+    prompt = f"A glossy red ball {action}. Warm hard light from the left. Fixed camera."
     plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
-    for reason in ("light_side", "finish_1"):
+    for reason in ("light_side", "finish_1", "shadow_softness"):
         feedback.capture(prompt, plan, {"status": "fail", "checks": {reason: {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
     assert fields["group"] == group and fields["studio"]
     assert fields["finishes"] == {"finish_1": "glossy", "finish_2": "matte"}
     assert fields["lighting"]["light_cast"] == "warm" and fields["lighting"]["light_side"] == "left"
-    if group != "orbit":
-        assert fields["lighting"]["shadow_softness"] == "hard"
+    assert fields["lighting"]["shadow_softness"] == "hard"
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"
 

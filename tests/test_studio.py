@@ -95,7 +95,51 @@ def test_shadow_profile_obscured_by_neighbor():
     frame = np.full((120, 160, 3), 180, dtype=np.uint8)
     frame[62:76, 70:90] = 80
     assert _shadow_width(frame, (30, 30, 40, 40), "left") > .26
-    assert _shadow_width(frame, (30, 30, 40, 40), "left", neighbor=(78, 30, 40, 40)) is None
+    assert np.isnan(_shadow_width(frame, (30, 30, 40, 40), "left", neighbor=(78, 30, 40, 40)))
+    # Four of the five columns remain. Exclude the red neighbor at the edge.
+    frame[:, 80:] = (240, 10, 10)
+    assert _shadow_width(frame, (30, 30, 40, 42), "left", neighbor=(80, 30, 40, 40)) > .26
+
+
+@pytest.mark.parametrize("hidden,bad,expected", [(4, 0, True), (5, 0, None), (5, 5, False), (48, 0, None)])
+def test_partial_shadow_evidence_across_windows(hidden, bad, expected):
+    import json
+
+    from src.analysis.verification import _check_lighting
+
+    rows = [[.15, .18] for _ in range(48)]
+    # A moving neighbor obscures one profile across the boundary between
+    # seconds. A visible wrong shadow on the other side must still count.
+    start = 24-hidden//2
+    for row in rows[start:start+hidden]:
+        row[0] = np.nan
+    for row in rows[start:start+bad]:
+        row[1] = .34
+
+    def check(key, ok, observed, target):
+        assert key == "shadow_softness" and bool(ok) == bool(expected)
+        assert (ok is None) == (expected is None)
+        assert observed["obscuredFrames"] == min(hidden, 24)
+        json.dumps(observed, allow_nan=False)
+
+    wants = {"shadow_softness": "hard", "pair_boxes": [False, False]}
+    _check_lighting({"shadow_softness": rows}, wants, True, 24, 48, check)
+
+
+@pytest.mark.parametrize("width,expected", [(.15, None), (.34, False)])
+def test_clipped_shadow_cannot_pass_or_hide_failure(width, expected):
+    from src.analysis.verification import _check_lighting
+
+    rows = [[width, .18] for _ in range(24)]
+    rows[0][0] = None
+    evidence = {}
+
+    def check(key, ok, observed, target):
+        evidence[key] = ok, observed["clippedOrSmallFrames"]
+
+    wants = {"shadow_softness": "hard", "pair_boxes": [False, False]}
+    _check_lighting({"shadow_softness": rows}, wants, True, 24, 24, check)
+    assert evidence["shadow_softness"] == (expected, 1)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
@@ -347,7 +391,8 @@ def test_orbit_checks_finish_independently_of_motion(config, tmp_path, center):
     ("glossy red ball moves right while a matte blue ball moves left", "warm hard"),
     ("matte red ball moves from (20%, 25%) to (80%, 25%), then at 0.75 seconds "
      "a glossy blue ball moves from (80%, 70%) to (20%, 70%)", "cool soft"),
-    ("glossy red ball orbits a matte blue ball twice clockwise", "warm"),
+    ("glossy red ball orbits a matte blue ball twice clockwise", "warm hard"),
+    ("glossy red ball orbits a matte blue ball twice clockwise", "cool soft"),
 ])
 def test_lit_motion_pair(config, tmp_path, action, light):
     prompt = f"A {action}. {light} light from the left. Fixed camera."
@@ -364,8 +409,28 @@ def test_lit_motion_pair(config, tmp_path, action, light):
         assert checks[key]["status"] == "fail", checks
         assert checks["two_subjects"]["status"] == "pass"
     if "orbits" in action:
-        checks = verify_output(path, prompt.replace("warm", "warm hard"), 2, bindings=plan.bindings)["checks"]
-        assert checks["shadow_softness"]["status"] == "unsupported"
+        evidence = gen.last_verification["checks"]["shadow_softness"]["observed"]
+        assert 0 < evidence["obscuredFrames"] <= 4
+        assert 20 <= evidence["matches"] <= 24 - evidence["obscuredFrames"]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("pair", ["red cube orbits a blue ball", "red ball orbits a blue cube"])
+@pytest.mark.parametrize("softness", ["hard", "soft"])
+def test_rotated_cube_orbit_leaves_floor_for_shadows(config, tmp_path, pair, softness):
+    config["output"].update(width=256, height=144)
+    prompt = (f"A {pair} twice clockwise with a radius of 27%. "
+              f"Warm {softness} light from the left. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "lit.mp4")
+    checks = gen.last_verification["checks"]
+    assert gen.last_verification["status"] == "pass", checks
+    assert checks["shadow_softness"]["observed"]["clippedOrSmallFrames"] == 0
+    assert checks["orbit_distance"]["expected"] == .27
+    other = "soft" if softness == "hard" else "hard"
+    altered = verify_output(path, prompt.replace(softness, other), 2, bindings=plan.bindings)
+    assert altered["checks"]["shadow_softness"]["status"] == "fail"
 
 
 def test_finish_in_color_label_does_not_change_material(config):

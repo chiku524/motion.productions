@@ -1753,7 +1753,7 @@ def _background(frame, first, boxes, measurements, index):
 
 
 def _shadow_width(frame, box, side, *, angular=False, neighbor=None):
-    """Measure the width at half depth of a shadow beside the subject."""
+    """Measure width at half depth. NaN marks a tracked neighbor covering the strip."""
     left, top, width, height = box
     inner, outer = (.05, .18) if angular else (.14, .26)
     near, far = max(2, round(inner*height)), round(outer*height)
@@ -1769,7 +1769,15 @@ def _shadow_width(frame, box, side, *, angular=False, neighbor=None):
     if neighbor:
         x, y, w, h = neighbor
         if a < x+w and b > x and start < y+h and stop > y:
-            return None
+            # A glancing overlap can leave enough independent columns for
+            # the median. Never sample pixels inside the neighboring box.
+            keep_left, keep_right = x-a, b-(x+w)
+            if max(keep_left, keep_right) < max(4, .75*(b-a)):
+                return np.nan
+            if keep_left > keep_right:
+                b = x
+            else:
+                a = x+w
     profile = np.median(frame[start:stop, a:b].mean(axis=2), axis=1)
     end = max(2, round(.08*height))
     baseline = np.linspace(np.median(profile[:end]), np.median(profile[-end:]), len(profile))
@@ -1816,22 +1824,44 @@ def _light_cast(frame, box, *others):
 def _check_lighting(measurements, wants, visible, fps, frames, check):
     if "shadow_softness" in wants:
         widths = measurements["shadow_softness"]
-        if not visible or len(widths) != frames or any(None in row for row in widths):
+        if not visible or len(widths) != frames:
             check("shadow_softness", None)
         else:
             softness = wants["shadow_softness"]
             shapes = wants.get("pair_boxes", [bool(wants.get("box"))])
             bounds = []
+            # Never credit a hidden strip. A measured mismatch on the other
+            # subject still rules out a joint match in the same frame.
+            # None indicates a clipped or undersized strip. Such a shot
+            # cannot pass, but usable frames can still disprove the request.
+            clipped = np.array([[value is None for value in row] for row in widths])
+            samples = np.asarray(widths, dtype=float)
+            hidden = np.isnan(samples) & ~clipped
             matches = np.ones(frames, dtype=bool)
-            for angular, values in zip(shapes, np.asarray(widths).T):
+            possible = matches.copy()
+            for angular, values in zip(shapes, samples.T):
                 cutoff = .20 if angular else .26
                 lower, upper = (.08, cutoff) if softness == "hard" else (cutoff, .5)
-                matches &= (values >= lower) & (values < upper)
+                hit = (values >= lower) & (values < upper)
+                matches &= hit
+                possible &= hit | np.isnan(values)
                 bounds.append(f"[{lower}, {upper})")
             start, count, size = _weakest_window(matches, fps, frames)
-            ratios = np.median(widths, axis=0).round(4).tolist()
-            check("shadow_softness", count >= .8*size,
+            verdict = count >= .8*size and not clipped.any()
+            if not verdict and (hidden.any() or clipped.any()):
+                # If even counting every unknown as correct cannot rescue a
+                # window, report that window as direct evidence of failure.
+                worst, best, length = _weakest_window(possible, fps, frames)
+                if best >= .8*length:
+                    verdict = None
+                else:
+                    start, size = worst, length
+                    count = int(matches[start:start+size].sum())
+            ratios = [round(float(np.nanmedian(col)), 4) if np.isfinite(col).any() else None for col in samples.T]
+            check("shadow_softness", verdict,
                   {"startFrame": start, "matches": count, "frames": size,
+                   "obscuredFrames": int(hidden[start:start+size].any(axis=1).sum()),
+                   "clippedOrSmallFrames": int(clipped.any(axis=1).sum()),
                    "medianWidthRatio": ratios[0] if len(ratios) == 1 else ratios},
                   f"{softness} shadow width in {' and '.join(bounds)} of subject size in >= 80% of each window")
     if "light_cast" in wants:
