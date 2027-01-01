@@ -173,6 +173,10 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
         # noise per FFT bin grows with sqrt(N). Scale the RMS ratio to hold
         # the noise floor relative to the mean spectral magnitude.
         ratio = (0., .47, 1.2, 4.1)[bins["flat"]] / np.sqrt(min(FFT_MAX, sr/fps))
+        # During the quiet half of a rising frame, AAC residue and noise
+        # can push slow crossings above 6% even with ample flatness.
+        if fps > 30 and bins["flat"] == 3 and bins["attack"] == 0 and bins["zcr"] == 1:
+            ratio *= .69
         if overtone:
             carrier = c["peak_hz"]
             ratio *= 1.8

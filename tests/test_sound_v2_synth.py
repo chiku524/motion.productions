@@ -135,6 +135,7 @@ def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
     (24, "s2.08-3-0-1-1"), (30, "s2.08-6-0-1-2"), (48, "s2.08-6-0-1-3"), (60, "s2.08-7-0-1-3"),
     (30, "s2.08-6-0-3-2"), (30, "s2.08-7-0-3-3"), (60, "s2.08-4-0-3-0"),
     (12, "s2.08-4-1-1-3"), (24, "s2.08-5-3-1-2"), (60, "s2.08-4-2-1-3"),
+    (48, "s2.08-4-3-0-1"), (60, "s2.08-3-3-0-1"), (60, "s2.08-4-3-0-1"),
     (60, "s2.08-3-1-1-1"), (60, "s2.08-6-3-1-3")])
 def test_whole_cycle_tones_survive_aac_and_discovery(tmp_path, fps, key):
     from src.knowledge.extractor_per_instance import read_audio_segments_only
