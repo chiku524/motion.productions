@@ -647,7 +647,7 @@ def generate_audio_from_pure_sounds(
         import numpy as np
         from .v2_synth import synth_v2_cells
         layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,
-                                 periodic=not (entry.get("bins") or {}).get("flat"),
+                                 periodic=True,
                                  sample_rate=sample_rate, fps=fps)[0] for entry in entries]
         # Average in floating point before quantizing once to avoid clipping
         # and preserve equal gain regardless of registry order.

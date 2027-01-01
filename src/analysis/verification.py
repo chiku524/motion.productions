@@ -2566,9 +2566,6 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     if channels != 1:
         return
     noisy = broadband_pair(cells)
-    if noisy and RATE / fps > FFT_MAX:
-        check("sound_mix", None, fps, "broadband mono requires one video frame within the acoustic FFT window")
-        return
     intervals = list(_tone_intervals(cells))
     if any((high - low) * min(2, frames) < 6 * fps for low, high in intervals):
         check("sound_mix", None, fps, "at least six frequency bins per tone interval within two frames")
@@ -2640,7 +2637,12 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
             if noisy and cell["flat"]:
                 # Exclude the masked octave from both means. Artificial
                 # zeros in a band stop would collapse the geometric mean.
-                magnitudes = np.abs(spectrum[selected])
+                if chunk.size > FFT_MAX:
+                    hz = np.fft.rfftfreq(FFT_MAX, 1/RATE)
+                    retained = (hz < tone_low) | (hz >= tone_high)
+                    magnitudes = np.abs(np.fft.rfft(recovered[:FFT_MAX])[retained])
+                else:
+                    magnitudes = np.abs(spectrum[selected])
                 m["spectral_flatness"] = float(np.exp(np.log(magnitudes + 1e-12).mean())
                                                / (magnitudes.mean() + 1e-12))
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])

@@ -82,7 +82,7 @@ def render_frame(
         tone = np.sin(round(freq * n / sr) * phase) * gate + base * np.sin(phase)
     else:
         tone = np.sqrt(2.0) * np.sin(2 * np.pi * freq * t + rng.uniform(0, 2 * np.pi))
-    noise_colour = "white" if smooth else colour
+    noise_colour = "white" if smooth or colour == "periodic" else colour
     x = tone + noise_ratio * _noise(rng, n, noise_colour, sr) if noise_ratio > 0 else tone
     # first-half vs second-half level share -> measured attack_ratio
     r = min(0.97, max(0.03, attack_ratio))
@@ -158,7 +158,7 @@ def _candidates(ordinal: int, sr: int, fps: float, channel_handoff: bool) -> lis
 
 
 def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0,
-              channel_handoff: bool = False) -> dict[str, Any]:
+              channel_handoff: bool = False, periodic: bool = False) -> dict[str, Any]:
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
@@ -180,8 +180,21 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
         if overtone:
             carrier = c["peak_hz"]
             ratio *= 1.8
+        colour = "overtone" if overtone else "smooth"
+        if periodic and sr/fps > FFT_MAX:
+            # Mixed layers need whole cycles across the entire frame for
+            # separation, even when the extractor sees a shorter window.
+            colour = "periodic"
+            # The tapered analysis window and AAC both suppress the
+            # measured floor, particularly against a louder low tone.
+            if bins["flat"] == 2:
+                ratio *= 1.25
+            if bins["flat"] == 3 and bins["zcr"] == 1:
+                # Allow for extra crossings near the tapered edges.
+                carrier = (carrier + K.SOUND_V2_BAND_EDGES[bins["band"]-1])/2
+            options = []
         options.extend({"freq": carrier, "noise_ratio": float(ratio*factor),
-                        "colour": "overtone" if overtone else "smooth"}
+                        "colour": colour}
                        for factor in (1., 1.3, .8, 1.6, .6))
     elif carrier is not None and not bins["flat"]:
         if sr/fps <= FFT_MAX:
@@ -265,7 +278,11 @@ def synth_v2_cells(
     calibrated = {}
     for o in dict.fromkeys(cells):
         if periodic:
-            freq = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(o))), sample_rate)
+            bins = dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(o)))
+            if bins["flat"]:
+                calibrated[o] = plan_cell(o, sr=sample_rate, fps=fps, seed=seed, periodic=True)
+                continue
+            freq = tonal_carrier(bins, sample_rate)
             if freq is None:
                 raise ValueError("No separated tonal carrier for this cell")
             calibrated[o] = dict(K.sound_v2_cell_center(o), ordinal=o, freq=freq, colour="periodic", noise_ratio=0.)
