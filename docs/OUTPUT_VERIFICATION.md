@@ -8,9 +8,15 @@ The Video AI lab shows checks with each procedural download. Open the measuremen
 
 A failure takes precedence over unsupported checks. Any unsupported check prevents a pass, including unrecognized prompt content. A verifier exception returns an error report. Missing video or audio is a failure, even for a silent request. Long clips over 60 seconds are unsupported. Reports include no raw prompt text.
 
+## Alternate media tracks
+
+The Python renderer delivers one video stream and one audio stream. Verification checks their counts during the existing ffprobe timing passes. Multiple video tracks leave `video_streams` unsupported and stop visual scoring. Multiple soundtracks leave `audio_streams` unsupported and stop sound scoring. The report records the observed count and the expected count of one. An earlier failed check still takes precedence. A single audio stream can contain multiple channels.
+
+Previously a silent blue clip passed even when the player default was a second video showing red or a second soundtrack playing a 440 Hz tone. Both files also supplied 12 audio observations during a short synchronized discovery read. We tested 45 two-second H.264/AAC clips at 12, 24 and 60 fps using mono, stereo and 5.1 audio. All nine single-track pairs passed. All 36 files with an alternate video or audio track were unsupported whether the first or second track was marked as default. The check cannot select a preferred language or angle. It also counts a cover image reported as video.
+
 ## Video presentation timing
 
-The verifier assumes constant cadence when relating frame numbers to motion, impacts and sound changes. It uses FFmpeg in passthrough mode to decode each frame once. The `video_timing` check uses ffprobe to read presentation timestamps from the first video stream. It sorts them into display order because H.264 can encode frames out of order. The packet count must match the decoded frame count. Relative to the stream's rational average frame rate, each presentation time must be within 0.1 frame of a uniform schedule starting at zero. The report identifies the largest deviation and its zero-based frame index.
+The verifier assumes constant cadence when relating frame numbers to motion, impacts and sound changes. It uses FFmpeg in passthrough mode to decode each frame once. The `video_timing` check uses ffprobe to read presentation timestamps from the sole video stream. It sorts them into display order because H.264 can encode frames out of order. The packet count must match the decoded frame count. Relative to the stream's rational average frame rate, each presentation time must be within 0.1 frame of a uniform schedule starting at zero. The report identifies the largest deviation and its zero-based frame index.
 
 This check targets the project's H.264 MP4 format with one packet per frame. Variable-rate clips outside the tolerance fail. Missing timestamps or ffprobe leave timing unsupported. In either case the verifier stops before scoring prompt fidelity, so registry retries cannot be triggered by a misleading timeline. Use FFmpeg with `-fps_mode passthrough` support.
 
@@ -75,7 +81,7 @@ These thresholds target the current constant-frame-rate procedural renderer. The
 * Use a tracking grid with a maximum side of 320 samples and record its stride. Check [solid color and stillness](#solid-color-and-stillness) at full resolution.
 * Track one saturated disk or box by hue, density and silhouette. Missing detections fail continuity. Require displacement of at least 10% of frame width for left or right and 10% of frame height for up or down. Count downward excursions with rebounds of at least 4% of frame height. This does not establish object identity, exact shaded RGB or multi-actor interactions.
 * For fixed cameras compare the textured background with the first frame outside the subject bounds. Allow mean channel drift up to five. Blank backgrounds and incomplete tracking of a single subject are inconclusive. Moving scenery and lighting can confound the check.
-* Decode PCM at 44.1 kHz. [Silence and impacts](#silence-and-impacts-across-channels) use every channel of the first audio stream. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
+* Decode PCM at 44.1 kHz. [Silence and impacts](#silence-and-impacts-across-channels) use every channel of the sole audio stream. Group active 10 ms blocks into impact events, compare event onsets to observed contacts within one frame, and check strict decreases in event energy when requested. The detector assumes isolated impacts without competing music.
 * For a named sound.L1 cell remeasure RMS, frequency band, spectral flatness, attack and zero-crossing bins per frame. Require all five to match together on more than half the frames both overall and in each roughly one-second window. A correct frequency alone is insufficient. Semantic sound identity and unsupported narrative requests remain unverified.
 
 ## Solid color and stillness

@@ -26,6 +26,19 @@ def record(prompt, reason, bindings=(), status="fail", duration=1, engine="proce
                      {"status": status, "checks": {reason: {"status": status}}})
 
 
+@pytest.mark.parametrize("kind", ["video_streams", "audio_streams"])
+def test_alternate_tracks_do_not_close_pending_followup(kind):
+    prompt = "A solid blue frame."
+    record(prompt, "solid_rgb")
+    feedback.finish("explorer", feedback.claim("explorer"), True)
+    before = feedback.delivery_outcomes()
+    assert before[0]["awaiting"] == 1
+    record(prompt, kind, status="unsupported")
+    assert feedback.delivery_outcomes() == before
+    record(prompt, "solid_rgb", status="pass")
+    assert feedback.delivery_outcomes()[0]["passed"] == 1
+
+
 def test_followup_needs_a_probe_and_matching_delivery(monkeypatch):
     now = 10_000_000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

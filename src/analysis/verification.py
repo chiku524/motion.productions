@@ -16,6 +16,7 @@ import numpy as np
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import CELL_SAMPLE_RATE, FFT_MAX, has_cell_signal, measure_audio_frame
 from ..audio.timing import inspect_audio
+from ..media_streams import MultipleStreamsError
 from ..knowledge.keyspace import (
     MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix, sound_v2_bins,
 )
@@ -1952,6 +1953,9 @@ def _video_timing(path, frames, fps, check):
     """Return the measured rate only when frame indices represent playback times."""
     try:
         clock = inspect_video(path, frames)
+    except MultipleStreamsError as exc:
+        check("video_streams", None, exc.count, 1)
+        return None
     except ValueError:
         check("video_timing", None, None, "ffprobe presentation timestamps")
         return None
@@ -3373,6 +3377,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         if not clock.continuous:
             return finish()
         samples, onsets, energies = _audio(path, channels=channels)
+    except MultipleStreamsError as exc:
+        check("audio_streams", None, exc.count, 1)
+        return finish()
     except (FileNotFoundError, KeyError, ZeroDivisionError):
         check("audio_timing", None, None, "ffprobe decoded audio timestamps")
         return finish()

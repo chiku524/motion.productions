@@ -223,6 +223,36 @@ def delivery(tmp_path_factory):
     return encode(tmp_path_factory.mktemp("delivery") / "reference.mp4")
 
 
+@pytest.mark.parametrize("kind", ["audio", "video"])
+@pytest.mark.parametrize("default", [0, 1])
+def test_alternate_streams_cannot_certify_playback(tmp_path, kind, default):
+    from src.knowledge.extractor_per_instance import read_audio_segments_only, read_video_once
+    from src.media_streams import MultipleStreamsError
+
+    path = tmp_path / "alternate.mp4"
+    # Track zero satisfies the brief. A player choosing track one will
+    # show a red frame or play a tone instead.
+    video = "color=blue:s=256x144:r=24:d=2"
+    other = video.replace("blue", "red") if kind == "video" else "sine=frequency=440:duration=2"
+    stream = kind[0]
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "lavfi", "-i", video,
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2", "-f", "lavfi", "-i", other,
+                    "-map", "0", "-map", "1", "-map", "2", "-disposition:"+stream+":0", "0" if default else "default",
+                    "-disposition:"+stream+":1", "default" if default else "0", "-c:v", "libx264", "-c:a", "aac",
+                    str(path)], check=True)
+    report = verify_output(path, "A solid blue frame. No sound.", 2)
+    assert report["status"] == "unsupported"
+    assert report["checks"][kind+"_streams"] == {"status": "unsupported", "observed": 2, "expected": 1}
+    assert "silence" not in report["checks"]
+    if kind == "video":
+        assert "solid_rgb" not in report["checks"]
+        with pytest.raises(MultipleStreamsError):
+            read_video_once(path, max_frames=12)
+    else:
+        assert read_video_once(path, max_frames=12)[-1] == []
+        assert read_audio_segments_only(path, fps=24, num_frames=48) == []
+
+
 @pytest.mark.parametrize("shift", [-1.4, .4, 0])
 @pytest.mark.parametrize("rate", ["24", "30000/1001"])
 def test_video_timing_checks_presentation_order(tmp_path, rate, shift):

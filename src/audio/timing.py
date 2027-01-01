@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import subprocess
 
+from ..media_streams import MultipleStreamsError
+
 
 @dataclass(frozen=True)
 class AudioClock:
@@ -24,10 +26,12 @@ def inspect_audio(path: Path, seconds: float) -> AudioClock:
     A leading offset is valid. The subsequent FFmpeg resampler preserves it.
     Packet duration alone can include the gap we want to detect.
     """
-    command = ["ffprobe", "-v", "error", "-select_streams", "a:0",
+    command = ["ffprobe", "-v", "error", "-select_streams", "a",
                "-read_intervals", f"%+{seconds}", "-show_entries",
                "frame=pts,nb_samples:stream=channels,sample_rate,time_base", "-of", "json", str(path)]
     data = json.loads(subprocess.run(command, capture_output=True, timeout=15, check=True).stdout)
+    if len(data.get("streams", [])) > 1:
+        raise MultipleStreamsError("audio", len(data["streams"]))
     if not data.get("streams") or not data.get("frames"):
         raise ValueError("no decoded audio")
     stream = data["streams"][0]

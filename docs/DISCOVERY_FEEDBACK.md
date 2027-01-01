@@ -17,6 +17,12 @@ Each target is deduplicated and ranked by request frequency discounted by attemp
 
 Inspect locally with `docker compose -f docker-compose.local.yml --profile free exec explorer python -m src.knowledge.feedback`. Rows mark the demand, attempts, next eligible time and latest outcome. The queue does not replay user content. To test without a fleet, run `python -m pytest tests/test_discovery_feedback.py`.
 
+## Alternate media tracks
+
+A report with [ambiguous track selection](OUTPUT_VERIFICATION.md#alternate-media-tracks) cannot start a retry, close a pending follow-up or interrupt a recovery streak. A later delivery with a single video and soundtrack can still be compared.
+
+In synchronized MP4 discovery, multiple video tracks prevent choosing a frame clock. Multiple soundtracks leave the unambiguous video available with no audio observations. In local 12-frame samples all 18 alternate video files raised a stream selection error and all 18 alternate audio files returned no sound measurements. The nine single-track controls each returned 12 audio observations. This guard applies to synchronized extraction and sound measurements. Standalone image sampling is unchanged.
+
 ## Weather feedback
 
 Rain and snow are named setting primitives in both the narrative and linguistic catalogs. Worker coverage now has 27 narrative settings and 20 backdrop settings as targets. These counts describe the vocabulary. Existing D1 rows are unchanged by the code update.
