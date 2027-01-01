@@ -268,15 +268,15 @@ def _direct_audio(plan: ScenePlan) -> None:
         keys = [group[0]["key"] if len(group) == 1 else None for group in hits]
         if pairing == "mono_mix":
             from ..audio.v2_synth import tonal_carrier
-            from ..knowledge.keyspace import broadband_mix
+            from ..knowledge.keyspace import MAX_MONO_LAYERS, broadband_mix
 
             cells = [group[0]["recipe"]["bins"] for group in hits if len(group) == 1]
             regions = {(c["band"], c["zcr"]) for c in cells}
             noisy = broadband_mix(cells)
-            if (len(cells) != len(cues) or len(cells) not in (2, 3)
+            if (len(cells) != len(cues) or not 2 <= len(cells) <= MAX_MONO_LAYERS
                     or any(tonal_carrier(c, single=bool(noisy and c["flat"])) is None for c in cells)
                     or len(regions) != len(cells)):
-                plan.warnings.append("Mono mix needs two or three audible tonal cells with compatible crossing rates "
+                plan.warnings.append("Mono mix needs two to six audible tonal cells with compatible crossing rates "
                                      "in bands 2–6 and distinct band and crossing-rate combinations, or one or two tones "
                                      "in distinct bands 2–3 plus a broadband cell in bands 4–6 with flatness 2 or 3.")
                 return

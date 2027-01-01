@@ -86,6 +86,11 @@ def zcr_bin(zcr: Any) -> int:
     return _edge_bin(_num(zcr), SOUND_V2_ZCR_EDGES)
 
 
+# At 44.1 kHz six (band, crossing) regions in bands 2–6 span at least
+# 120 Hz. Band 4 admits two separate carriers.
+MAX_MONO_LAYERS = 6
+
+
 def broadband_mix(cells):
     """One or two low tones and one higher noisy carrier in separate octaves."""
     if len(cells) not in (2, 3):

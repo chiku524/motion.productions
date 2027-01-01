@@ -615,13 +615,42 @@ def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
     assert "mono_mix" not in invalid and "sound_sequence" in issues
 
 
-def test_three_mono_tones_reject_partial_locks_and_conflicting_bands(config):
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("count,fps", [(4, 12), (5, 21), (5, 30), (6, 24), (6, 60)])
+def test_dense_mono_mix_requires_every_layer(config, tmp_path, count, fps):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    layers = (TRIO_TONES + [TONES[1], dict(NEAR_TONES[1], name="River Flute"),
+                            dict(NEAR_TONES[2], name="Glass Chime")])[:count]
+    config["registry_mappings"] = layers
+    prompt = "Mono mix: " + ", plus ".join("sound named " + t["name"] for t in layers) + ". A solid blue frame."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    assert [b["gain"] for b in shot.bindings if b["domain"] == "sound"] == [1/count]*count
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "mix.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    # Remove the highest octave without changing the supplied registry bindings.
+    changed = tmp_path / "filtered.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af",
+                    "lowpass=f=3000,lowpass=f=3000,lowpass=f=3000", "-c:a", "aac", "-b:a", "192k",
+                    str(changed)], check=True)
+    checks = verify_output(changed, prompt, 2, bindings=shot.bindings[::-1])["checks"]
+    assert checks["sound_layer_3"]["status"] == checks["sound_mix"]["status"] == "fail"
+
+
+def test_mono_tones_reject_partial_locks_and_conflicting_bands(config):
     config.pop("api_base")
     config["registry_mappings"] = TRIO_TONES + [TONES[1]]
     adjacent = plan.compile_scene_plan(TRIO.replace("Silver Whistle", "High Bell"), 2, config=config, seed=42)
     assert adjacent.spec.sound_pairing == "mono_mix"
     for prompt in (TRIO.replace("Silver Whistle", "Unknown"),
-                   TRIO[:-1] + ", plus sound named High Bell.", TRIO.replace("Silver Whistle", "Copper Pipe")):
+                   TRIO[:-1] + ", plus sound named High Bell, plus sound named Low Reed.", TRIO.replace("Silver Whistle", "Copper Pipe")):
         shot = plan.compile_scene_plan(prompt, 2, config=config, seed=42)
         assert not any(b["domain"] == "sound" for b in shot.bindings)
         assert any("Mono mix" in warning for warning in shot.warnings)

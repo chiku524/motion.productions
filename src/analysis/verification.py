@@ -17,7 +17,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import CELL_SAMPLE_RATE, FFT_MAX, has_cell_signal, measure_audio_frame
 from ..audio.timing import inspect_audio
 from ..knowledge.keyspace import (
-    SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix, sound_v2_bins,
+    MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix, sound_v2_bins,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -198,7 +198,7 @@ def _requirements(prompt, bindings):
         mix = re.search(r"\bmono mix\s*:\s*$", text[:cues[0].start()]) if cues else None
         if mix:
             changes = []
-            valid = (len(cues) in (2, 3)
+            valid = (2 <= len(cues) <= MAX_MONO_LAYERS
                      and all(re.fullmatch(r"\s*,\s*plus\s+", text[a.end():b.start()])
                              for a, b in zip(cues, cues[1:]))
                      and (broadband_mix(cells) or all(c["flat"] == 0 and c["amp"] > 0

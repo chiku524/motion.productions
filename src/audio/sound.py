@@ -223,7 +223,10 @@ def mix_audio_to_video(
     broadband = (registry_bed or (not audio_path and sound_pairing == "mono_mix")) and any(
         isinstance(s, dict) and (s.get("bins") or {}).get("flat") for s in pure_sounds or []
     )
-    if broadband or (fps > 30 and (sound_pairing == "isolated" or registry_bed)):
+    # With four or more tones the default mono rate can add competing
+    # peaks in the quieter octaves, especially on long video frames.
+    dense_mix = not audio_path and sound_pairing == "mono_mix" and len(pure_sounds or []) >= 4
+    if broadband or dense_mix or (fps > 30 and (sound_pairing == "isolated" or registry_bed)):
         aac_options = ["-b:a", "320k" if audio.channels == 2 else "192k"]
         # With rapid channel changes the fast AAC quantizer preserves
         # quiet gaps more reliably at the same stereo bitrate.
@@ -643,7 +646,9 @@ def generate_audio_from_pure_sounds(
         raise RuntimeError("pydub is required for audio. Install with: pip install pydub") from e
 
     entries = [e for e in (pure_sounds or []) if isinstance(e, dict)]
-    if pairing_kind == "mono_mix" and len(entries) in (2, 3):
+    from ..knowledge.keyspace import MAX_MONO_LAYERS
+
+    if pairing_kind == "mono_mix" and 2 <= len(entries) <= MAX_MONO_LAYERS:
         import numpy as np
         from .v2_synth import synth_v2_cells
         layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,

@@ -709,8 +709,8 @@ def _probe_prompt(fields):
         return f"{cues[0]}{changes}. A solid blue frame. No motion."
     if "mono_mix" in fields:
         count = len(fields["mono_mix"])
-        if count not in (2, 3):
-            raise ValueError("Expected two or three mono layers")
+        if not 2 <= count <= K.MAX_MONO_LAYERS:
+            raise ValueError("Expected two to six mono layers")
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
     measure = "box_width" if fields.get("box") else "diameter"

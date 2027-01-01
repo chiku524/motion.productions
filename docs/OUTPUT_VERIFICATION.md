@@ -737,11 +737,19 @@ A loud hit can still mask a much quieter one in the same channel. Low-level sign
 
 ## Mono tone verification
 
-For a [two- or three-tone mono mix](COMPOSITION.md#two-or-three-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires 60% of interval energy in the two strongest frequency bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
+For a [mono mix of two to six tones](COMPOSITION.md#two-to-six-tones-in-mono), ffprobe must find a single channel. The verifier takes each requested octave from the registry and isolates its frequencies in the decoded audio for each video frame. It requires 60% of interval energy in the two strongest frequency bins. It multiplies the isolated signal by the number of tones in the prompt to recover equal gain, then measures the five acoustic bins. Each layer individually and all layers together must match in more than half the frames in every window.
 
 The example tones matched together in all 48 frames of a 720p studio render at 24 fps and all 60 frames of a procedural render at 30 fps. Applying a 1 kHz high-pass filter to the studio clip reduced the lower tone to 0 of 24 matches in the weakest window while the higher tone retained 24. An 800 Hz low-pass filter reversed those scores. Both edits failed the joint check.
 
 The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
+
+### Four to six tones
+
+At 44.1 kHz, six distinct band and crossing-rate pairs meet the 120 Hz minimum width in bands 2–6. The verifier separates both regions of band 4 when requested. It requires all layers to match in the same frames. Overlapping regions, timed changes within a mix and multiple independent noise floors remain unsupported.
+
+We rendered all 22 subsets of four to six tones from the six-tone example at 12, 21, 24, 30, 48 and 60 fps. All 132 two-second H.264/AAC clips at 160×96 passed. Changing the requested amplitude of the last tone to bin 2 failed that layer and the joint check in all 132 clips. Low-pass filtering the AAC track also failed the high tone and joint check in the regression cases.
+
+At the default AAC rate two clips at 21 fps failed tone isolation. Extra peaks appeared around 735–798 Hz next to a 630 Hz carrier. The renderer now requests 192 kbps AAC for four or more mono tones. The isolation thresholds are unchanged. This sweep used attack bin 1 and amplitude bins 6–8. Quieter layers and stronger envelopes still need wider testing.
 
 ### Broadband mono pairs
 

@@ -81,7 +81,7 @@ To change one or both sounds, repeat both channel assignments after each timed c
 
 An unchanged channel continues playing across the cut. Crossfades remain open.
 
-## Two or three tones in mono
+## Two to six tones in mono
 
 > Mono mix: sound named Low Reed, plus sound named High Bell. A red ball moves right.
 
@@ -89,7 +89,11 @@ The example uses local mappings Low Reed (`s2.06-2-0-1-0`) and High Bell (`s2.07
 
 > Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle. A glossy red ball moves right. Light from the left. Fixed camera.
 
-This example adds Copper Pipe (`s2.08-4-0-1-1`) and Silver Whistle (`s2.07-6-0-1-3`) to Low Reed. The Python renderer averages the samples before rounding to 16-bit PCM. Each tone plays for the full clip at half gain for a pair or one-third gain for a trio. The renderer chooses a whole number of cycles per frame to limit spectral leakage.
+This example adds Copper Pipe (`s2.08-4-0-1-1`) and Silver Whistle (`s2.07-6-0-1-3`) to Low Reed. The Python renderer averages the samples before rounding to 16-bit PCM. Each tone plays for the full clip at equal gain, one divided by the number of layers. The renderer chooses a whole number of cycles per frame to limit spectral leakage.
+
+For six tones, use the same three mappings plus High Bell, River Flute (`s2.06-3-0-1-1`) and Glass Chime (`s2.07-4-0-1-2`).
+
+> Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle, plus sound named High Bell, plus sound named River Flute, plus sound named Glass Chime. A solid blue frame.
 
 Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Each combination of band and zero-crossing rate bin must be unique. Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
 
