@@ -1191,6 +1191,28 @@ def test_orbit_start_probe(monkeypatch, center, angle):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("target", ["green cube", "mirror white ball"])
+def test_orbit_timing_probe_preserves_fractional_holds(monkeypatch, target):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = (f"A red ball orbits a {target} twice clockwise starting at 90 degrees "
+              "from 0.5 seconds to 3.5 seconds. Fixed camera.")
+    from src.creation.plan import compile_scene_plan
+
+    plan = compile_scene_plan(prompt, 4, config={"render": {"engine": "photoreal"}}, seed=42)
+    for failure in ("orbit_timing", "orbit_turns"):
+        feedback.capture(prompt, plan, {"status": "fail", "checks": {failure: {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["orbitSeconds"] == [.25, 1.75] and fields["startDegrees"] == 90
+    checks = {key: {"status": "pass"} for key in feedback._GROUP_CHECKS[fields["group"]] | {"fixed_background"}}
+    checks["orbit_start"] = {"status": "pass", "expected": 90}
+    checks["orbit_timing"] = {"status": "pass", "expected": [0, 2]}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_orbit_pan_probe_keeps_center_and_radius(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball orbits a green cube twice counterclockwise with a radius of 27% "

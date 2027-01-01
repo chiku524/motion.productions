@@ -125,6 +125,8 @@ def _group_target(wants, failed, duration, *, studio=False):
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
     if kind in ("orbit", "mirror_orbit"):
         required = required | ({"orbit_distance", "orbit_start"} & wants.keys())
+        if "orbit_window" in wants:
+            required = required | {"orbit_timing"}
     dimensions = {}
     finishes = {k: wants[k] for k in ("finish_1", "finish_2") if k in wants} if studio else {}
     required = required | finishes.keys()
@@ -205,7 +207,12 @@ def _group_target(wants, failed, duration, *, studio=False):
             fields["radius"] = round(wants["orbit_distance"], 6)
         if "orbit_start" in wants:
             fields["startDegrees"] = wants["orbit_start"]
-        if studio and ("radius" in fields or "startDegrees" in fields):
+        if "orbit_window" in wants:
+            start, end = wants["orbit_window"]
+            if not 0 <= start < end <= duration or (end-start)*48/duration + 1e-8 < 8*wants["turns"]:
+                return None
+            fields["orbitSeconds"] = [round(2*t/duration, 10) for t in (start, end)]
+        if studio and any(k in fields for k in ("radius", "startDegrees", "orbitSeconds")):
             fields["studio"] = True
     elif kind in ("placement", "following"):
         low, high = .16, .50
@@ -793,6 +800,9 @@ def _probe_prompt(fields):
     if "startDegrees" in fields:
         # Keep small angles in decimal notation for the prompt grammar.
         geometry += f" starting at {Decimal(str(fields['startDegrees'])):f} degrees"
+    if "orbitSeconds" in fields:
+        start, end = fields["orbitSeconds"]
+        geometry += f" from {start:.10f} seconds to {end:.10f} seconds"
     finishes = fields.get("finishes", {})
     if finishes:
         colors = [(finishes.get(f"finish_{i}", "") + " " + color).strip()
@@ -973,6 +983,10 @@ def _probe_hit(fields, result):
         if not isinstance(expected, (int, float)) or round(expected, 6) != fields["radius"]:
             return False
         required = required | {"orbit_distance"}
+    if kind in ("orbit", "mirror_orbit") and "orbitSeconds" in fields:
+        if checks.get("orbit_timing", {}).get("expected") != fields["orbitSeconds"]:
+            return False
+        required = required | {"orbit_timing"}
     if kind in ("orbit", "mirror_orbit") and "startDegrees" in fields:
         if checks.get("orbit_start", {}).get("expected") != fields["startDegrees"]:
             return False

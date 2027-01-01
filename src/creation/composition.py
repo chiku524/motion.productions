@@ -177,7 +177,7 @@ def _put(layer, t, x, y):
     layer.keyframes.append(LayerKeyframe(t, x, y))
 
 
-def _orbit(layer, actor, partner, end, turns, direction, radius, start_degrees):
+def _orbit(layer, actor, partner, start, end, turns, direction, radius, start_degrees):
     """Sample an ellipse in frame coordinates. Screen y increases downward."""
     partner.x = partner.y = .5
     steps = 48 * turns
@@ -186,7 +186,9 @@ def _orbit(layer, actor, partner, end, turns, direction, radius, start_degrees):
         angle = math.radians(start_degrees) + sign * math.tau * (i % 48) / 48
         actor.x = partner.x + radius * math.cos(angle)
         actor.y = partner.y + radius * math.sin(angle)
-        _put(layer, end * i / steps, actor.x, actor.y)
+        if not i and start:
+            _put(layer, 0, actor.x, actor.y)
+        _put(layer, start + (end-start) * i / steps, actor.x, actor.y)
     layer.keyframes[-1].t = end
 
 
@@ -440,7 +442,15 @@ def compose(plan, motion_prompt=None):
                             plan.warnings.append("Specify one orbit start angle from 0 up to but excluding 360 degrees.")
                             return False
                         action["start_degrees"] = float(angle[1])
-                    _orbit(layer, actor, partner, end, turns, direction, action.get("radius", .27),
+                    windows = re.findall(r"\bfrom\s+(?=[-+.\d])", suffix, re.I)
+                    if windows:
+                        seconds = r"(\d+(?:\.\d+)?)\s*(?:s|seconds?)\b"
+                        window = re.search(rf"\bfrom\s+{seconds}\s+to\s+{seconds}", suffix, re.I)
+                        if len(windows) != 1 or not window or not 0 <= float(window[1]) < float(window[2]) <= end:
+                            plan.warnings.append("Specify one increasing orbit interval in seconds within the opening beat.")
+                            return False
+                        action.update(start=float(window[1]), end=float(window[2]), timed=True)
+                    _orbit(layer, actor, partner, action["start"], action["end"], turns, direction, action.get("radius", .27),
                            action.get("start_degrees", 0.))
                     action.update(verb="orbit", count=turns, direction=direction)
                 elif relation.startswith("pass"):
@@ -579,6 +589,9 @@ def compose(plan, motion_prompt=None):
                      for key in (action["subject"], action["object"])}
     sizes = {key: .044 for key in vertical_pass}
     for action in actions:
+        if action["verb"] == "orbit" and action.get("timed"):
+            plan.bindings.append(dict(domain="timing", key="orbit_window", subject=action["subject"],
+                                      seconds=[action["start"], action["end"]], source="instruction", locked=True))
         if action["verb"] == "orbit" and "start_degrees" in action:
             plan.bindings.append(dict(domain="geometry", key="orbit_start", subject=action["subject"],
                                       degrees=action["start_degrees"], source="instruction", locked=True))

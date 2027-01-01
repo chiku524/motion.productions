@@ -415,6 +415,9 @@ def _requirements(prompt, bindings):
                 text = text[:start.start()] + " " + text[start.end():]
             else:
                 unsupported.append("orbit_start")
+        window = take(r"from\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+to\s+(\d+(?:\.\d+)?)\s*(?:s|seconds?)")
+        if window:
+            wants["orbit_window"] = [float(window[1]), float(window[2])]
         suffix = take(rotation_word)
         rotation = orbit["rotation"] or (suffix[0] if suffix else None)
         if not turns or (orbit["rotation"] and suffix):
@@ -2581,7 +2584,7 @@ def _tracks(paired, frames, fps, duration, wants, check, drift=(), report=None):
                                                 "toleranceFrames": tolerance})
 
 
-def _orbit(paired, frames, wants, check, camera_offsets=()):
+def _orbit(paired, frames, fps, duration, wants, check, camera_offsets=()):
     """Measure winding about a stationary disk, including reversals and radial drift."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
     if wants.get("mirror"):
@@ -2590,6 +2593,14 @@ def _orbit(paired, frames, wants, check, camera_offsets=()):
     if len(paired) != frames:
         return
     turns = wants["turns"]
+    window = wants.get("orbit_window")
+    active = frames
+    if window:
+        start, end = window
+        active = (end-start)*fps
+        if not 0 <= start < end <= duration or active + 1e-8 < 8*turns:
+            check("orbit_timing", None, window, "within shot with at least eight frames per turn")
+            return
     if frames < 8 * turns:
         check("orbit_turns", None)
         return
@@ -2630,7 +2641,15 @@ def _orbit(paired, frames, wants, check, camera_offsets=()):
     winding = float(angles[-1] - angles[0])
     steps = np.diff(angles)
     # The last sample precedes the loop endpoint by one frame.
-    complete = abs(abs(winding) - turns) <= turns / frames + .04
+    complete = abs(abs(winding) - turns) <= turns / active + .04
+    if window:
+        # Measure angular progress on the decoded clock, including both holds.
+        # Direction is scored separately, so use the observed winding sign.
+        progress = (angles - angles[0]) * (-1 if winding < 0 else 1)
+        expected = turns * np.clip((np.arange(frames)/fps-start)/(end-start), 0., 1.)
+        error = np.abs(progress-expected) * 360
+        check("orbit_timing", error.max() <= 9,
+              {"worstFrame": int(error.argmax()), "maxErrorDegrees": round(float(error.max()), 3)}, window)
     steady = np.abs(steps).max() < .2 and np.abs(steps).sum() - abs(winding) < .08
     check("orbit_turns", complete and steady, round(abs(winding), 3), turns)
     if wants["rotation"]:
@@ -3425,7 +3444,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("face_pass"):
         check_face_pass([sample for sample, _ in paired], paired[0][1], paired[-1][1], check)
     if wants.get("orbit"):
-        _orbit(paired, frames, wants, check, drift)
+        _orbit(paired, frames, fps, duration, wants, check, drift)
     if wants.get("placement"):
         _placement(paired, frames, wants, check)
     if wants.get("following"):

@@ -219,6 +219,12 @@ The quoted references determine impact order. Introduce each ball once, then ref
 
 Chains can have three to six balls. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
 
+## Timing an orbit
+
+Try “A red ball orbits a blue cube twice counterclockwise starting at 90 degrees from 0.25 seconds to 1.75 seconds. Fixed camera.” In a two-second shot the ball holds below the cube for a quarter second, completes two turns at constant angular speed, then holds for the last quarter second.
+
+Use one increasing interval in seconds within the opening beat. The interval can start at zero or end at the shot boundary. Without it the orbit spans the opening beat. The plan stores the requested seconds in a locked `orbit_window` binding. Allow at least eight frames per turn inside the interval for [independent timing checks](OUTPUT_VERIFICATION.md#orbit-timing). Later actions in the same shot remain outside this verification scope.
+
 ## Choosing an orbit start angle
 
 Try “A red ball orbits a blue cube twice counterclockwise with a radius of 27% starting at 90 degrees. Fixed camera.” The ball starts directly below the cube. Measure the starting angle clockwise from the right in normalized frame coordinates, regardless of travel direction. Use 0° for right, 90° for bottom, 180° for left and 270° for top.

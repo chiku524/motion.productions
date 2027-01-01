@@ -651,6 +651,12 @@ Track both distinct hues and requested silhouettes in every decoded frame. Measu
 
 In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
 
+### Orbit timing
+
+For an [explicit orbit interval](COMPOSITION.md#timing-an-orbit), `orbit_timing` compares unwrapped angular progress with the requested schedule on every decoded frame. Expected progress holds at zero before the interval, advances linearly inside it and holds at the requested number of turns afterward. Maximum error must stay within nine degrees. The report includes the worst frame. Direction and initial angle are checked separately. Intervals outside the shot or with fewer than eight frames per turn are unsupported.
+
+All 64 two-second clips passed at 24 fps and seed 42 across 256×144 and 320×192, both renderers, both directions, a red ball around a blue cube and a red cube around a blue ball. Two turns at 27% radius started at 45° and ran over 0–1.25, 0.25–1.75, 0.61–2 or 0.37–1.42 seconds. Maximum error was 3.675°. Four additional 1280×720 studio clips with Bright Ember and the 0.25–1.75 second interval passed with maximum error 2.338°. Delaying the requested start by 0.2 seconds failed all 68 timing checks. A synthetic track that paused halfway through a turn and caught up passed direction and winding but failed timing.
+
 ### Orbit start angle
 
 For an [explicit start angle](COMPOSITION.md#choosing-an-orbit-start-angle), `orbit_start` uses the first decoded frame's displacement from the center to the moving subject. It converts the displacement into degrees in normalized frame coordinates and measures the shortest circular distance to the request. A 359° observation is two degrees from a 1° request. The tolerance is five degrees. The radius, direction and number of turns have separate checks. This measures the initial angle only.

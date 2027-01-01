@@ -1052,6 +1052,59 @@ def test_invalid_orbit_start_does_not_bind(config, angle):
     assert "orbit_start" in unsupported and "orbit_start" not in wants
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("start,end", [(0, 1.5), (.37, 1.42), (.75, 2)])
+def test_timed_orbit_holds_and_progress(config, tmp_path, engine, start, end):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    prompt = ("A red ball orbits a blue cube twice counterclockwise starting at 90 degrees "
+              f"from {start} seconds to {end} seconds. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    binding, = [b for b in plan.bindings if b["key"] == "orbit_window"]
+    assert binding["locked"] and binding["seconds"] == [start, end]
+    layer = next(layer for layer in plan.spec.scene_layers if layer["id"] == binding["subject"])
+    assert sample_layer_at(layer, 0) == sample_layer_at(layer, start)
+    assert sample_layer_at(layer, end) == sample_layer_at(layer, 2)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "orbit.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    assert gen.last_verification["checks"]["orbit_timing"]["expected"] == [start, end]
+    for wrong in (prompt.replace(f"from {start}", f"from {start+.2}"),
+                  prompt.replace(f"to {end}", f"to {end-.2}")):
+        checks = verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]
+        assert checks["orbit_timing"]["status"] == "fail"
+        assert checks["orbit_direction"]["status"] == checks["orbit_turns"]["status"] == "pass"
+    for interval in ("0s to 0.5s", "1s to 0.25s", "1s to 3s"):
+        invalid = prompt.replace(f"{start} seconds to {end} seconds", interval)
+        checks = verify_output(path, invalid, 2, bindings=plan.bindings)["checks"]
+        assert checks["orbit_timing"]["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("interval", ["-1s to 1s", "1s to 1s", "1s to 3s", "0s to 1s from 1s to 2s"])
+def test_bad_orbit_interval_cannot_lock(config, interval):
+    prompt = f"A red ball orbits a blue cube from {interval}."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("orbit interval" in warning for warning in plan.warnings)
+    assert not any(b["key"] == "orbit_window" for b in plan.bindings)
+
+
+def test_orbit_timing_catches_midturn_stall():
+    from src.analysis.verification import _orbit
+
+    # Both endpoints, direction and total travel are correct. The mover
+    # pauses in mid-turn, then accelerates to return to the schedule.
+    turns = np.clip((np.arange(48)-6)/36, 0, 1)
+    turns[18:30] = np.interp(np.arange(18, 30), [18, 24, 30], [1/3, 1/3, 2/3])
+    pairs = [([(.5+.25*np.cos(a), .5+.25*np.sin(a)), (.5, .5)], None) for a in turns*2*np.pi]
+    checks = {}
+
+    def record(key, passed, *args):
+        checks[key] = passed
+
+    _orbit(pairs, 48, 24, 2, {"turns": 1, "rotation": "clockwise", "orbit_window": [.25, 1.75]}, record)
+    assert not checks["orbit_timing"] and checks["orbit_turns"] and checks["orbit_direction"]
+
+
 def test_named_orbit_closes_before_next_action(config):
     prompt = ('A red ball named "Pip" and a blue box named "Dot". '
               '"Pip" orbits "Dot" clockwise 3 times, then "Pip" moves left.')
