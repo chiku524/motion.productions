@@ -168,7 +168,8 @@ class ProceduralVideoGenerator(VideoGenerator):
             if base_spec.creation_mode == "solid":
                 from .renderer import render_frame
 
-                edit = (base_spec.instance or {}).get("color_edit")
+                instance = base_spec.instance or {}
+                edit = instance.get("color_edit") or instance.get("color_sequence")
                 frame = None
                 for i in range(num_frames):
                     if edit or frame is None:

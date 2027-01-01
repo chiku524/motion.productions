@@ -302,6 +302,33 @@ def test_color_edit_probe(monkeypatch, edit, span, reason):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_color_sequence_probe_preserves_timeline(monkeypatch):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    config = {"registry_mappings": [dict(domain="color", name="Private Ember", key="ember", r=240, g=48, b=18)]}
+    prompt = ("A solid Private Ember frame. Cut to solid blue at 0.5s. "
+              "Dissolve to solid Private Ember at 1s over 0.5s.")
+    plan = compile_scene_plan(prompt, 2, config=config, seed=42)
+    for reason in ("color_sequence", "color_sequence_timing"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": 30, "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert "Private" not in row["target"] and fields["colors"] == ["#f03012", "blue", "#f03012"]
+    assert fields["colorSequence"] == [[.5, 0], [1, .5]]
+    original = feedback._probe_hit
+
+    def check_controls(fields, result):
+        assert not original(dict(fields, colorSequence=[[.5, 0], [1, 0]]), result)
+        assert not original(dict(fields, colors=["red", "blue", "red"]), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_controls)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
 @pytest.mark.parametrize("shape,control,key", [("ball", "Diameter", "diameter"), ("cube", "Width", "box_width")])
 def test_size_probe(monkeypatch, engine, shape, control, key):

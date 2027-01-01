@@ -263,6 +263,29 @@ def _requirements(prompt, bindings):
     if take(r"(?:keep (?:the )?)?camera (?:is |stays |remains )?(?:still|locked|fixed|static|stationary)|"
             r"(?:fixed|locked|static|stationary) camera|no camera movement"):
         wants["camera"] = True
+    # Parse each complete cue from the original brief, independent of scene actions.
+    fields = re.split(r"[.,]\s*(?=(?:cut|dissolve|wipe \w+) to solid )", text.strip(" .,!"))
+    first = re.fullmatch(rf"(?:a |an )?solid ({palette}) frame", fields[0])
+    if len(fields) > 2 and first:
+        before = terms[first[1]]
+        edits = []
+        for step in fields[1:]:
+            cue = re.fullmatch(rf"(cut|dissolve) to solid ({palette}) at (\d+(?:\.\d+)?)\s*(?:seconds?|s)"
+                               r"(?: over (\d+(?:\.\d+)?)\s*(?:seconds?|s))?", step)
+            if not cue or len(edits) >= 6 or (cue[1] == "cut") != (cue[4] is None):
+                unsupported.append("color_sequence")
+                return wants, unsupported
+            after, start, length = terms[cue[2]], float(cue[3]), float(cue[4] or 0)
+            if ((cue[4] and not length) or max(abs(a-b) for a, b in zip(before, after)) < 32
+                    or start <= (edits[-1][2] + edits[-1][3] if edits else 0)):
+                unsupported.append("color_sequence")
+                return wants, unsupported
+            edits.append((before, after, start, length))
+            before = after
+        wants["color_sequence"] = edits
+        if wants.pop("camera", False):
+            unsupported.append("camera_on_solid")
+        return wants, unsupported
     edit = re.fullmatch(
         rf"(?:a |an )?solid ({palette}) frame[.,]\s*(cut|dissolve|wipe (?:up|down|left|right)) to solid ({palette}) "
         r"at (\d+(?:\.\d+)?)\s*(?:seconds?|s)(?: over (\d+(?:\.\d+)?)\s*(?:seconds?|s))?",
@@ -2107,7 +2130,7 @@ def _video(path, wants):
                 if not frames or not wants.get("camera"):
                     previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
-            if "color_edit" in wants:
+            if "color_edit" in wants or "color_sequence" in wants:
                 # Store measured RGB only. Verify the schedule once the exact
                 # presentation rate is known, including repeated held frames.
                 if raw != last_raw:
@@ -3300,16 +3323,16 @@ def _paired_paths(wants, paired, frames, fps, duration, check, camera_offsets=()
               {"frame": edge, "holdDrift": round(drift, 4)}, {"handoffFrame": round(cut, 2), "maxHoldDrift": .025})
 
 
-def _check_color_edit_timing(means, times, fps, start, length, check):
+def _check_color_edit_timing(means, times, fps, start, length, check, offset=0):
     """Measure endpoint holds independently of the requested RGB ramp."""
     # Decoding a constant field can introduce small fluctuations in the frame mean.
     changed = np.flatnonzero(np.abs(means-means[0]).max(axis=1) > .75)
     unfinished = np.flatnonzero(np.abs(means-means[-1]).max(axis=1) > .75)
-    first = int(changed[0]) if changed.size else None
-    last = int(unfinished[-1]) if unfinished.size else None
+    first = offset + int(changed[0]) if changed.size else None
+    last = offset + int(unfinished[-1]) if unfinished.size else None
     observed = {"firstChangedFrame": first, "lastUnfinishedFrame": last}
     if not length:
-        cut = int(np.searchsorted(times, start))
+        cut = offset + int(np.searchsorted(times, start))
         check("color_edit_timing", first == cut and last == cut-1, observed, {"cutFrame": cut})
         return
 
@@ -3323,6 +3346,33 @@ def _check_color_edit_timing(means, times, fps, start, length, check):
           and first-1-begin <= slack and end-last-1 <= slack)
     check("color_edit_timing", ok, observed,
           {"startFrame": begin, "endFrame": end, "inwardToleranceFrames": round(slack, 3)})
+
+
+def _check_color_sequence(means, fps, edits, check):
+    """Require a decoded hold between edits and measure both sides of every cue."""
+    times = np.arange(len(means))/fps
+    expected = np.tile(np.asarray(edits[0][0], dtype=float), (len(times), 1))
+    cues = []
+    offset = 0
+    for i, (before, after, start, length) in enumerate(edits):
+        stop = int(np.searchsorted(times, edits[i+1][2])) if i+1 < len(edits) else len(times)
+        end = int(np.searchsorted(times, start+length))
+        if end >= stop or (length and length*fps < 3):
+            check("color_sequence", None, i+1, "visible holds and at least three intervals per dissolve")
+            return
+        mix = np.clip((times-start)/length, 0, 1) if length else (times >= start).astype(float)
+        expected += mix[:, None]*(np.asarray(after)-before)
+
+        def record(key, passed, observed, target):
+            cues.append({"passed": bool(passed), **observed})
+
+        _check_color_edit_timing(means[offset:stop], times[offset:stop], fps, start, length, record, offset)
+        offset = end
+    error = np.abs(means-expected).max(axis=1)
+    check("color_sequence", error.max() <= 8,
+          {"worstFrame": int(error.argmax()), "maxError": round(float(error.max()), 3)},
+          {"colors": [edits[0][0], *(edit[1] for edit in edits)], "edits": [list(edit[2:]) for edit in edits]})
+    check("color_sequence_timing", all(c["passed"] for c in cues), cues, "all cues match")
 
 
 def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan_id=None):
@@ -3389,6 +3439,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                   evidence + " in >= 60% of comparisons in each roughly one-second window")
         else:
             check(key, None)
+    if "color_sequence" in wants:
+        _check_color_sequence(np.asarray(measurements["field_colors"]), fps, wants["color_sequence"], check)
+        check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
     if "color_edit" in wants:
         before, after, start, length = wants["color_edit"]
         times = np.arange(frames) / fps

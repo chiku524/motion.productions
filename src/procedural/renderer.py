@@ -1218,10 +1218,14 @@ def render_frame(
     """
     if getattr(spec, "creation_mode", None) == "solid":
         color = spec.palette_colors[0]
-        edit = (spec.instance or {}).get("color_edit")
-        if edit and t >= edit["start"]:
+        instance = spec.instance or {}
+        edits = instance.get("color_sequence") or [instance.get("color_edit")]
+        for i, edit in enumerate(edits, 1):
+            if not edit or t < edit["start"]:
+                break
+            target = spec.palette_colors[i]
             if t >= edit["end"]:
-                color = spec.palette_colors[1]
+                color = target
             else:
                 mix = (t-edit["start"]) / (edit["end"]-edit["start"])
                 if edit["verb"] == "wipe":
@@ -1231,9 +1235,9 @@ def render_frame(
                     if direction in ("up", "left"):
                         rows = rows[::-1]
                     # Align the moving boundary with YUV 4:2:0 chroma samples.
-                    rows[:2*round(len(rows)*mix/2)] = spec.palette_colors[1]
+                    rows[:2*round(len(rows)*mix/2)] = target
                     return frame
-                color = np.rint(np.asarray(color)*(1-mix) + np.asarray(spec.palette_colors[1])*mix)
+                color = np.rint(np.asarray(color)*(1-mix) + np.asarray(target)*mix)
         return np.full((height, width, 3), color, dtype=np.uint8)
     t_motion = float(t)
     t_abs = float(t if t_content is None else t_content)

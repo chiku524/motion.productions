@@ -100,6 +100,58 @@ def test_color_edit_dissolve_timing_within_rgb_tolerance(config, tmp_path):
         assert wrong["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps", [12, 24, 30, 60])
+def test_color_sequence_with_returning_alias(config, tmp_path, fps):
+    config["output"].update(fps=fps, width=160, height=96)
+    config["registry_mappings"] = [
+        dict(domain="color", name="Bright Ember", key="ember", r=240, g=48, b=18),
+        dict(domain="color", name="Deep Ocean Blue", key="sea", r=14, g=70, b=121),
+        dict(domain="sound", name="Glass Chime", key="s2.08-4-0-1-0"),
+    ]
+    prompt = ("A solid Bright Ember frame. Dissolve to solid Deep Ocean Blue at 0.25s over 0.5s. "
+              "Cut to solid green at 1s. Dissolve to solid Bright Ember at 1.25s over 0.5s. Sound named Glass Chime.")
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    assert not plan.warnings
+    assert [action["verb"] for action in plan.preview()["actions"]] == ["dissolve", "cut", "dissolve"]
+    labels = [prompt[slice(*b["span"])] for b in plan.bindings if b["domain"] == "color"]
+    assert labels == ["Bright Ember", "Deep Ocean Blue", "green", "Bright Ember"]
+    path = generate_full_video(prompt, 2, generator=generator, config=config, seed=42, output_path=tmp_path / "edits.mp4")
+    report = generator.last_verification
+    assert report["status"] == "pass", report
+    timing = report["checks"]["color_sequence_timing"]["observed"]
+    assert len(timing) == 3 and timing[1]["firstChangedFrame"] == fps
+    for old, new in [("at 1s", "at 0.85s"), ("at 1.25s", "at 1.4s")]:
+        checks = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings[::-1])["checks"]
+        assert checks["color_sequence_timing"]["status"] == checks["color_sequence"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_six_cuts_and_unobservable_intermediate_hold(config, tmp_path):
+    prompt = "A solid red frame." + "".join(
+        f" Cut to solid {color} at {i*.25}s." for i, color in enumerate(["blue", "red"]*3, 1))
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert len(plan.preview()["actions"]) == 6
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "cuts.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    unseen = prompt.replace("at 0.25s", "at 0.499s")
+    assert verify_output(path, unseen, 2)["checks"]["color_sequence"]["status"] == "unsupported"
+    invalid = compile_scene_plan(prompt + " Cut to solid blue at 1.75s.", 2, config=config)
+    assert invalid.warnings and not invalid.spec.instance.get("color_sequence")
+
+
+@pytest.mark.parametrize("last", ["Cut to solid unknown at 1s", "Cut to solid blue at 1s",
+                                  "Cut to solid red at 0.6s", "Wipe up to solid green at 1s over 0.5s",
+                                  "Dissolve to solid green at 1s"])
+def test_bad_sequence_does_not_commit_partial_edits(config, last):
+    prompt = f"A solid red frame. Dissolve to solid blue at 0.25s over 0.5s. {last}."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert plan.warnings and not plan.spec.instance.get("color_sequence")
+    assert not any(b["domain"] == "transition" for b in plan.bindings)
+
+
 @pytest.mark.parametrize("edit", ["Cut to solid red at 1s", "Cut to solid blue at 2s",
                                   "Dissolve to solid green at 1s", "Wipe right to solid blue at 1s",
                                   "Cut to solid Unknown Shade at 1s"])

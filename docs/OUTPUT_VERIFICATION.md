@@ -46,6 +46,12 @@ A wipe and a dissolve can have the same frame means. For a [directional wipe](CO
 
 We encoded 64 two-second 256×144 H.264/AAC clips with four endpoint pairs, four directions and rates of 12, 24, 30 and 60 fps. All passed. The worst measured edge error was 0.978 pixels and the largest mean channel error was 3.312 levels. All 192 controls failed when rescored for the opposite direction, a two-frame delay or a dissolve. These checks cover one straight boundary between solid fields. They can miss changes within the seam tolerance, especially for slow wipes.
 
+### Solid color sequences
+
+For [two to six cuts or dissolves](COMPOSITION.md#sequences-of-solid-colors), `color_sequence` compares every decoded frame mean with the scheduled RGB value, allowing eight levels per channel. The separate `field_uniformity` check requires at least 99% of pixels within eight levels of each frame mean. For each transition, `color_sequence_timing` compares the observed endpoint holds and change frames with the cue. It reports frame numbers from the start of the clip. A missing intermediate hold or a dissolve shorter than three frame intervals leaves the sequence unsupported.
+
+All 24 local two-second H.264/AAC clips passed at 256×144 and 1280×720 across 12, 24, 30 and 60 fps. We tested three cuts, a cut between two dissolves and a dissolve between two cuts. Moving one requested cue by 0.15 or 0.2 seconds failed timing on all 24 files. Four additional 160×96 clips returned to the Bright Ember alias after Deep Ocean Blue and green while Glass Chime continued playing. These checks cover uniform fields. Mixed wipes and edits between actor scenes remain open.
+
 ## Registry alias checks
 
 The verifier resolves each explicit sound name against its complete cue, regardless of binding order. End the cue with a comma, semicolon, sentence punctuation or the end of the prompt. A single cue needs one matching sound.L1 binding with all five integer bins in range. Repeated cues may reuse a consistent mapping. A duplicate binding for a single cue yields `ambiguous_sound`. A missing or malformed cell leaves the cue unsupported. Words in that cue cannot supply a subject or color.

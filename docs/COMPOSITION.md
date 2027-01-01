@@ -12,7 +12,13 @@ Use a two-second clip for these examples.
 
 The last example requires those three names in the registry. The others use primitive colors. A cut switches on the first frame at or after the requested time. A dissolve interpolates the two RGB values linearly, beginning at the requested time. A wipe moves a straight edge left, right, up or down at constant speed. A rightward wipe reveals the new color from the left. The renderer rounds the edge to even pixel coordinates for 4:2:0 video. A named sound can continue across the edit. The preview lists both color bindings and the timed action.
 
-This initial edit control supports one transition between two uniform fields. It uses the ungraded procedural renderer even if the studio is selected. Leave at least one visible frame at each endpoint and three frame intervals for a dissolve or wipe. The two colors must differ by at least 32 levels on one channel. Editing between actor scenes remains open. See [delivery checks](OUTPUT_VERIFICATION.md#timed-color-edits).
+Use up to six cuts or dissolves in sequence, or a single directional wipe. These edits use the ungraded procedural renderer even if the studio is selected. Leave at least one visible frame at each endpoint and three frame intervals for a dissolve or wipe. The two colors must differ by at least 32 levels on one channel. Editing between actor scenes remains open. See [delivery checks](OUTPUT_VERIFICATION.md#timed-color-edits).
+
+### Sequences of solid colors
+
+Try “A solid red frame. Dissolve to solid blue at 0.25s over 0.5s. Cut to solid green at 1s. Dissolve to solid red at 1.25s over 0.5s. No sound.”
+
+Give each cue its own sentence and measure all times from the beginning of the clip. Leave a visible hold between edits. A color may recur after an intervening field, including a registry alias. If a target cannot be resolved, consecutive colors are too similar or the edits overlap, the planner warns and applies no transitions. The [sequence checks](OUTPUT_VERIFICATION.md#solid-color-sequences) measure the full timeline.
 
 ## Referring to individual subjects
 

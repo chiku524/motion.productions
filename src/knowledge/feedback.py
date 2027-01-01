@@ -357,6 +357,16 @@ def _targets(prompt, plan, report):
     # Only reproduce rates supported by the bounded two-second probe.
     rate = report.get("fps", 24)
     fps = int(rate) if rate in _AUDIO_RATES else None
+    if (fps and "fps" in report and "color_sequence" in wants
+            and failed & {"color_sequence", "color_sequence_timing", "field_uniformity"}):
+        edits = wants["color_sequence"]
+        # Preserve the time base. Skip sequences that cannot fit the local slot.
+        if (edits[-1][2] + edits[-1][3] <= (2*fps-1)/fps
+                and all(not length or length*fps >= 3 for _, _, _, length in edits)):
+            yield "balanced", json.dumps({
+                "colorSequence": [list(step[2:]) for step in edits],
+                "colors": [_probe_color(edits[0][0]), *(_probe_color(step[1]) for step in edits)],
+                "fps": fps}, sort_keys=True)
     if (fps and "fps" in report and "color_edit" in wants
             and failed & {"color_edit", "color_edit_timing", "field_uniformity", "wipe_fields"}):
         before, after, start, length = wants["color_edit"]
@@ -717,6 +727,14 @@ def _audio_cuts(fields):
 
 
 def _probe_prompt(fields):
+    if "colorSequence" in fields:
+        colors = fields["colors"]
+        parts = [f"A solid {colors[0]} frame."]
+        for color, (start, length) in zip(colors[1:], fields["colorSequence"]):
+            verb = "Dissolve" if length else "Cut"
+            span = f" over {Decimal(str(length)):f} seconds" if length else ""
+            parts.append(f"{verb} to solid {color} at {Decimal(str(start)):f} seconds{span}.")
+        return " ".join(parts) + " No sound."
     if "edit" in fields:
         before, after = fields["colors"]
         start = Decimal(str(fields["start"]))
@@ -884,6 +902,14 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "colorSequence" in fields:
+        required = ("video_frames", "audio_duration", "silence", "color_sequence",
+                    "color_sequence_timing", "field_uniformity")
+        expected = checks.get("color_sequence", {}).get("expected") or {}
+        return (all(checks.get(k, {}).get("status") == "pass" for k in required)
+                and result.get("fps") == fields["fps"] and result.get("frames") == 2*fields["fps"]
+                and expected.get("edits") == fields["colorSequence"]
+                and [_probe_color(rgb) for rgb in expected.get("colors", [])] == fields["colors"])
     if "edit" in fields:
         wipe = fields["edit"].startswith("wipe ")
         spatial = "wipe_fields" if wipe else "field_uniformity"
@@ -1087,7 +1113,7 @@ def balanced_probe(cycle):
             motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
                            if k in fields), "bounce")
             measure = "box_width" if fields.get("box") else "diameter"
-            kind = (pairing or fields.get("edit") or fields.get("group") or fields.get("weather")
+            kind = (pairing or ("color_sequence" if "colorSequence" in fields else fields.get("edit")) or fields.get("group") or fields.get("weather")
                     or (measure if measure in fields else motion))
             logger.info("Balanced %s probe %s", kind, "hit" if hit else "miss")
     except Exception:

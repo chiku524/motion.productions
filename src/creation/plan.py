@@ -340,6 +340,59 @@ def _direct_audio(plan: ScenePlan) -> None:
                           "source": source, "span": list(match.span(1)), "locked": True})
 
 
+def _apply_field_edits(plan, edits, knowledge):
+    """Resolve the entire palette and timeline before committing any transition."""
+    from .builder import _directed_colors
+    from ..cinematography import ShotSpec
+
+    spec = plan.spec
+    if len(edits) > 6 or not all(edits):
+        plan.warnings.append("Specify up to six complete color edits.")
+        return
+    targets = _directed_colors(knowledge)
+    palette = [spec.palette_colors[0]] if spec.creation_mode == "solid" else []
+    actions, bindings = [], []
+    cursor = 0
+    for i, edit in enumerate(edits):
+        kind, _, direction = edit[2].lower().partition(" ")
+        start, length = float(edit[4]), float(edit[5] or 0)
+        target = targets.get(" ".join(edit[3].lower().split()))
+        if not palette or not target:
+            plan.warnings.append("A color edit requires resolved colors.")
+            return
+        if direction and len(edits) > 1:
+            plan.warnings.append("Use a wipe as a single edit.")
+            return
+        previous = actions[-1]["end"] if actions else 0.
+        if not previous < start <= start + length < plan.duration or (
+                kind == "cut" and edit[5] is not None or kind != "cut" and not length):
+            plan.warnings.append("Separate edits with a hold and give positive durations for dissolves and wipes only.")
+            return
+        if max(abs(a-b) for a, b in zip(palette[-1], target["rgb"])) < 32:
+            plan.warnings.append("Choose colors at least 32 levels apart on one RGB channel.")
+            return
+        action = {"verb": kind, "start": start, "end": start + length}
+        if direction:
+            action["direction"] = direction
+        actions.append(action)
+        palette.append(target["rgb"])
+        occurrence = re.compile(r"to solid (" + re.escape(edit[3]) + r") at \d", re.I).search(plan.prompt, cursor)
+        if occurrence:
+            cursor = occurrence.end()
+        bindings.append({**target, "target": "second_frame" if not i else f"frame_{i+2}",
+                         "span": list(occurrence.span(1)) if occurrence else None})
+        bindings.append({"domain": "transition", "key": kind, **action, "source": "instruction", "locked": True})
+    spec.instance["actions"] = actions
+    if len(actions) == 1:
+        spec.instance["color_edit"] = actions[0]
+    else:
+        spec.instance["color_sequence"] = actions
+    spec.palette_colors = palette
+    plan.bindings.extend(bindings)
+    plan.script = SceneScript([ShotSpec(duration_seconds=plan.duration)])
+    spec.cut_times = spec.cut_transitions = None
+
+
 def compile_scene_plan(
     prompt: str, duration: float, *, config: dict | None = None, seed: int | None = None,
     segment_index: int | None = None, total_segments: int | None = None,
@@ -375,9 +428,10 @@ def compile_scene_plan(
             motion_prompt = visual = motion_prompt[:start] + " " * (end - start) + motion_prompt[end:]
         for directive in (_FIXED, _SILENCE, _SOUND, _PAN):
             visual = directive.sub(" ", visual)
-        edit = _COLOR_EDIT.fullmatch(visual.strip())
-        if edit:
-            visual = motion_prompt = f"A solid {edit[1]} frame."
+        clauses = re.split(r"[.,]\s*(?=(?:cut|dissolve|wipe \w+) to solid )", visual.strip(), flags=re.I)
+        if len(clauses) > 1 and re.fullmatch(r"(?:a |an )?solid .+? frame", clauses[0], re.I):
+            edit = [_COLOR_EDIT.fullmatch(f"{clauses[0]}. {step}") for step in clauses[1:8]]
+            visual = motion_prompt = clauses[0] + "."
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
             from ..photoreal.studio import geometry_prompt
@@ -459,34 +513,7 @@ def compile_scene_plan(
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})
         if edit:
-            from .builder import _directed_colors
-            from ..cinematography import ShotSpec
-
-            kind, _, direction = edit[2].lower().partition(" ")
-            start, length = float(edit[4]), float(edit[5] or 0)
-            name = " ".join(edit[3].lower().split())
-            target = _directed_colors(knowledge).get(name)
-            if spec.creation_mode != "solid" or not target:
-                plan.warnings.append("A color edit requires two resolved colors.")
-            elif not (0 < start <= start + length < duration) or (
-                    kind == "cut" and edit[5] is not None or kind != "cut" and not length):
-                plan.warnings.append("Place the edit inside the clip and give a positive duration for dissolves and wipes only.")
-            elif max(abs(a-b) for a, b in zip(spec.palette_colors[0], target["rgb"])) < 32:
-                plan.warnings.append("Choose colors at least 32 levels apart on one RGB channel.")
-            else:
-                action = {"verb": kind, "start": start, "end": start + length}
-                if direction:
-                    action["direction"] = direction
-                spec.instance["color_edit"] = action
-                spec.instance["actions"] = [action]
-                spec.palette_colors = [spec.palette_colors[0], target["rgb"]]
-                second = re.search(r"to solid (" + re.escape(edit[3]) + r") at \d", prompt, re.I)
-                plan.bindings.append({**target, "target": "second_frame",
-                                      "span": list(second.span(1)) if second else None})
-                plan.bindings.append({"domain": "transition", "key": kind, **action,
-                                      "source": "instruction", "locked": True})
-                plan.script = SceneScript([ShotSpec(duration_seconds=duration)])
-                spec.cut_times = spec.cut_transitions = None
+            _apply_field_edits(plan, edit, knowledge)
         if fixed:
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
