@@ -55,9 +55,11 @@ Try “A red cube orbits a blue ball twice clockwise with a radius of 27%. Warm 
 
 ## Finishes on two subjects
 
-Try “A glossy Bright Ember ball follows a matte blue ball with centers 40% apart. Warm light from the right. Fixed camera.” Bind Bright Ember to RGB (240, 48, 18) or substitute a known color. Put the finish immediately before the color of each sphere. A finish word inside a resolved color name such as Matte Ember stays part of the name.
+Try “A glossy Bright Ember ball follows a matte blue ball with centers 40% apart. Warm light from the right. Fixed camera.” Bind Bright Ember to RGB (240, 48, 18) or substitute a known color. Put the finish immediately before the color of each sphere or box. A finish word inside a resolved color name such as Matte Ember stays part of the name.
 
-The [decoded finish checks](OUTPUT_VERIFICATION.md#finishes-in-pairs) evaluate each requested sphere independently. A box can share the scene, but its finish remains unverified.
+The [decoded finish checks](OUTPUT_VERIFICATION.md#finishes-in-pairs) evaluate each requested subject independently. Try “A matte red cube left of a glossy blue cube. Light from the right. Fixed camera.”
+
+For nonmetal boxes the studio adds a nearby rectangular light to the reflected environment. Each reflected ray intersects a plane three object radii toward the camera. A tilted luminous strip produces a highlight across the broad face. Increasing roughness spreads and dims it. The light follows the box in local coordinates, an approximation for product shots. Its reflection does not establish the position of a shared light in world space. See [box finish verification](OUTPUT_VERIFICATION.md#box-finish).
 
 Try “A glossy red ball orbits a matte blue ball twice clockwise with a radius of 27%. Fixed camera.” The [orbit finish checks](OUTPUT_VERIFICATION.md#orbit-finishes) follow the moving sphere and its center separately. Replace “matte blue ball” with “mirror white ball” to check the outer sphere's finish together with the moving reflection.
 

@@ -245,7 +245,21 @@ def _reflected_objects(origin, ray, neighbors, light, key, rough, environment):
     return radiance
 
 
-def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin):
+def _box_strip(origin, rx, ry, rz, rough):
+    """Reflect a nearby rectangular softbox in object-relative studio coordinates."""
+    u, v, depth = origin
+    # Unlike an infinitely distant environment, a finite emitter subtends
+    # different angles along a planar face even with parallel camera rays.
+    distance = (3 - depth) / np.maximum(rz, .01)
+    x = u + distance*rx - 1.94
+    y = v + distance*ry + 1.46
+    blur = .04 + distance * rough**2
+    across = np.clip(.5 + (.19 - abs(x-.16*y)) / blur, 0, 1)
+    along = np.clip(.5 + (.78 - abs(y)) / blur, 0, 1)
+    return (rz > 0) * across * along * (1-rough)**6 * 8.5
+
+
+def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin, *, box=False):
     """GGX key light, broad sky and ground fill, and reflected area lights."""
     rough = max(.06, recipe["roughness"])
     metal = recipe["metalness"]
@@ -274,6 +288,8 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin):
         .5 + (.33 - np.abs(ry - .51)) / blur, 0., 1.) * np.clip(rz * 5, 0., 1.)
     strip = np.exp(-((rx + side*.76)**2 / (.002 + blur**2) + (ry - .32)**2 * 3))
     env = (.045 + .31 * (ry+1) + (panel * 3.1 + strip * 1.85) * (1-rough)**2)
+    if box and metal < .5:
+        env += _box_strip(origin, rx, ry, rz, rough)
     fresnel = f0 + (1-f0) * (1 - nv[..., None])**5
     incoming = (_reflected_objects(origin, (rx, ry, rz), neighbors, light, key, rough, env)
                 if neighbors else env[..., None])
@@ -325,7 +341,8 @@ def render_studio(spec, t, width, height, seed):
                 depth = (other.get("z", 1) - layer.get("z", 1)) * (extent + own_extent)
                 neighbors.append((other["kind"], (ox-x)/radius, (y-oy)/radius, depth/radius,
                                   size/radius, tint, visibility))
-        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase, neighbors, (u, v, surface_z))
+        surface = _shade(nx, ny, nz, color, finish, side, warmth, phase, neighbors, (u, v, surface_z),
+                         box=layer["kind"] == "rect")
         area = frame[top:bottom, left:right]
         area += (surface - area) * (opacity * alpha[..., None])
     # Compress highlights in linear light, followed by display gamma.

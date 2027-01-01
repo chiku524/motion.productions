@@ -641,6 +641,16 @@ The median difference between the strips must favor the requested side by at lea
 
 All 16 two-second studio clips at 320×192 and 24 fps passed with seed 42. They combined red, green, Bright Ember and Deep Ocean Blue with stationary or rightward motion and left or right light. At 256×144 with seed 8, the initial tracker missed 12 and 16 frames on the moving Deep Ocean Blue cube under left and right lighting. After the shape adjustment, all 16 clips passed at this size. The weakest right-light window matched 21 of 24 frames. This check assumes two visible faces with a nearly vertical seam. Painted panels can mimic the effect. Multiple subjects, neutral colors, box finish and arbitrary orientations remain outside its scope.
 
+## Box finish
+
+A distant light gave nearly identical decoded profiles on glossy and matte flat faces. The [studio](STUDIO.md#finishes-on-two-subjects) now simulates a nearby strip reflection on nonmetal boxes. The verifier uses decoded color and shape tracks. It does not read the material recipe.
+
+The box must span at least 24 sampled pixels on each axis. In the middle 30% strip from 40% to 70% of its height, the verifier takes each column's median weakest RGB channel. It measures the brightest adjacent pair using the dimmer of the two columns, between 45% and 78% of the width. Highlight lift is the difference from the brighter of two flanking medians at 34–45% and 78–88%. Matte allows at most 20 levels. Glossy and polished require at least 40. The two visible faces must differ by at least 12 levels in the [lighting check](#light-direction-on-a-box). Both tests must hold in at least 80% of every roughly one-second window.
+
+All 60 local two-second H.264 clips at 24 fps passed at 256×144 and 320×192 with seed 42. We tested both light directions, three finishes, a stationary red cube, a moving green cube, a Bright Ember cube beside a ball, a following blue cube and an orbiting red cube. Median lift ranged from 60.75 to 64.5 for glossy and 77 to 82 for polished. Matte measured zero. Swapping the requested appearance between matte and reflective failed the affected finish check on all 60 files.
+
+At 1280×720 all 12 further clips passed for a moving Bright Ember cube or a red cube beside a polished blue cube. At 160×96 only three of 12 passed. Seven were unsupported and two moving clips lost the silhouette in two or three frames. All nine left the requested finish unsupported. The check assumes a broad visible front face in this studio orientation. It cannot distinguish painted highlights from true reflections or identify exact roughness.
+
 ## Sphere finish
 
 “A glossy Bright Ember ball moves right. Light from the left. Fixed camera.”
@@ -653,17 +663,17 @@ The `finish` check samples the inner 78% of the tracked diameter on a single sat
 
 Two 1280×720 H.264 clips used the same Bright Ember color, motion and left light over 48 frames. Median highlight lift was 77.99 for glossy and 7.00 for matte. Median shading was 95.9 and 98.0 respectively. Each weakest window matched 24 of 24 frames. The regression suite swaps finish requests on the same files and requires the finish check alone to fail.
 
-These thresholds describe appearance under studio lighting. Painted reflections can mimic gloss. The check cannot distinguish polished from glossy, measure numeric roughness or identify a physical material. Neutral subjects and box finishes need further work.
+These thresholds describe appearance under studio lighting. Painted reflections can mimic gloss. The check cannot distinguish polished from glossy, measure numeric roughness or identify a physical material. Neutral subjects still need further work.
 
 ### Finishes in pairs
 
-For placement and following, `finish_1` and `finish_2` refer to the first and second subjects in prompt order. Each explicitly described sphere uses the single-sphere thresholds above, including the 16-pixel minimum. A missing pair track leaves requested finishes unsupported. A box finish also remains unsupported.
+For placement and following, `finish_1` and `finish_2` refer to the first and second subjects in prompt order. Each explicitly described sphere uses the single-sphere thresholds above, including the 16-pixel minimum. A missing pair track leaves requested finishes unsupported. Boxes use the [face and reflection checks](#box-finish) below.
 
 All 48 two-second H.264 clips passed at 24 fps. We combined six arrangements of red and blue spheres or sphere and box pairs with warm and cool lighting from each side at 256×144 and 320×192. Swapping matte and glossy on the same files failed all 80 requested finish checks. In separate placement and following tests with Bright Ember, changing one finish failed only that subject's check even with the registry bindings reversed.
 
 ### Orbit finishes
 
-For a studio orbit, `finish_1` measures the moving sphere and `finish_2` measures a colored center sphere when requested. A missing silhouette leaves its finish unsupported. A mirror white center uses the separate moving reflection check. The same highlight and shading criteria apply throughout the orbit. These checks distinguish broad appearance classes. They cannot recover an exact roughness or distinguish glossy from polished.
+For a studio orbit, `finish_1` measures the moving subject and `finish_2` measures a colored center subject when requested. A missing silhouette leaves its finish unsupported. A mirror white center uses the separate moving reflection check. The same highlight and shading criteria apply throughout the orbit. These checks distinguish broad appearance classes. They cannot recover an exact roughness or distinguish glossy from polished.
 
 All 36 two-second studio clips passed at 24 fps and seed 42. The sweep used two turns at radii of 20%, 27% and 36%, with the moving and center spheres alternating matte and glossy or a mirror white center paired with either finish. At 256×144 and 320×192 the outer sphere was red and traveled clockwise. At 1280×720 it used the Bright Ember registry alias and traveled counterclockwise. Swapping one requested finish at a time on the same files failed all 54 altered finish checks.
 

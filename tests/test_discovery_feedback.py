@@ -401,11 +401,12 @@ def test_paired_lighting_probe(monkeypatch, relation, reason):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-def test_paired_finish_probe(monkeypatch):
+@pytest.mark.parametrize("shape", ["ball", "cube"])
+def test_paired_finish_probe(monkeypatch, shape):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = "A matte red ball follows a glossy blue ball with centers 40% apart. Warm light from the right."
+    prompt = f"A matte red ball follows a glossy blue {shape} with centers 40% apart. Warm light from the right."
     plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
     feedback.capture(prompt, plan, {"status": "fail", "checks": {"finish_2": {"status": "fail"}}})
     row, = feedback.priorities()
@@ -1083,18 +1084,20 @@ def test_light_probe_requires_studio_and_direction(monkeypatch):
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("light", ["", " Light from the right."])
-def test_finish_probe_keeps_light_and_discards_alias(monkeypatch, light):
+@pytest.mark.parametrize("shape", ["ball", "cube"])
+def test_finish_probe_keeps_light_and_discards_alias(monkeypatch, light, shape):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = "A glossy Private Ember ball." + light
+    prompt = f"A glossy Private Ember {shape}." + light
     cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
         dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
     plan = compile_scene_plan(prompt, 2, config=cfg)
     feedback.capture(prompt, plan, {"status": "fail", "checks": {"finish": {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields == {"finish": "glossy", "colors": ["#f03012"], **({"light_side": "right"} if light else {})}
+    assert fields == {"finish": "glossy", "colors": ["#f03012"], **({"light_side": "right"} if light else {}),
+                      **({"box": True} if shape == "cube" else {})}
     checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background", "light_side", "light_cast")}
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     feedback.balanced_probe(8)

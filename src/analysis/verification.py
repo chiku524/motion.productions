@@ -496,13 +496,9 @@ def _requirements(prompt, bindings):
         k in wants for k in ("placement", "following", "orbit", "tracks", "paths"))
     if surface_pair:
         match = following or placement or orbit or pair
-        for i, angular in enumerate(wants["pair_boxes"], 1):
-            key = f"finish_{i}"
+        for i in (1, 2):
             if match[f"finish{i}"]:
-                if angular:
-                    unsupported.append(key)
-                else:
-                    wants[key] = match[f"finish{i}"]
+                wants[f"finish_{i}"] = match[f"finish{i}"]
     single = re.search(route, text)
     if single:
         text = text[:single.start()] + " " + text[single.end():]
@@ -562,7 +558,7 @@ def _requirements(prompt, bindings):
                 unsupported.append("ball_diameter")
     if mixed and ("diameter" in wants) != ("box_width" in wants):
         unsupported.append("incomplete_pair_dimensions")
-    if wants.get("ball"):
+    if wants.get("ball") or wants.get("box"):
         finish = take(r"matte|glossy|polished")
         if finish:
             wants["finish"] = finish[0]
@@ -2029,6 +2025,23 @@ def _light_contrast(frame, box):
     return float(np.median(np.subtract(crop[:, ::-1][:, inner], crop[:, inner], dtype=np.int16)))
 
 
+def _box_surface_sample(frame, box):
+    """Measure a sustained neutral highlight between darker parts of the broad face."""
+    contrast = _box_light_contrast(frame, box)
+    if contrast is None:
+        return None
+    left, top, width, height = box
+    face = frame[top+2*height//5:top+7*height//10, left:left+width]
+    profile = np.median(face.min(axis=2), axis=0)
+    # Allow the reflection to shift. Require a bright patch, not one
+    # column or the brightness step where two faces meet.
+    core = profile[round(.45*width):round(.78*width)]
+    peak = np.max(np.minimum(core[:-1], core[1:]))
+    flanks = (profile[round(.34*width):round(.45*width)], profile[round(.78*width):round(.88*width)])
+    lift = peak - max(np.median(strip) for strip in flanks)
+    return float(max(0, lift)), abs(contrast)
+
+
 def _surface_sample(frame, box):
     """Measure broad shading and bright neutral highlights inside a colored disk."""
     left, top, width, height = box
@@ -2044,18 +2057,19 @@ def _surface_sample(frame, box):
     return float(lift), float(shading)
 
 
-def _check_finish(samples, finish, fps, frames, check, key="finish"):
+def _check_finish(samples, finish, fps, frames, check, key="finish", *, angular=False):
     if len(samples) != frames or None in samples:
         check(key, None)
         return
     matte = finish == "matte"
-    matches = [shade >= 24 and (lift <= 20 if matte else lift >= 40) for lift, shade in samples]
+    minimum = 12 if angular else 24
+    matches = [shade >= minimum and (lift <= 20 if matte else lift >= 40) for lift, shade in samples]
     start, hits, size = _weakest_window(matches, fps, frames)
     lift, shade = np.median(samples, axis=0)
     check(key, hits >= .8*size,
           {"startFrame": start, "matches": hits, "frames": size,
            "medianHighlightLift": round(float(lift), 2), "medianShading": round(float(shade), 2)},
-          f"{finish} highlight lift {'<= 20' if matte else '>= 40'} and shading >= 24 in >= 80% of each window")
+          f"{finish} highlight lift {'<= 20' if matte else '>= 40'} and shading >= {minimum} in >= 80% of each window")
 
 
 def _field_metrics(native, previous, rgb):
@@ -2234,7 +2248,8 @@ def _video(path, wants):
                 contrast_fn = _box_light_contrast if wants.get("box") else _light_contrast
                 measurements["light_side"].append([contrast_fn(frame, box) if box else None])
             if "finish" in measurements:
-                measurements["finish"].append(_surface_sample(frame, box) if box else None)
+                sample = _box_surface_sample if wants.get("box") else _surface_sample
+                measurements["finish"].append(sample(frame, box) if box else None)
             pair_boxes = []
             if hues:
                 pixels = [_hue_pixels(frame, c) for c in hues]
@@ -2298,7 +2313,8 @@ def _video(path, wants):
                 # Keep prompt indices even if one silhouette is missing.
                 for i, point in enumerate(pair, 1):
                     if f"finish_{i}" in measurements:
-                        measurements[f"finish_{i}"].append(_surface_sample(frame, point[2]) if point else None)
+                        sample = _box_surface_sample if shapes[i-1] else _surface_sample
+                        measurements[f"finish_{i}"].append(sample(frame, point[2]) if point else None)
                 if wants.get("face_pass"):
                     if not frames:
                         face = neutral_face(frame, pair[0])
@@ -3617,9 +3633,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
     if "light_side" in wants and "ball" not in wants and "box" not in wants:
         _check_lighting(measurements, wants, visible_pairs == frames, fps, frames, check)
-    for key in ("finish_1", "finish_2"):
+    for i, key in enumerate(("finish_1", "finish_2")):
         if key in wants:
-            _check_finish(measurements[key], wants[key], fps, frames, check, key)
+            _check_finish(measurements[key], wants[key], fps, frames, check, key, angular=wants["pair_boxes"][i])
     if "box_width" in wants or "diameter" in wants:
         if wants.get("placement") or wants.get("following"):
             visible = len(paired) == frames
@@ -3646,7 +3662,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                 check("diameter", None)
     if wants.get("ball") or wants.get("box"):
         if "finish" in wants:
-            _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
+            _check_finish(measurements["finish"], wants["finish"], fps, frames, check, angular=wants.get("box"))
         _check_lighting(measurements, wants, visible, fps, frames, check)
         if visible:
             hits = _contacts(centers)

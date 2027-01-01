@@ -441,13 +441,37 @@ def test_finish_in_color_label_does_not_change_material(config):
     assert not any(b["key"] == "material" for b in plan.bindings)
 
 
-@pytest.mark.parametrize("relation", ["left of", "orbits"])
-def test_box_finish_in_a_pair_is_unsupported(relation):
-    from src.analysis.verification import _requirements
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("action,key", [
+    ("polished red cube moves right", "finish"),
+    ("glossy red cube orbits a matte blue ball once clockwise", "finish_1"),
+    ("matte red ball follows a glossy blue cube with centers 40% apart", "finish_2"),
+    ("matte red cube left of a glossy blue cube", "finish_1"),
+])
+def test_decoded_box_finish(config, tmp_path, action, key):
+    prompt = f"A {action}. Light from the right. Fixed camera."
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, seed=42, output_path=tmp_path / "box.mp4")
+    assert generator.last_verification["status"] == "pass", generator.last_verification
+    old = "glossy" if key == "finish_2" else action.split()[0]
+    changed = prompt.replace(old, "glossy" if old == "matte" else "matte", 1)
+    checks = verify_output(path, changed, 2, bindings=plan.bindings[::-1])["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {key}
+    assert checks[key]["status"] == "fail"
 
-    wants, unsupported = _requirements(f"A matte red cube {relation} a polished blue ball.", [])
-    assert "finish_1" in unsupported and "finish_1" not in wants
-    assert wants["finish_2"] == "polished"
+
+def test_box_finish_requires_faces_and_a_sustained_highlight():
+    from src.analysis.verification import _box_surface_sample
+
+    pixels = np.full((48, 48, 3), [170, 35, 35], dtype=np.int16)
+    assert _box_surface_sample(pixels, (0, 0, 20, 20)) is None
+    assert _box_surface_sample(pixels, (0, 0, 48, 48)) == (0, 0)
+    pixels[:, :12] = [100, 30, 30]
+    pixels[24, 29] = 255
+    pixels[:, 30] = 255
+    lift, shading = _box_surface_sample(pixels, (0, 0, 48, 48))
+    assert lift == 0 and shading > 12
 
 
 def test_flat_surface_and_isolated_glint_do_not_establish_finish():
