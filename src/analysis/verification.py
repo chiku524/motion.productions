@@ -822,32 +822,45 @@ def _crossed_bands(frame, x, y, box):
     return _visible_shape(~rows[:, None] & ~cols, x, y, box)
 
 
-def _perspective_mask(mask, rows):
-    """Fit converging stripe edges from scanlines outside the subject."""
-    h, w = mask.shape
+def _parallel_stripes(rows):
+    if not .06 < rows.mean() <= .25:
+        return False
     edges = np.flatnonzero(np.diff(np.r_[False, rows, False]))
-    if not 4 <= len(edges) <= 16 or np.any(np.diff(edges)[1::2] < 4):
-        return None
+    return 4 <= len(edges) <= 16 and np.all(np.diff(edges)[1::2] >= 4)
+
+
+def _perspective_mask(mask, rows):
+    """Fit one family of converging stripe edges from exposed scanlines."""
+    h, w = mask.shape
     # Keep rows made up of separated narrow runs. Rows through a large
     # foreground silhouette should not determine the background lines.
     ys, xs = np.nonzero(np.diff(np.pad(mask, ((0, 0), (1, 1))), axis=1))
     widths = xs[1::2]-xs[::2]
     counts = np.bincount(ys[::2], minlength=h)
-    counts[ys[::2][(widths < 2) | (widths > .09*w)]] = 0
+    counts[ys[::2][(widths < 2) | (widths > .10*w)]] = 0
     usable = (counts >= 3) & (counts <= 8)
-    if usable.sum() < .35*h:
+    minimum = max(8, (h+2)//3)
+    if usable.sum() < minimum:
         return None
     n = np.bincount(counts[usable]).argmax()
     keep = counts == n
     sample = np.flatnonzero(keep)
     bounds = xs[keep[ys]].reshape(-1, 2*n)
-    if len(sample) < .35*h:
+    if len(sample) < minimum:
         return None
     # Reject unrelated runs before projecting both edges through the subject.
     axis = np.column_stack((np.ones(h), np.arange(h)))
     fit = np.linalg.lstsq(axis[sample], bounds, rcond=None)[0]
-    good = np.abs(axis[sample] @ fit - bounds).max(axis=1) <= 2.5
-    if good.sum() < .35*h or np.ptp(sample[good]) < .75*h:
+    error = np.abs(axis[sample] @ fit - bounds).max(axis=1)
+    good = error <= 2.5
+    if good.sum() < minimum:
+        # A silhouette can merge with a stripe in a handful of rows and
+        # pull the least-squares fit away from otherwise consistent edges.
+        # Refit the consistent rows (at least half), then recheck all rows.
+        core = error <= max(2.5, np.median(error))
+        fit = np.linalg.lstsq(axis[sample[core]], bounds[core], rcond=None)[0]
+        good = np.abs(axis[sample] @ fit - bounds).max(axis=1) <= 2.5
+    if good.sum() < minimum or np.ptp(sample[good]) < .75*h:
         return None
     fit = np.linalg.lstsq(axis[sample[good]], bounds[good], rcond=None)[0]
     limits = axis @ fit
@@ -855,7 +868,7 @@ def _perspective_mask(mask, rows):
     spacing = np.diff(centers[[0, -1]], axis=1)
     if spacing.min() < 6 or np.ptp(centers[-1]-centers[0]) < .06*w:
         return None
-    # In one-point perspective the spacing changes by a common factor.
+    # Stripes converging toward one vanishing point share a spacing ratio.
     if np.ptp(spacing[1] / spacing[0]) > .12:
         return None
     # Do not discard pixels along an extrapolated line unless the decoded
@@ -863,10 +876,11 @@ def _perspective_mask(mask, rows):
     if centers.min() < 0 or centers.max() >= w:
         return None
     supported = mask[np.arange(h)[:, None], centers.astype(int)]
-    if np.any(supported[~rows].mean(axis=0) < .9):
+    required = .95 if good.sum() < .35*h else .9
+    if rows.all() or np.any(supported[~rows].mean(axis=0) < required):
         return None
     xx = np.arange(w)+.5
-    visible = np.broadcast_to(~rows[:, None], mask.shape).copy()
+    visible = np.ones_like(mask, dtype=bool)
     for i in range(n):
         left, right = limits[:, 2*i:2*i+2].T
         visible &= (xx < left[:, None]-1.5) | (xx > right[:, None]+1.5)
@@ -875,16 +889,23 @@ def _perspective_mask(mask, rows):
 
 def _perspective_grid(frame, x, y, box, candidates):
     h, w = frame.shape[:2]
-    for transpose, coord, size, span in ((False, y, h, w), (True, x, w, h)):
-        rows = np.bincount(coord, minlength=size) >= .85*span
-        if not .06 < rows.mean() <= .25:
-            continue
-        mask = np.zeros((h, w), dtype=bool)
-        mask[y, x] = True
-        visible = _perspective_mask(mask.T if transpose else mask, rows)
-        if visible is not None:
-            return _visible_shape(visible.T if transpose else visible, x, y, box, candidates, perspective=True)
-    return None
+    mask = np.zeros((h, w), dtype=bool)
+    mask[y, x] = True
+    # A slightly inclined stripe can still cover most of one scanline.
+    # Test both families for convergence before assuming either is parallel.
+    horizontal = np.bincount(y, minlength=h) >= .85*w
+    vertical = np.bincount(x, minlength=w) >= .85*h
+    columns = _perspective_mask(mask, horizontal)
+    rows = _perspective_mask(mask.T, vertical)
+    if columns is not None and rows is not None:
+        visible = columns & rows.T
+    elif columns is not None and _parallel_stripes(horizontal):
+        visible = columns & ~horizontal[:, None]
+    elif rows is not None and _parallel_stripes(vertical):
+        visible = rows.T & ~vertical
+    else:
+        return None
+    return _visible_shape(visible, x, y, box, candidates, perspective=True)
 
 
 def _diagonal_grid(frame, x, y, box, candidates=None):

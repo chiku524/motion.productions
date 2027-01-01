@@ -57,7 +57,7 @@ def test_weakest_window_matches_direct_scan():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None, perspective=.4):
+           missing_at=None, perspective=.4, lateral=0.):
     frames = []
     vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective")
     y, x = np.indices((144, 256))
@@ -75,11 +75,14 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 grid = ((a*x+b*v+grid_shift) % period < grid_width) | ((b*x-a*v+grid_shift) % period < grid_width)
                 frame[grid] = (12, 12, 225)
             elif texture in ("perspective", "vertical_perspective"):
-                # Project a regular grid through a one-point perspective transform.
-                scale = 1 + perspective*(y-72)/144
+                # A projective transform with one or two finite vanishing points.
+                scale = 1 + perspective*(y-72)/144 + lateral*(x-128)/256
                 u, v = (x-128)/scale, (y-72)/scale
                 grid = (np.minimum(abs(abs(u+grid_shift)-26), abs(abs(u+grid_shift)-78)) < grid_width/2)
-                frame[grid | (abs((v+24) % 48 - 24) < grid_width/2)] = (12, 12, 225)
+                cross = (abs((v+24) % 48 - 24) < grid_width/2)
+                if lateral:
+                    cross &= abs(v) < 60
+                frame[grid | cross] = (12, 12, 225)
             elif texture in ("diamond", "vertical_diamond"):
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
                 frame[grid] = (12, 12, 225)
@@ -635,15 +638,18 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
 
 
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("texture,direction,depth,width,shift", [
-    ("perspective", "right", .25, 8, 0),
-    ("perspective", "right", -.5, 10, 8),
-    ("vertical_perspective", "down", .5, 6, -8),
-    ("vertical_perspective", "down", -.25, 8, 0),
+@pytest.mark.parametrize("texture,direction,depth,width,shift,lateral", [
+    ("perspective", "right", .25, 8, 0, 0),
+    ("perspective", "right", -.5, 10, 8, 0),
+    ("vertical_perspective", "down", .5, 6, -8, 0),
+    ("vertical_perspective", "down", -.25, 8, 0, 0),
+    *[(texture, direction, depth, width, 0, lateral)
+      for texture, direction in [("perspective", "right"), ("vertical_perspective", "down")]
+      for depth, width, lateral in [(-.3, 8, .16), (.18, 10, -.25), (.3, 6, .25)]],
 ])
-def test_perspective_grid_preserves_shape(tmp_path, box, texture, direction, depth, width, shift):
+def test_perspective_grid_preserves_shape(tmp_path, box, texture, direction, depth, width, shift, lateral):
     path = encode(tmp_path / "perspective.mp4", texture=texture, box=box, perspective=depth,
-                  grid_width=width, grid_shift=shift)
+                  grid_width=width, grid_shift=shift, lateral=lateral)
     shape, other = ("cube", "ball") if box else ("ball", "cube")
     prompt = f"A blue {shape} moves {direction}. Fixed camera."
     assert verify_output(path, prompt, 2)["status"] == "pass"
@@ -659,6 +665,15 @@ def test_perspective_grid_requires_visible_box(tmp_path, edit, count):
     result = verify_output(path, "A blue cube moves right. Fixed camera.", 2)
     assert result["status"] == "fail"
     assert result["checks"]["box_hue_shape"]["observed"] == count
+
+
+
+@pytest.mark.parametrize("edit,count", [({"missing_at": 27}, 47), ({"swap_at": 27}, 47), ({"partner": True}, 0)])
+def test_two_point_perspective_grid_cannot_replace_a_ball(tmp_path, edit, count):
+    path = encode(tmp_path / "altered.mp4", texture="perspective", perspective=-.3, lateral=-.25, grid_width=8, **edit)
+    result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["ball_hue_shape"]["observed"] == count
 
 
 def test_perspective_grid_rejects_unsupported_lines():

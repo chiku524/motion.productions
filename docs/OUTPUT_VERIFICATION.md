@@ -242,13 +242,21 @@ The estimated center can move as a box edge enters a stripe. Measured travel for
 
 ### One-point perspective grids
 
-On a grid with the same hue as the subject, the verifier can now measure a ball or box through one family of parallel screen-aligned stripes and one family of converging stripes. It tries both horizontal and vertical orientations. The parallel stripes must span at least 85% of their scanlines. To estimate the other family it fits both edges of three to eight narrow runs per scanline. At least 35% of scanlines must agree within 2.5 sampled pixels, spanning at least 75% of the image. Neighboring stripe spacings must change by a consistent factor, and each projected centerline needs matching pixels on at least 90% of the rows outside the parallel stripes.
+On a grid with the same hue as the subject, the verifier can now measure a ball or box through one family of parallel screen-aligned stripes and one family of converging stripes. It tries both horizontal and vertical orientations. The parallel stripes must span at least 85% of their scanlines. To estimate the other family it fits both edges of three to eight narrow runs per scanline. At least one third of scanlines (minimum eight) must agree within 2.5 sampled pixels, spanning at least 75% of the image. Neighboring stripe spacings must change by a consistent factor, and each projected centerline needs matching pixels on at least 90% of the rows outside the parallel stripes. That requirement rises to 95% when fewer than 35% of scanlines support the fit.
 
 The verifier excludes the fitted stripes and a 1.5-pixel margin before comparing the measured contour with a disk and a rectangle. When converging stripes hide both upright edges of a box, the two remaining straight edges must each span at least 65% of the exposed width. The same rule applies after transposition. A missing or entirely obscured subject cannot be inferred from the grid.
 
 We encoded two-second H.264 clips at 24 fps with blue subjects moving right at 256×144 or down at 144×256. The grid spacing changed by 25% or 50% of its midpoint value across the frame in either direction. The original 16 centered clips yielded no detections. With the new check, all 80 clips across centered and shifted grids with nominal stripe widths of 6, 8 or 10 pixels passed. All 80 wrong-shape requests yielded zero detections. Removing the subject or swapping its shape in frame 27 gave 47 detections. Adding another ball gave zero. All 48 altered clips failed. Four independent 1280×720 clips with 40-pixel stripes also passed and rejected the other shape.
 
-These tests cover a fully visible set of converging stripes. Grids entering from the sides, two vanishing points, curved lines and severe foreshortening remain outside this check.
+These tests cover a fully visible set of converging stripes. Grids entering from the sides, curved lines and severe foreshortening remain outside this check.
+
+### Two-point perspective grids
+
+The verifier fits converging stripes along both image axes before trying a parallel family. This matters when a stripe with a slight slope covers most of a scanline. The fit excludes runs wider than 10% of the scanline. When the first fit lacks enough support, it refits the more consistent half of the scanlines plus any others already within tolerance, then checks every original observation again. Both stripe families must pass independently. Only pixels outside the two fitted masks contribute to the contour comparison.
+
+We rendered a moving blue disk or square over a matching grid with three stripes in one direction and four in the other. A projective transform placed both vanishing points at finite distances. In 16 initial two-second H.264 clips at 24 fps the previous check found no subjects. The new check passed all 16 and 95 of 96 across both orientations and nominal stripe widths of 6, 8 and 10 pixels. All 96 wrong-shape requests yielded zero detections. Removing or changing the subject for frame 27 or adding another ball failed all 48 altered clips. All 80 one-point fixtures still passed.
+
+One downward square on a 10-pixel grid retained 47 of 48 detections. At frame 41, obscured edges reduced the measured height from 48 to 36 pixels. The adjacent measurements could not confirm a consistent size. Severe occlusion and more general camera orientations remain open.
 
 ### Diagonal grids
 
