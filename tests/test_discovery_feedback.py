@@ -1170,6 +1170,27 @@ def test_joint_mixed_pan_probe_keeps_both_coordinate_systems(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("center,angle", [("green cube", 0), ("mirror white ball", 270.5)])
+def test_orbit_start_probe(monkeypatch, center, angle):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = f"A red ball orbits a {center} twice clockwise starting at {angle} degrees. Fixed camera."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"orbit_start": {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["studio"] and fields["startDegrees"] == angle
+    keys = feedback._GROUP_CHECKS[fields["group"]] | {"fixed_background"}
+    checks = {k: {"status": "pass"} for k in keys}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    checks["orbit_start"] = {"status": "pass", "expected": angle + 1}
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_orbit_pan_probe_keeps_center_and_radius(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball orbits a green cube twice counterclockwise with a radius of 27% "

@@ -651,6 +651,12 @@ Track both distinct hues and requested silhouettes in every decoded frame. Measu
 
 In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
 
+### Orbit start angle
+
+For an [explicit start angle](COMPOSITION.md#choosing-an-orbit-start-angle), `orbit_start` uses the first decoded frame's displacement from the center to the moving subject. It converts the displacement into degrees in normalized frame coordinates and measures the shortest circular distance to the request. A 359° observation is two degrees from a 1° request. The tolerance is five degrees. The radius, direction and number of turns have separate checks. This measures the initial angle only.
+
+All 96 two-second clips passed at 24 fps and seed 42 across 256×144 and 320×192, procedural and studio rendering, both rotation directions, and a red ball around a blue cube or a red cube around a blue ball. We used two turns at 27% radius and starts of 0°, 45.5°, 90°, 180°, 270° and 359°. Maximum error was 2.045°. All 12 additional 1280×720 studio clips using the Bright Ember alias at 45.5°, 270° and 359° passed with maximum error 1.46°. Changing the requested start by 90° failed the angle check on all 108 files.
+
 ### Requested orbit radius
 
 For an [explicit orbit radius](COMPOSITION.md#choosing-an-orbit-radius), `orbit_distance` compares the normalized distance between the two decoded centers with the percentage in the prompt. Every frame must be within two percentage points. The report gives the smallest and largest distance and the frame with the largest error. The separate `orbit_radius` check still measures stability. A steady orbit of the wrong size can pass stability and fail distance.

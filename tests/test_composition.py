@@ -1013,6 +1013,45 @@ def test_invalid_orbit_radius_does_not_bind(config, radius):
     assert not any(b["key"] == "orbit_radius" for b in plan.bindings)
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("degrees,unit", [(0, " degrees"), (90, "°"), (225.5, " degrees"), (359, "°")])
+def test_orbit_start_angle(config, tmp_path, engine, degrees, unit):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = (f"A Bright Ember ball orbits a blue cube twice counterclockwise with a radius of 28% "
+              f"starting at {degrees}{unit}. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    binding, = [b for b in plan.bindings if b["key"] == "orbit_start"]
+    action = plan.spec.instance["actions"][0]
+    assert binding["locked"] and binding["subject"] == action["subject"]
+    assert binding["degrees"] == action["start_degrees"] == degrees
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "angle.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["orbit_start"]["observed"]["errorDegrees"] <= 5
+    wrong = prompt.replace(f"at {degrees}{unit}", f"at {(degrees+90)%360} degrees")
+    checks = verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {"orbit_start"}
+    assert checks["orbit_start"]["status"] == "fail"
+    if degrees == 359:
+        wrap = verify_output(path, prompt.replace("359°", "1°"), 2, bindings=plan.bindings)
+        assert wrap["checks"]["orbit_start"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("angle", ["-30 degrees", "360°", "3 radians", "45 degrees starting at 30°"])
+def test_invalid_orbit_start_does_not_bind(config, angle):
+    from src.analysis.verification import _requirements
+
+    prompt = f"A red ball orbits a blue cube starting at {angle}."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("orbit start angle" in warning for warning in plan.warnings)
+    assert not any(b["key"] == "orbit_start" for b in plan.bindings)
+    wants, unsupported = _requirements(prompt, plan.bindings)
+    assert "orbit_start" in unsupported and "orbit_start" not in wants
+
+
 def test_named_orbit_closes_before_next_action(config):
     prompt = ('A red ball named "Pip" and a blue box named "Dot". '
               '"Pip" orbits "Dot" clockwise 3 times, then "Pip" moves left.')

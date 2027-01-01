@@ -177,13 +177,13 @@ def _put(layer, t, x, y):
     layer.keyframes.append(LayerKeyframe(t, x, y))
 
 
-def _orbit(layer, actor, partner, end, turns, direction, radius):
+def _orbit(layer, actor, partner, end, turns, direction, radius, start_degrees):
     """Sample an ellipse in frame coordinates. Screen y increases downward."""
     partner.x = partner.y = .5
     steps = 48 * turns
     sign = -1 if direction == "counterclockwise" else 1
     for i in range(steps + 1):
-        angle = sign * math.tau * (i % 48) / 48
+        angle = math.radians(start_degrees) + sign * math.tau * (i % 48) / 48
         actor.x = partner.x + radius * math.cos(angle)
         actor.y = partner.y + radius * math.sin(angle)
         _put(layer, end * i / steps, actor.x, actor.y)
@@ -433,7 +433,15 @@ def compose(plan, motion_prompt=None):
                             plan.warnings.append("Specify one orbit radius between 20% and 36%.")
                             return False
                         action["radius"] = float(radii[0])/100
-                    _orbit(layer, actor, partner, end, turns, direction, action.get("radius", .27))
+                    starts = re.findall(r"\bstarting at\b", suffix, re.I)
+                    if starts:
+                        angle = re.search(r"\bstarting at (\d+(?:\.\d+)?)\s*(?:degrees?\b|°(?!\w))", suffix, re.I)
+                        if len(starts) != 1 or not angle or not 0 <= float(angle[1]) < 360:
+                            plan.warnings.append("Specify one orbit start angle from 0 up to but excluding 360 degrees.")
+                            return False
+                        action["start_degrees"] = float(angle[1])
+                    _orbit(layer, actor, partner, end, turns, direction, action.get("radius", .27),
+                           action.get("start_degrees", 0.))
                     action.update(verb="orbit", count=turns, direction=direction)
                 elif relation.startswith("pass"):
                     offset = other[1]
@@ -571,6 +579,9 @@ def compose(plan, motion_prompt=None):
                      for key in (action["subject"], action["object"])}
     sizes = {key: .044 for key in vertical_pass}
     for action in actions:
+        if action["verb"] == "orbit" and "start_degrees" in action:
+            plan.bindings.append(dict(domain="geometry", key="orbit_start", subject=action["subject"],
+                                      degrees=action["start_degrees"], source="instruction", locked=True))
         if action["verb"] == "orbit" and "radius" in action:
             reach = action["radius"]
             # Leave clearance between the actors and at both vertical extremes.

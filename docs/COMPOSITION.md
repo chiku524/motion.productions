@@ -219,6 +219,12 @@ The quoted references determine impact order. Introduce each ball once, then ref
 
 Chains can have three to six balls. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
 
+## Choosing an orbit start angle
+
+Try “A red ball orbits a blue cube twice counterclockwise with a radius of 27% starting at 90 degrees. Fixed camera.” The ball starts directly below the cube. Measure the starting angle clockwise from the right in normalized frame coordinates, regardless of travel direction. Use 0° for right, 90° for bottom, 180° for left and 270° for top.
+
+After the center subject, specify one angle from 0 inclusive to 360 exclusive, using “degrees” or “°”. Decimal values are supported. With no angle, the orbit starts on the right. Both renderers use the same keyframes. An explicit angle produces a locked `orbit_start` binding for the moving subject. See [decoded angle verification](OUTPUT_VERIFICATION.md#orbit-start-angle).
+
 ## Choosing an orbit radius
 
 > A Bright Ember ball orbits a blue cube twice clockwise with a radius of 28.5%. Fixed camera.

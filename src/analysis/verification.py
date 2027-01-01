@@ -408,6 +408,13 @@ def _requirements(prompt, bindings):
                 wants["orbit_distance"] = float(radius[1])/100
             else:
                 unsupported.append("orbit_distance")
+        if re.search(r"\bstarting at\b", text):
+            start = re.search(r"\bstarting at (\d+(?:\.\d+)?)\s*(?:degrees?\b|°(?!\w))", text)
+            if start and float(start[1]) < 360 and len(re.findall(r"\bstarting at\b", text)) == 1:
+                wants["orbit_start"] = float(start[1])
+                text = text[:start.start()] + " " + text[start.end():]
+            else:
+                unsupported.append("orbit_start")
         suffix = take(rotation_word)
         rotation = orbit["rotation"] or (suffix[0] if suffix else None)
         if not turns or (orbit["rotation"] and suffix):
@@ -2614,6 +2621,12 @@ def _orbit(paired, frames, wants, check, camera_offsets=()):
               {"min": round(float(radii.min()), 4), "max": round(float(radii.max()), 4),
                "worstFrame": int(errors.argmax())}, target)
     angles = np.unwrap(np.arctan2(delta[:, 1], delta[:, 0])) / (2 * np.pi)
+    if "orbit_start" in wants:
+        target = wants["orbit_start"]
+        observed = float(angles[0] * 360) % 360
+        error = abs((observed - target + 180) % 360 - 180)
+        check("orbit_start", error <= 5 if radii[0] >= .1 else None,
+              {"degrees": round(observed, 3) % 360, "errorDegrees": round(error, 3)}, target)
     winding = float(angles[-1] - angles[0])
     steps = np.diff(angles)
     # The last sample precedes the loop endpoint by one frame.
