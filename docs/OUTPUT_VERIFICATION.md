@@ -551,9 +551,17 @@ In 48 two-second H.264 clips we combined Deep Ocean Blue and Bright Ember, movin
 
 For placement and following, `light_side` measures both tracked shapes in prompt order. Both must be brighter on the requested side by at least 12 levels in the same frames, covering at least 80% of every window. The report gives two medians in `medianRightMinusLeft`. A single subject still reports one number. The optional `light_cast` check masks both bounding boxes before sampling the background. Missing tracks leave lighting unsupported.
 
-Cool floor reflections can stretch a blue cube's apparent height. For an individually segmented box under directional light, the tracker tries two chroma thresholds at 34% and 44% of the 99th percentile. Both must retain at least 80% of the pixels, fit a box and agree on its position and dimensions within three pixels. Otherwise the standard tracker runs.
+Cool floor reflections can stretch a blue cube's apparent height. For an individually segmented box under directional light, the tracker tries two chroma thresholds at 34% and 44% of the 99th percentile. Both must retain at least 80% of the pixels, fit a box and agree on each of its four edges within three pixels. Otherwise the standard tracker runs.
 
-All 48 two-second clips passed at 24 fps across six red and blue pair arrangements, two key directions, warm and cool casts and two resolutions (256×144 and 320×192). Reversing the requested direction failed in 48 of 48 cases. Swapping the cast also failed in 48 of 48. A composite with opposite lighting on the two subjects passed shape and cast checks but matched zero frames for either shared direction. These measurements cover visible lighting cues on simple geometry. They cannot establish physical realism or verify paired shadow softness.
+All 48 two-second clips passed at 24 fps across six red and blue pair arrangements, two key directions, warm and cool casts and two resolutions (256×144 and 320×192). Reversing the requested direction failed in 48 of 48 cases. Swapping the cast also failed in 48 of 48. A composite with opposite lighting on the two subjects passed shape and cast checks but matched zero frames for either shared direction. These measurements cover visible lighting cues on simple geometry. They cannot establish physical realism.
+
+### Paired shadows
+
+For placement and following, the verifier measures a floor strip beside each subject using the [shape-specific shadow thresholds](#hard-and-soft-studio-shadows). Both widths must match in the same frames, covering at least 80% of each window. The `shadow_softness` report gives the two median width ratios in prompt order. A strip that crosses the other subject's bounding box, extends outside the frame or loses its track leaves the check unsupported. Nearby shadows can still blend.
+
+A blue cube following a red ball under cool light from the left at 1280×720 measured 0.1553 and 0.1984 for hard shadows, then 0.2572 and 0.3269 for soft. Both weakest windows matched 24 of 24 frames. Combining a hard shadow on one side with a soft shadow on the other in a separate split-screen test matched zero frames for either request.
+
+At 256×144, the moving blue cube initially scored 18/24 under soft cool light. The two color masks lost two pixels on each side, changing the width by four. Comparing each edge directly kept the tracker from including a floor reflection. All 96 two-second clips passed at 24 fps across six arrangements, both sides, warm and cool casts, hard and soft shadows and two resolutions (256×144 and 320×192). All 96 reversed shadow requests failed, as did both reversed requests at 1280×720.
 
 ## Light direction on a sphere
 

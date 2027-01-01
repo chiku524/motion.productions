@@ -128,7 +128,7 @@ def _group_target(wants, failed, duration, *, studio=False):
     required = required | finishes.keys()
     lighting = {}
     if studio and kind in ("placement", "following") and "light_side" in wants:
-        lighting = {k: wants[k] for k in ("light_side", "light_cast") if k in wants}
+        lighting = {k: wants[k] for k in ("light_side", "light_cast", "shadow_softness") if k in wants}
         required = required | lighting.keys()
     if kind in ("placement", "following") and ("diameter" in wants or "box_width" in wants):
         if not {"diameter", "box_width"} <= wants.keys():
@@ -816,7 +816,8 @@ def _probe_prompt(fields):
         if "lighting" in fields:
             light = fields["lighting"]
             cast = light["light_cast"] + " " if "light_cast" in light else ""
-            brief += f" {cast}light from the {light['light_side']}."
+            softness = light["shadow_softness"] + " " if "shadow_softness" in light else ""
+            brief += f" {cast}{softness}light from the {light['light_side']}."
         if "dimensions" in fields or "lighting" in fields or finishes:
             brief += " Fixed camera."
         return brief

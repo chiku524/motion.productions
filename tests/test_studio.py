@@ -58,28 +58,44 @@ def test_pair_needs_matching_light_on_both_shapes(config, tmp_path, scene):
         wrong = verify_output(path, prompt.replace(old, new), 2)
         assert wrong["checks"][key]["status"] == "fail"
     soft = verify_output(path, prompt.replace("Cool", "Soft cool"), 2)
-    assert soft["checks"]["paired_shadow_softness"]["status"] == "unsupported"
+    assert soft["checks"]["shadow_softness"]["status"] == "pass"
+    assert len(soft["checks"]["shadow_softness"]["observed"]["medianWidthRatio"]) == 2
+    hard = verify_output(path, prompt.replace("Cool", "Hard cool"), 2)
+    assert hard["checks"]["shadow_softness"]["status"] == "fail"
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
-def test_paired_light_rejects_opposite_key_on_one_subject(config, tmp_path):
+@pytest.mark.parametrize("key,controls", [
+    ("light_side", ("Warm light from the left", "Warm light from the right")),
+    ("shadow_softness", ("Warm hard light from the right", "Warm soft light from the right")),
+])
+def test_paired_light_requires_both_subjects(config, tmp_path, key, controls):
     paths = []
-    for side in ("left", "right"):
-        prompt = f"A red ball left of a blue cube with centers 40% apart. Warm light from the {side}. Fixed camera."
+    for i, control in enumerate(controls):
+        prompt = f"A red ball left of a blue cube with centers 40% apart. {control}. Fixed camera."
         gen = ProceduralVideoGenerator(config=config)
         gen.prepare(prompt, 2, seed=42)
         paths.append(generate_full_video(prompt, 2, generator=gen, config=config, seed=42,
-                                         output_path=tmp_path / f"{side}.mp4"))
+                                         output_path=tmp_path / f"{i}.mp4"))
         assert gen.last_verification["status"] == "pass"
     altered = tmp_path / "split.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(paths[0]), "-i", str(paths[1]), "-filter_complex",
                     "[0:v]crop=160:192:0:0[a];[1:v]crop=160:192:160:0[b];[a][b]hstack[v]",
                     "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-c:a", "copy", str(altered)], check=True)
-    for side in ("left", "right"):
-        checks = verify_output(altered, prompt.replace("from the right", f"from the {side}"), 2)["checks"]
+    for control in controls:
+        checks = verify_output(altered, prompt.replace(controls[-1], control), 2)["checks"]
         assert checks["two_subjects"]["status"] == checks["light_cast"]["status"] == "pass"
-        assert checks["light_side"]["status"] == "fail"
-        assert checks["light_side"]["observed"]["matches"] == 0
+        assert checks[key]["status"] == "fail"
+        assert checks[key]["observed"]["matches"] == 0
+
+
+def test_shadow_profile_obscured_by_neighbor():
+    from src.analysis.verification import _shadow_width
+
+    frame = np.full((120, 160, 3), 180, dtype=np.uint8)
+    frame[62:76, 70:90] = 80
+    assert _shadow_width(frame, (30, 30, 40, 40), "left") > .26
+    assert _shadow_width(frame, (30, 30, 40, 40), "left", neighbor=(78, 30, 40, 40)) is None
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")

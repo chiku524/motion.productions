@@ -329,17 +329,23 @@ def test_pair_size_probe(monkeypatch, engine, relation, reason):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("relation,reason", [("left of", "light_side"), ("follows", "light_cast")])
+@pytest.mark.parametrize("relation,reason", [
+    ("left of", "light_side"), ("follows", "light_cast"), ("follows", "shadow_softness")
+])
 def test_paired_lighting_probe(monkeypatch, relation, reason):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = f"A red ball {relation} a blue cube with centers 40% apart. Cool light from the left."
+    modifier = "hard " if reason == "shadow_softness" else ""
+    prompt = f"A red ball {relation} a blue cube with centers 40% apart. Cool {modifier}light from the left."
     plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
     feedback.capture(prompt, plan, {"status": "fail", "checks": {reason: {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields["lighting"] == {"light_side": "left", "light_cast": "cool"}
+    expected = {"light_side": "left", "light_cast": "cool"}
+    if modifier:
+        expected["shadow_softness"] = "hard"
+    assert fields["lighting"] == expected
     assert fields["studio"] and fields["boxes"] == [False, True]
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"

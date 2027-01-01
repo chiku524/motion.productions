@@ -483,9 +483,7 @@ def _requirements(prompt, bindings):
             wants["light_side"] = light[2]
             for word in light[1].split():
                 key = "light_cast" if word in ("warm", "cool") else "shadow_softness"
-                if key == "shadow_softness" and ("placement" in wants or "following" in wants):
-                    unsupported.append("paired_shadow_softness")
-                elif key in wants:
+                if key in wants:
                     unsupported.append("conflicting_light")
                     wants.pop(key)
                 else:
@@ -1706,7 +1704,7 @@ def _background(frame, first, boxes, measurements, index):
     return float(max(delta[core].mean(), delta[expanded].mean()))
 
 
-def _shadow_width(frame, box, side, *, angular=False):
+def _shadow_width(frame, box, side, *, angular=False, neighbor=None):
     """Measure the width at half depth of a shadow beside the subject."""
     left, top, width, height = box
     inner, outer = (.05, .18) if angular else (.14, .26)
@@ -1720,6 +1718,10 @@ def _shadow_width(frame, box, side, *, angular=False):
     start, stop = top+round(.42*height), top+round(1.55*height)
     if height < 20 or a < 0 or b > frame.shape[1] or stop > frame.shape[0]:
         return None
+    if neighbor:
+        x, y, w, h = neighbor
+        if a < x+w and b > x and start < y+h and stop > y:
+            return None
     profile = np.median(frame[start:stop, a:b].mean(axis=2), axis=1)
     end = max(2, round(.08*height))
     baseline = np.linspace(np.median(profile[:end]), np.median(profile[-end:]), len(profile))
@@ -1764,6 +1766,26 @@ def _light_cast(frame, box, *others):
 
 
 def _check_lighting(measurements, wants, visible, fps, frames, check):
+    if "shadow_softness" in wants:
+        widths = measurements["shadow_softness"]
+        if not visible or len(widths) != frames or any(None in row for row in widths):
+            check("shadow_softness", None)
+        else:
+            softness = wants["shadow_softness"]
+            shapes = wants.get("pair_boxes", [bool(wants.get("box"))])
+            bounds = []
+            matches = np.ones(frames, dtype=bool)
+            for angular, values in zip(shapes, np.asarray(widths).T):
+                cutoff = .20 if angular else .26
+                lower, upper = (.08, cutoff) if softness == "hard" else (cutoff, .5)
+                matches &= (values >= lower) & (values < upper)
+                bounds.append(f"[{lower}, {upper})")
+            start, count, size = _weakest_window(matches, fps, frames)
+            ratios = np.median(widths, axis=0).round(4).tolist()
+            check("shadow_softness", count >= .8*size,
+                  {"startFrame": start, "matches": count, "frames": size,
+                   "medianWidthRatio": ratios[0] if len(ratios) == 1 else ratios},
+                  f"{softness} shadow width in {' and '.join(bounds)} of subject size in >= 80% of each window")
     if "light_cast" in wants:
         casts = measurements["light_cast"]
         if visible and len(casts) == frames and all(c is not None for c in casts):
@@ -1810,7 +1832,10 @@ def _lit_box(frame, pixels):
         if not point:
             return None
         points.append(point)
-    if np.max(np.abs(np.subtract(points[0][2], points[1][2]))) <= 3:
+    # Compare all four edges. Losing two pixels on each side can change
+    # width by four while keeping both edges within the same tolerance.
+    dx, dy, dw, dh = np.subtract(points[0][2], points[1][2])
+    if max(abs(dx), abs(dy), abs(dx+dw), abs(dy+dh)) <= 3:
         return points[0]
     return None
 
@@ -2031,9 +2056,9 @@ def _video(path, wants):
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
                 measurements["diameter"].append([size/frame.shape[1] for size in box[2:]])
-            if "shadow_softness" in measurements:
+            if "shadow_softness" in measurements and track:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
-                measurements["shadow_softness"].append(width)
+                measurements["shadow_softness"].append([width])
             if "light_cast" in measurements and track:
                 measurements["light_cast"].append(_light_cast(frame, box) if box else None)
             if "light_side" in measurements and track:
@@ -2103,6 +2128,12 @@ def _video(path, wants):
                     paired.append((pair, None))
                 elif (wants.get("placement") or wants.get("following")) and all(pair):
                     paired.append((pair, frame.shape[1::-1] if wants.get("placement") else frame.shape[1]))
+                    if "shadow_softness" in measurements:
+                        measurements["shadow_softness"].append([
+                            _shadow_width(frame, bounds, wants["light_side"], angular=angular,
+                                          neighbor=pair_boxes[1-i])
+                            for i, (angular, bounds) in enumerate(zip(shapes, pair_boxes))
+                        ])
                     if "light_cast" in measurements:
                         measurements["light_cast"].append(_light_cast(frame, *pair_boxes))
                     if "light_side" in measurements:
@@ -3247,20 +3278,6 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         if "finish" in wants:
             _check_finish(measurements["finish"], wants["finish"], fps, frames, check)
-        if "shadow_softness" in wants:
-            widths = measurements["shadow_softness"]
-            if visible and None not in widths:
-                softness = wants["shadow_softness"]
-                cutoff = .20 if wants.get("box") else .26
-                lower, upper = ((.08, cutoff) if softness == "hard" else (cutoff, .5))
-                matches = [lower <= width < upper for width in widths]
-                start, count, size = _weakest_window(matches, fps, frames)
-                check("shadow_softness", count >= .8*size,
-                      {"startFrame": start, "matches": count, "frames": size,
-                       "medianWidthRatio": round(float(np.median(widths)), 4)},
-                      f"{softness} shadow width in [{lower}, {upper}) of subject size in >= 80% of each window")
-            else:
-                check("shadow_softness", None)
         _check_lighting(measurements, wants, visible, fps, frames, check)
         if visible:
             hits = _contacts(centers)

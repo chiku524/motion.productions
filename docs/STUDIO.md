@@ -41,7 +41,7 @@ For one non-bouncing cube or box, specify the horizontal span of its full silhou
 
 ## Lighting two subjects
 
-Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. Paired shadow softness remains unsupported.
+Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. For [paired shadows](OUTPUT_VERIFICATION.md#paired-shadows), try “A blue cube follows a red ball to the right with centers 40% apart. Cool hard light from the left. Fixed camera.” Change hard to soft to broaden both shadows. Keep enough space beside each subject to measure the floor.
 
 ## Finishes on two subjects
 
