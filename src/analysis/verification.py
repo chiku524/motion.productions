@@ -3326,6 +3326,34 @@ def _curve_positions(points, times, samples):
             + dt*u*(1-u)*((1-u)*a - u*b))
 
 
+def _route_request(wants, fps, duration):
+    """Describe path checks in prompt order using the decoded presentation clock."""
+    paired = "paths" in wants
+    colors = wants["paths"] if paired else [wants["rgb"]]
+    request = {"colors": [list(rgb) for rgb in colors],
+               "boxes": list(wants["pair_boxes"]) if paired else [bool(wants.get("box"))],
+               "routes": []}
+    intervals = _path_intervals(wants, duration) if paired else [(0., duration)]
+    if paired:
+        request["parallel"] = wants["parallel"]
+        if wants["boundary"] is not None:
+            request["frame"] = round(wants["boundary"]*fps, 6)
+    for route, (start, end) in zip(wants["routes"] if paired else [wants], intervals):
+        if "path" not in route:
+            request["routes"].append({"direction": route["direction"]})
+            continue
+        target = {"path": [[round(x*100, 6), round(y*100, 6)] for x, y in route["path"]]}
+        if route.get("curve"):
+            target["curve"] = True
+        if "arrivals" in route:
+            times = _requested_times(route, end, start)
+            if times is None:
+                return None
+            target["viaFrames"] = [round(float(t)*fps, 6) for t in times[1:-1]]
+        request["routes"].append(target)
+    return request
+
+
 def _check_path(key, route, centers, frames, fps, start, end, check):
     times = _requested_times(route, end, start)
     minimum = 6 if route.get("curve") else 3
@@ -3544,6 +3572,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
     if measured_rate is None:
         return finish()
+    if "paths" in wants or ("path" in wants and "rgb" in wants):
+        request = _route_request(wants, fps, duration)
+        if request:
+            report["routeRequest"] = request
     if wants.get("skyline") or wants.get("mountain_range"):
         key = "skyline" if wants.get("skyline") else "mountain_range"
         evidence = "stepped roofs and distributed lit windows" if key == "skyline" else "three sloping peaks"

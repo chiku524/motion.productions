@@ -1406,6 +1406,44 @@ def test_path_probe_reuses_coordinates_and_measures_delivery(monkeypatch, shape)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("failure", ["finish", "waypoints", "box_width", "box_hue_shape", "light_side"])
+def test_studio_path_probe_retains_timing_and_appearance(monkeypatch, failure):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A glossy Private Ember cube curves from (20%, 65%) via (45%, 25%) at 1.5s to (80%, 60%). "
+              "Width 14% of frame width. Warm light from the left. Fixed camera.")
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+
+    def miss(brief):
+        plan = compile_scene_plan(brief, 4, config=cfg, seed=8)
+        feedback.capture(brief, plan, {"status": "fail", "checks": {failure: {"status": "fail"}}})
+
+    miss(prompt.replace("1.5s", "0.2s"))
+    assert not any(r["role"] == "balanced" for r in feedback.priorities())
+    miss(prompt)
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    fields = json.loads(row["target"])
+    assert fields == dict(studio=True, box=True, colors=["#f03012"], finish="glossy", box_width=.14,
+                          light_side="left", light_cast="warm", path=[[20, 65], [45, 25], [80, 60]],
+                          curve=True, viaFrames=[18])
+    original = feedback._probe_hit
+
+    def check_route(fields, result):
+        assert "Private" not in json.dumps(result["routeRequest"])
+        for key, value in dict(path=fields["path"][::-1], curve=False, viaFrames=[19]).items():
+            assert not original({**fields, key: value}, result)
+        assert not original(fields, dict(result, routeRequest=None))
+        assert not original(fields, dict(result, checks=dict(result["checks"], waypoints={})))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_route)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
 def test_timed_probe_scales_to_two_seconds_and_rejects_short_legs(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = "A red ball moves from (20%, 60%) via (40%, 20%) at 1s via (60%, 80%) to (80%, 40%)."
@@ -1450,6 +1488,16 @@ def test_mixed_pair_probe_keeps_direction_and_timed_curve(monkeypatch):
     fields = json.loads(row["target"])
     assert fields["frame"] == 18 and fields["routes"][0]["viaFrames"] == [9]
     assert fields["routes"][1] == {"direction": "left"}
+    original = feedback._probe_hit
+
+    def check_pair(fields, result):
+        assert not original(dict(fields, frame=19), result)
+        assert not original(dict(fields, parallel=True), result)
+        assert not original(dict(fields, routes=fields["routes"][::-1]), result)
+        assert not original(dict(fields, routes=[fields["routes"][0], {"direction": "right"}]), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_pair)
     feedback.balanced_probe(8)
     assert feedback.delivery_outcomes()[0]["probe"] == "hit"
 

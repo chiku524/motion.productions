@@ -477,7 +477,20 @@ def _targets(prompt, plan, report):
     moving_surface = (studio and surface and "direction" in wants and "rgb" in wants
                       and not {"pan", "bounce", "path"}.intersection(wants)
                       and failed.intersection({shape, "direction"} | set(surface)))
-    if sized or moving_surface:
+    single_path = "path" in wants and "rgb" in wants and not wants.get("pan")
+    if single_path:
+        if failed.intersection({"waypoints", shape, size} | set(surface)):
+            fields = _probe_route(wants, plan.duration, 0., plan.duration)
+            if fields:
+                fields["colors"] = [_probe_color(wants["rgb"])]
+                if wants.get("box"):
+                    fields["box"] = True
+                if size in wants:
+                    fields[size] = round(wants[size], 6)
+                if studio:
+                    fields.update(surface, studio=True)
+                yield "balanced", json.dumps(fields, sort_keys=True)
+    elif sized or moving_surface:
         fields = {"colors": [_probe_color(wants["rgb"])]}
         if sized:
             fields[size] = round(wants[size], 6)
@@ -498,15 +511,8 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
-    elif (sized or moving_surface) and "direction" in wants:
+    elif single_path or ((sized or moving_surface) and "direction" in wants):
         pass  # The combined probe already includes travel.
-    elif "waypoints" in failed and "path" in wants and "rgb" in wants and not wants.get("pan"):
-        fields = _probe_route(wants, plan.duration, 0., plan.duration)
-        if fields:
-            fields["colors"] = [_probe_color(wants["rgb"])]
-            if wants.get("box"):
-                fields["box"] = True
-            yield "balanced", json.dumps(fields, sort_keys=True)
     elif ("direction" in wants and "pan" not in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
           and failed & {"direction", "ball_hue_shape", "box_hue_shape"}):
@@ -789,6 +795,8 @@ def _probe_prompt(fields):
         light = f" {cast}{softness}light from the {fields['light_side']}." if "light_side" in fields else ""
         shape = "cube" if fields.get("box") else "ball"
         move = f" moves {fields['travel']}" if "travel" in fields else ""
+        if "path" in fields:
+            move = " " + _route_prompt(fields)
         label = "Width" if fields.get("box") else "Diameter"
         size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
         return f"A {finish}{fields['colors'][0]} {shape}{move}.{size}{light} Fixed camera."
@@ -978,6 +986,17 @@ def _probe_hit(fields, result):
             required.update(f"sound_layer_{i+1}" for i in range(len(fields["mono_mix"])))
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
                 and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))
+    if "path" in fields or "routes" in fields:
+        request = result.get("routeRequest") or {}
+        routes = fields.get("routes", [{k: fields[k] for k in ("path", "curve", "viaFrames") if k in fields}])
+        boxes = fields.get("boxes", [bool(fields.get("box"))]*len(routes))
+        if (result.get("frames") != 48 or result.get("fps") != 24 or request.get("routes") != routes
+                or request.get("parallel") != fields.get("parallel") or request.get("frame") != fields.get("frame")
+                or request.get("boxes") != boxes
+                or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
+            return False
+    elif "routeRequest" in result:
+        return False
     surface = _SURFACE_CHECKS.intersection(fields)
     controls = {**{k: fields[k] for k in surface}, **fields.get("lighting", {}), **fields.get("finishes", {})}
     if controls:
@@ -999,6 +1018,8 @@ def _probe_hit(fields, result):
             return False
         if "travel" in fields:
             surface.add("direction")
+        if "path" in fields:
+            surface.add("waypoints")
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         return all(checks.get(k, {}).get("status") == "pass"
                    for k in surface | {shape, "fixed_background"})
