@@ -316,3 +316,7 @@ The first non-pass ends the observation. Later reports cannot change a completed
 The desktop adds one nullable column to the existing local table on first use. Previously closed cases retain their original outcomes and have no repeat history. The same expiry and size limits apply. No extra rendering or remote telemetry is required.
 
 In a controlled local test we muted a named sound at 12, 24 and 60 fps, ran the balanced probe for each rate and decoded three further clips per rate. We muted the third 24 fps clip again. The initial view reported three passes. The repeat view reported two sustained cases and one failure. These figures validate the accounting and do not measure the desktop fleet.
+
+## Following during pans
+
+The balanced worker keeps the landscape, pan direction, actor colors and shapes, heading and requested gap together for a failed following shot. The replay needs both subjects, correct travel, order, spacing, camera motion and landscape evidence to count as a hit. A city replay with upward travel and a rightward pan passed locally. A probe hit still requires separate production evidence for recovery.

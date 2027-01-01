@@ -1111,6 +1111,23 @@ def test_joint_mixed_pan_probe_keeps_both_coordinate_systems(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_follow_pan_probe_requires_both_subjects_and_landscape(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A red ball follows a green cube up with centers 40% apart in a city setting. Camera pans right."
+    for reason in ("follow_motion", "camera_pan", "follow_spacing"):
+        record(prompt, reason)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == "following" and fields["heading"] == "up" and fields["separation"] == .4
+    assert fields["landscape"] == "skyline" and fields["pan"] == "right"
+    keys = {"two_subjects", "follow_motion", "follow_order", "follow_spacing", "camera_pan", "skyline"}
+    for missing in keys:
+        checks = {k: {"status": "pass"} for k in keys - {missing}}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_joint_camera_pan_probe_keeps_both_moves(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball moves right, then at 1.5 seconds a green cube moves left "

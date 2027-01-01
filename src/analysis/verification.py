@@ -547,7 +547,8 @@ def _requirements(prompt, bindings):
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
     if "pan" in wants:
-        group = any(k in wants for k in ("orbit", "beats", "placement", "following", "crossing", "collision", "face_pass"))
+        group = any(k in wants for k in ("orbit", "beats", "placement", "crossing", "collision", "face_pass"))
+        group |= "following" in wants and ("diameter" in wants or "box_width" in wants)
         simple_move = ("rgb" in wants and "bounce" not in wants
                        and ("direction" in wants or "path" in wants))
         if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
@@ -2213,7 +2214,8 @@ def _video(path, wants):
                     drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
                                             [box] if box else pair_boxes))
             if wants.get("mountain_range") and min(h, w) >= 120:
-                paired_pan = wants.get("pan") and (wants.get("paths") or wants.get("tracks")) and len(pair_boxes) == 2
+                paired_pan = wants.get("pan") and len(pair_boxes) == 2 and any(
+                    k in wants for k in ("paths", "tracks", "following"))
                 flanks = {} if paired_pan else None
                 samples = {} if paired_pan else None
                 fh, fw = frame.shape[:2]
@@ -2265,13 +2267,19 @@ def _placement(paired, frames, wants, check):
               [round(float(v), 4) for v in (gap.min(), gap.max())], wants["separation"])
 
 
-def _following(paired, frames, wants, check):
+def _following(paired, frames, wants, check, drift=()):
     """Measure shared axial travel, actor order and spacing in every decoded frame."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
     if len(paired) != frames or frames < 6:
         check("follow_motion", None)
         return
-    centers = np.array([[point[:2] for point in pair] for pair, _ in paired])
+    centers = np.array([[point[:2] for point in pair] for pair, _ in paired], dtype=float)
+    screen = centers[-1] - centers[0]
+    if wants.get("pan"):
+        if len(drift) != frames-1 or None in drift:
+            check("follow_motion", None)
+            return
+        centers[1:, :, 0] += np.asarray(drift)[:, None]
     x = centers[:, :, 0]
     heading = wants["heading"] or ("left" if x[-1, 1] < x[0, 1] else "right")
     axis, sign = _TRAVEL[heading]
@@ -2279,7 +2287,11 @@ def _following(paired, frames, wants, check):
     progress = along - along[0]
     moving = all(track[-1] >= .1 and _travel_limits(track, frames-1, {})[0] for track in progress.T)
     level = np.ptp(centers[:, :, 1-axis]) <= .05
-    check("follow_motion", moving and level, np.round(progress[-1], 4).tolist(), heading)
+    observed = np.round(progress[-1], 4).tolist()
+    if wants.get("pan"):
+        observed = {"screen": np.round(screen[:, axis], 4).tolist(),
+                    "relativeToScene": np.round(sign*progress[-1], 4).tolist()}
+    check("follow_motion", moving and level, observed, heading)
     gap = along[:, 1]-along[:, 0]
     radii = np.array([sum(point[2][2+axis] for point in pair)/(2*extent) for pair, extent in paired])
     check("follow_order", np.all(gap > radii), round(float(gap.min()), 4), "follower trails without overlap")
@@ -3303,7 +3315,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("pan"):
         if (((wants.get("ball") or wants.get("box")) and len(centers) != frames)
-                or ((wants.get("paths") or wants.get("tracks")) and visible_pairs != frames)):
+                or (any(k in wants for k in ("paths", "tracks", "following")) and visible_pairs != frames)):
             check("camera_pan", None)
         else:
             check_pan(drift, wants["pan"], check)
@@ -3329,7 +3341,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("placement"):
         _placement(paired, frames, wants, check)
     if wants.get("following"):
-        _following(paired, frames, wants, check)
+        _following(paired, frames, wants, check, drift)
     if wants.get("crossing"):
         timed = "crossing_time" in wants
         evidence = _crossing(paired, wants["front"], check, wants["pair_boxes"], timed=timed,

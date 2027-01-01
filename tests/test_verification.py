@@ -1490,6 +1490,28 @@ def test_camera_pan_with_two_directional_moves(tmp_path, scene, link, side):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("scene,heading,side", [("city", "up", "right"), ("mountain", "left", "right"),
+                                                ("city", "down", "left"), ("mountain", "right", "left")])
+def test_follow_during_pan(tmp_path, scene, heading, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    prompt = (f"A red ball follows a green cube {heading} with centers 40% apart "
+              f"in a {scene} setting. Camera pans {side}.")
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=42)
+    generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "follow.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    checks = report["checks"]
+    for key in ("camera_pan", "follow_motion", "follow_order", "follow_spacing"):
+        assert checks[key]["status"] == "pass"
+    assert checks["two_subjects"]["observed"] == 48
+    motion = checks["follow_motion"]["observed"]
+    delta = np.subtract(motion["relativeToScene"], motion["screen"])
+    assert np.allclose(delta, 0 if heading in ("up", "down") else (.14 if side == "right" else -.14), atol=.01)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("scene,link", [("city", "while"), ("city", "then at 0.75 seconds"),
                                        ("mountain", "then at 0.75 seconds")])
 def test_vertical_pair_during_pan(tmp_path, scene, link):
@@ -1622,7 +1644,7 @@ def test_covered_peak_needs_camera_alignment_and_obstruction():
     assert not covered_peak(reference, current, .05, [(.49, .43, .1, .1)], slopes, left)
 
 
-@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair", "mixed"])
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair", "mixed", "following"])
 def test_independent_camera_pan_requires_progress(tmp_path, mode):
     y, x = np.indices((144, 320))
     ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
@@ -1638,20 +1660,28 @@ def test_independent_camera_pan_requires_progress(tmp_path, mode):
     elif mode == "reversal":
         offsets[20:25] -= 11
     prompt = "Mountains. Camera pans right."
-    if mode in ("landmark", "pair", "mixed"):
+    if mode in ("landmark", "pair", "mixed", "following"):
         # The ball travels left on screen solely because the camera pans.
         frame[(x-152)**2 + (y-97)**2 < 13**2] = (230, 10, 10)
         prompt = "A red ball moves left in a mountain setting. Camera pans right."
-        if mode in ("pair", "mixed"):
+        if mode in ("pair", "mixed", "following"):
             frame[(abs(x-84) < 12) & (abs(y-97) < 12)] = (10, 230, 10)
             prompt = prompt.replace("left in", "left while a green cube moves left in")
+            if mode == "following":
+                prompt = "A red ball follows a green cube left in a mountain setting. Camera pans right."
             if mode == "mixed":
                 prompt = prompt.replace("cube moves left", "cube moves from (33%, 67%) to (19%, 67%)")
     frames = np.stack([frame[:, i:i+256] for i in offsets])
     result = _verify_landscape(tmp_path, frames, prompt)
     assert result["checks"]["mountain_range"]["status"] == "pass"
-    moving = mode in ("pan", "landmark", "pair", "mixed")
+    moving = mode in ("pan", "landmark", "pair", "mixed", "following")
     assert result["checks"]["camera_pan"]["status"] == ("pass" if moving else "fail"), result
+    if mode == "following":
+        checks = result["checks"]
+        assert checks["follow_order"]["status"] == checks["follow_spacing"]["status"] == "pass"
+        motion = checks["follow_motion"]
+        assert motion["status"] == "fail" and max(motion["observed"]["screen"]) < -.1
+        assert np.allclose(motion["observed"]["relativeToScene"], 0, atol=.01)
     if mode in ("pair", "mixed"):
         if mode == "mixed":
             assert result["checks"]["waypoints_2"]["status"] == "pass"

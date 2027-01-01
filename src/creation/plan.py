@@ -205,6 +205,16 @@ def _language_bindings(plan):
             plan.bindings.append({**hit, "value": value, "locked": False})
 
 
+def _fit_horizontal_follow(layers, action, duration, margin):
+    """Reserve room for both silhouettes at either end while preserving center spacing."""
+    gap = action["separation"]
+    for layer in layers:
+        offset = gap if layer["id"] == action["object"] else 0.
+        for frame in layer["keyframes"]:
+            x = margin + offset + frame["t"]/duration*(1 - 2*margin - gap)
+            frame["x"] = 1 - x if action["direction"] == "left" else x
+
+
 def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     """Sample gravity arcs at a fixed timeline and share contact times with audio."""
     count = {"once": 1, "one": 1, "twice": 2, "two": 2, "three": 3,
@@ -489,11 +499,13 @@ def compile_scene_plan(
                          and len({a.get("subject") for a in actions}) == len(actions)
                          and verbs <= {"path", "curve", "move"}
                          and all(layer["kind"] in ("circle", "rect") for layer in layers))
+            following = (len(actions) == 1 and len(layers) == 2 and not sizes
+                         and verbs <= {"follow", "follows"} and "separation" in actions[0])
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
             elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
-                  or (layers and not supported)):
-                plan.warnings.append("Directed pans support up to two separate moves or paths in a city or mountain shot.")
+                  or (layers and not supported and not following)):
+                plan.warnings.append("Pan in a city or mountain shot with up to two moves, paths or an unsized following pair.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()
@@ -501,6 +513,8 @@ def compile_scene_plan(
                 spec.camera_steadiness = "locked"
                 spec.instance["directed_pan"] = {"side": side, "duration": duration,
                                                  "screen_path": screen_paths}
+                if following and actions[0]["direction"] in ("left", "right"):
+                    _fit_horizontal_follow(layers, actions[0], duration, .15)
                 if "move" in verbs and len(verbs) > 1:
                     # Only explicit percentage routes stay fixed to screen coordinates.
                     path_ids = {a["subject"] for a in actions if a["verb"] in ("path", "curve")}
@@ -537,17 +551,8 @@ def compile_scene_plan(
                 plan.warnings.append(f"A fixed {measure} requires a single non-bouncing {label}.")
             else:
                 if mixed and actions[0]["verb"].startswith("follow"):
-                    # Move both tracks together so spacing stays constant while the
-                    # widest silhouette clears the frame at both ends of the shot.
-                    action = actions[0]
                     margin = max(.14, max(dimensions.values())/2 + .02)
-                    left = action["direction"] == "left"
-                    for layer in layers:
-                        offset = action["separation"] if layer["id"] == action["object"] else 0.
-                        for frame in layer["keyframes"]:
-                            progress = frame["t"]/duration
-                            x = margin + offset + progress*(1 - 2*margin - action["separation"])
-                            frame["x"] = 1 - x if left else x
+                    _fit_horizontal_follow(layers, actions[0], duration, margin)
                 for size in sizes:
                     measure = size[1].lower()
                     fraction = dimensions[measure]

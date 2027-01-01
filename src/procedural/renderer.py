@@ -601,6 +601,9 @@ def _blend_shaded_layer(
         primary = np.maximum(0., -.48*nx - .6*ny + .64*nz)
         secondary = np.maximum(0., .8*nx + .35*ny + .48*nz)
         diffuse = ambient + .72*key*primary + .5*fill*secondary + .5*rim*(1 - nz)**2
+        # Keep the shaded hemisphere of registry spheres visible after low-key grading.
+        if ambient <= .2:
+            diffuse = np.maximum(.58, diffuse)
         lit = np.asarray(color_rgb, dtype=np.float32) * diffuse[..., None]
     else:
         lit = apply_spatial_layer_lighting(color_rgb, a, xx, yy, cx, cy, radius, lighting_model)

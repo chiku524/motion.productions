@@ -1012,3 +1012,9 @@ The Glass Chime fixture binds the alias to `s2.08-4-0-1-0`. A continuous carrier
 In a local two-second H.264/AAC render at 24 fps with seed 42, the four-registry bouncing ball example improved from 0 to 39 of 48 decoded frames matching all five bins. An isolated solid frame with that sound matched 47 of 48. Codec and mix changes can affect these results. The measurements do not establish whether a listener would recognize a glass chime.
 
 Run `python -m pytest tests/test_verification.py tests/test_registry_catalog.py tests/test_sound_v2_synth.py` for independently encoded counterexamples, real HTTP delivery, acoustic checks and discovery isolation.
+
+## Following during pans
+
+The verifier estimates horizontal displacement from the decoded background with both silhouettes masked. It compensates both tracks before testing travel, transverse alignment, order and spacing. Missing camera displacement prevents a motion pass. In `follow_motion`, `screen` and `relativeToScene` give signed changes along the travel axis for the follower first and the leader second. Right and down are positive.
+
+A local sweep of 32 two-second procedural clips at 24 fps passed all checks. It covered both pan directions, city and mountain scenes, four headings and two resolutions (256×144 and 320×192) with a red ball following a green cube at 40% spacing, seed 42. All 32 opposite-heading checks failed as expected. A separate stationary pair on a moving crop passed camera, order and spacing checks and failed motion. The first sweep missed spacing on eight vertical city clips because noir shading obscured the ball's lower edge. The renderer now keeps a minimum diffuse intensity on low-key registry spheres. The spacing tolerance is unchanged. Other palettes and heavy occlusion can still prevent tracking.
