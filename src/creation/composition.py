@@ -177,15 +177,15 @@ def _put(layer, t, x, y):
     layer.keyframes.append(LayerKeyframe(t, x, y))
 
 
-def _orbit(layer, actor, partner, end, turns, direction):
+def _orbit(layer, actor, partner, end, turns, direction, radius):
     """Sample an ellipse in frame coordinates. Screen y increases downward."""
     partner.x = partner.y = .5
     steps = 48 * turns
     sign = -1 if direction == "counterclockwise" else 1
     for i in range(steps + 1):
         angle = sign * math.tau * (i % 48) / 48
-        actor.x = partner.x + .27 * math.cos(angle)
-        actor.y = partner.y + .27 * math.sin(angle)
+        actor.x = partner.x + radius * math.cos(angle)
+        actor.y = partner.y + radius * math.sin(angle)
         _put(layer, end * i / steps, actor.x, actor.y)
     layer.keyframes[-1].t = end
 
@@ -415,7 +415,15 @@ def compose(plan, motion_prompt=None):
                         continue
                     direction = ("counterclockwise" if re.search(
                         r"\b(?:counter[- ]?|anti[- ]?)clockwise\b", motion, re.I) else "clockwise")
-                    _orbit(layer, actor, partner, end, turns, direction)
+                    suffix = prompt[other[1]:tail]
+                    radii = re.findall(r"\bwith (?:a )?radius (?:of )?(-?\d+(?:\.\d+)?)\s*%(?!\w)", suffix, re.I)
+                    requests = re.findall(r"\bwith (?:a )?radius\b", suffix, re.I)
+                    if requests:
+                        if len(requests) != 1 or len(radii) != 1 or not 20 <= float(radii[0]) <= 36:
+                            plan.warnings.append("Specify one orbit radius between 20% and 36%.")
+                            return False
+                        action["radius"] = float(radii[0])/100
+                    _orbit(layer, actor, partner, end, turns, direction, action.get("radius", .27))
                     action.update(verb="orbit", count=turns, direction=direction)
                 elif relation.startswith("pass"):
                     offset = other[1]
@@ -551,7 +559,23 @@ def compose(plan, motion_prompt=None):
     spec, inst = plan.spec, plan.instruction
     vertical_pass = {key for action in actions if action.get("direction") in ("top to bottom", "bottom to top")
                      for key in (action["subject"], action["object"])}
-    spec.scene_layers = [{**layer.to_dict(), "width_radius": .044 if key in vertical_pass else radius, "linear": True}
+    sizes = {key: .044 for key in vertical_pass}
+    for action in actions:
+        if action["verb"] == "orbit" and "radius" in action:
+            reach = action["radius"]
+            # Leave clearance between the actors and at both vertical extremes.
+            mover, center = layers[action["subject"]], layers[action["object"]]
+            # Tilted boxes project a taller silhouette than spheres.
+            outer = 1.35 if mover.kind == "rect" else 1.
+            inner = 1.35 if center.kind == "rect" else 1.
+            # Scale round pairs with wide orbits to retain small reflected
+            # details, within the clearance available at the frame edge.
+            nominal = max(radius, .20*reach) if outer == inner == 1 else radius
+            size = min(nominal, .52*reach/(outer+inner), .52*(.48-reach)/outer)
+            sizes[action["subject"]] = sizes[action["object"]] = size
+            plan.bindings.append(dict(domain="geometry", key="orbit_radius", subject=action["subject"],
+                                      fraction=reach, source="instruction", locked=True))
+    spec.scene_layers = [{**layer.to_dict(), "width_radius": sizes.get(key, radius), "linear": True}
                          for key, layer in layers.items()]
     for actor, layer in zip(actors, spec.scene_layers):
         for keyframe in layer["keyframes"]:

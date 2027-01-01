@@ -400,6 +400,13 @@ def _requirements(prompt, bindings):
         count = take(r"once|twice|(?:one|two|three|four|five|six|\d+(?:\.\d+)?) (?:times?|turns?)")
         token = count[0].split()[0] if count else "once"
         turns = {**COUNTS, "four": 4, "five": 5, "six": 6, "4": 4, "5": 5, "6": 6}.get(token)
+        radius = re.search(r"\bwith (?:a )?radius (?:of )?(-?\d+(?:\.\d+)?)\s*%(?!\w)", text)
+        if radius:
+            text = text[:radius.start()] + " " + text[radius.end():]
+            if 20 <= float(radius[1]) <= 36:
+                wants["orbit_distance"] = float(radius[1])/100
+            else:
+                unsupported.append("orbit_distance")
         suffix = take(rotation_word)
         rotation = orbit["rotation"] or (suffix[0] if suffix else None)
         if not turns or (orbit["rotation"] and suffix):
@@ -2507,6 +2514,12 @@ def _orbit(paired, frames, wants, check):
     spread = np.ptp(radii)
     check("orbit_radius", radii.min() >= .1 and spread <= .05,
           round(float(spread), 3), "radius >= 10%, variation <= 5% in frame coordinates")
+    if "orbit_distance" in wants:
+        target = wants["orbit_distance"]
+        errors = abs(radii-target)
+        check("orbit_distance", errors.max() <= .02,
+              {"min": round(float(radii.min()), 4), "max": round(float(radii.max()), 4),
+               "worstFrame": int(errors.argmax())}, target)
     angles = np.unwrap(np.arctan2(delta[:, 1], delta[:, 0])) / (2 * np.pi)
     winding = float(angles[-1] - angles[0])
     steps = np.diff(angles)

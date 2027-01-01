@@ -950,6 +950,36 @@ def test_decoded_orbit_direction_count_and_center(config, tmp_path):
         assert verify_output(path, wrong, 2)["checks"][check]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("radius", [20, 28.5, 36])
+def test_numeric_orbit_radius_is_measured_per_frame(config, tmp_path, engine, radius):
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = f"A Bright Ember ball orbits a blue cube twice clockwise with a radius of {radius}%. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    binding, = [b for b in plan.bindings if b["key"] == "orbit_radius"]
+    action = plan.spec.instance["actions"][0]
+    assert binding["locked"] and binding["subject"] == action["subject"]
+    assert binding["fraction"] == action["radius"] == radius/100
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "orbit.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["orbit_distance"]["expected"] == radius/100
+    wrong = prompt.replace(f"{radius}%", "36%" if radius < 30 else "20%")
+    checks = verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]
+    assert {k for k, v in checks.items() if v["status"] != "pass"} == {"orbit_distance"}
+
+
+@pytest.mark.parametrize("radius", ["19%", "37%", "25 pixels", "25% with a radius of 30%"])
+def test_invalid_orbit_radius_does_not_bind(config, radius):
+    prompt = f"A red ball orbits a blue ball with a radius of {radius}."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert any("orbit radius" in warning for warning in plan.warnings)
+    assert not any(b["key"] == "orbit_radius" for b in plan.bindings)
+
+
 def test_named_orbit_closes_before_next_action(config):
     prompt = ('A red ball named "Pip" and a blue box named "Dot". '
               '"Pip" orbits "Dot" clockwise 3 times, then "Pip" moves left.')

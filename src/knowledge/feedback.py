@@ -123,6 +123,8 @@ def _group_target(wants, failed, duration, *, studio=False):
     if kind == "orbit" and wants.get("mirror"):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
+    if kind in ("orbit", "mirror_orbit") and "orbit_distance" in wants:
+        required = required | {"orbit_distance"}
     dimensions = {}
     finishes = {k: wants[k] for k in ("finish_1", "finish_2") if k in wants} if studio else {}
     required = required | finishes.keys()
@@ -193,6 +195,10 @@ def _group_target(wants, failed, duration, *, studio=False):
             fields["frame"] = round(frame)
     elif kind in ("orbit", "mirror_orbit"):
         fields.update(turns=wants["turns"], rotation=wants["rotation"] or "clockwise")
+        if "orbit_distance" in wants:
+            fields["radius"] = round(wants["orbit_distance"], 6)
+            if studio:
+                fields["studio"] = True
     elif kind in ("placement", "following"):
         low, high = .16, .50
         if kind == "placement":
@@ -773,9 +779,10 @@ def _probe_prompt(fields):
     shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
     if kind == "face_pass":
         return f"A {colors[0]} ball passes in front of a mirror white cube. Fixed camera."
+    radius = f" with a radius of {100*fields['radius']:.4f}%" if "radius" in fields else ""
     if kind == "mirror_orbit":
         return (f"A {colors[0]} {shapes[0]} orbits a mirror white ball "
-                f"{fields['turns']} times {fields['rotation']}. Fixed camera.")
+                f"{fields['turns']} times {fields['rotation']}{radius}. Fixed camera.")
     if kind == "tracks" and "beats" in fields:
         names = ("Pip", "Dot", "Kit", "Sam", "Max", "Zoe")
         actors = [f'{color} {shape} named "{name}"' for color, shape, name in zip(colors, shapes, names)]
@@ -801,7 +808,7 @@ def _probe_prompt(fields):
     first, second = colors
     left, right = shapes
     if kind == "orbit":
-        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}."
+        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{radius}."
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])
@@ -942,6 +949,11 @@ def _probe_hit(fields, result):
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
     if kind in ("tracks", "paths") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}
+    if kind in ("orbit", "mirror_orbit") and "radius" in fields:
+        expected = checks.get("orbit_distance", {}).get("expected")
+        if not isinstance(expected, (int, float)) or round(expected, 6) != fields["radius"]:
+            return False
+        required = required | {"orbit_distance"}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
     if kind in ("placement", "following"):

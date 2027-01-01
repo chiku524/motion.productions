@@ -615,6 +615,14 @@ Track both distinct hues and requested silhouettes in every decoded frame. Measu
 
 In a 720p studio test with two counterclockwise turns at 24 fps, both subjects were visible in all 48 frames. The sampled path covered 1.958 turns. Center drift measured 0.1% and radius variation 0.2%. Regression tests rescore the same media with incorrect direction, turn count and center.
 
+### Requested orbit radius
+
+For an [explicit orbit radius](COMPOSITION.md#choosing-an-orbit-radius), `orbit_distance` compares the normalized distance between the two decoded centers with the percentage in the prompt. Every frame must be within two percentage points. The report gives the smallest and largest distance and the frame with the largest error. The separate `orbit_radius` check still measures stability. A steady orbit of the wrong size can pass stability and fail distance.
+
+All 108 two-second H.264 clips at 24 fps passed at 256×144 and 320×192. The sweep combined 20%, 28% and 36% radii with one counterclockwise or two clockwise turns. Both engines rendered four ball and cube combinations. The studio also rendered a red ball around a white mirror sphere. All 108 changed radius requests failed the distance check. Initially eight mirror clips missed reflection alignment. Sizing the pair according to its projected shape and available space recovered the detail without changing the reflection thresholds.
+
+At 1280×720 a Bright Ember ball orbited a Deep Ocean Blue cube twice clockwise. The 20% orbit measured 19.71–20.57% and the 36% orbit measured 35.37–36.68%. Both measured 1.958 turns before the unsampled endpoint.
+
 ## Mirror orbits
 
 For “A red ball orbits a mirror white ball once clockwise”, the verifier estimates the outer subject's size from its decoded silhouette. It searches for a second, similarly sized disk using contrast across 32 points around the rim and checks that the interior is bright and neutral. For a box, it compares three possible disk sizes to account for the projected side faces. It excludes the tracked mirror from the outer subject's color mask, then measures the reflected hue at native resolution inside that disk. The color patch must point toward the moving subject within about 26 degrees, with its centroid between 42% and 94% of the disk radius. At least 80% of all frames must match. The orbit checks still apply.

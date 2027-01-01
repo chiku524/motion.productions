@@ -852,6 +852,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("prompt,reason,kind", [
     ("A red ball orbits a blue ball twice counterclockwise.", "orbit_turns", "orbit"),
+    ("A red ball orbits a blue cube twice clockwise with a radius of 28.5%.", "orbit_distance", "orbit"),
     ("A red ball passes behind a blue ball.", "occlusion", "crossing"),
     ("A red ball hits a green ball at 1s, which hits a blue ball at 2.8s with impact sounds.",
      "contact_timing", "collision"),
@@ -889,6 +890,11 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
         assert fields["boxes"] == ["red cube" in prompt, "blue cube" in prompt]
         assert feedback._probe_prompt(fields).count("box") == prompt.count("cube")
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+    if reason == "orbit_distance":
+        assert fields["radius"] == .285
+        checks = {key: {"status": "pass"} for key in feedback._GROUP_CHECKS["orbit"]}
+        checks["orbit_distance"] = {"status": "pass", "expected": .27}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     if reason == "position_spacing":
         assert fields["position"] == "above" and fields["separation"] == .4
     if reason == "follow_motion":
@@ -914,6 +920,7 @@ def test_group_probe_decodes_required_checks_without_replaying_brief(monkeypatch
     ("A Private Ember ball passes in front of a mirror white cube.", "face_pass"),
     ("A red cube orbits a mirror white ball once counterclockwise.", "mirror_orbit"),
     ("A red ball orbits a mirror white ball once clockwise.", "mirror_orbit"),
+    ("A red ball orbits a mirror white ball once clockwise with a radius of 28%.", "mirror_orbit"),
 ])
 def test_mirror_probe_requires_decoded_motion(monkeypatch, prompt, kind):
     from src.creation.plan import compile_scene_plan

@@ -213,9 +213,17 @@ The quoted references determine impact order. Introduce each ball once, then ref
 
 Chains can have three to six balls. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
 
+## Choosing an orbit radius
+
+> A Bright Ember ball orbits a blue cube twice clockwise with a radius of 28.5%. Fixed camera.
+
+Use a registered color name or replace Bright Ember with red. Specify one radius from 20% to 36% after the central subject. The percentage applies separately to frame width and height. At 28.5% the moving center travels 28.5% of the frame width to either side and 28.5% of its height above and below the stationary center. The resulting path is circular on a square frame and elliptical on a landscape frame.
+
+The plan records the fraction on the action and in an `orbit_radius` geometry binding. Both renderers use the same trajectory. With an explicit radius, the planner sizes both actors to leave clearance around the center and at the edges, accounting for the projected height of tilted boxes. It scales round pairs on wide orbits to keep reflected detail visible. Very wide aspect ratios may still cause overlap or clipping. See [decoded radius measurements](OUTPUT_VERIFICATION.md#requested-orbit-radius).
+
 ## Other directions
 
-* “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
+* “A red ball orbits a blue ball twice counterclockwise. Fixed camera.” The center stays still while the first subject starts to its right and traces an ellipse. The default radii are 27% of frame width and height, so a square frame produces a circle. Use one to six whole turns. The default is one clockwise turn. An orbit must start in the opening beat. A later action can continue from the endpoint. This is a prescribed path without a gravity simulation.
 * “A red ball moves right, then at 1.5 seconds a blue ball moves right.” The second actor waits in its own lane. Without a time, then splits the interval evenly.
 * “An orange ball bounces twice while a purple cube slides left.” Each actor has separate keyframes. Multiple bounce contacts share the sound timeline.
 * “A red ball hits a blue ball with an impact sound. Fixed camera.” Equal masses transfer horizontal velocity at contact. Impact audio is scheduled at the same instant. “Silent” removes the events.
