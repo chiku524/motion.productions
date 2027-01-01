@@ -832,6 +832,48 @@ def _parallel_stripes(rows):
     return 4 <= len(edges) <= 16 and np.all(np.diff(edges)[1::2] >= 4)
 
 
+def _panel_axis(mask):
+    """Find repeated parallel runs with a shared, partially visible span."""
+    h, w = mask.shape
+    rows = np.flatnonzero(mask.sum(axis=1) >= .5*w)
+    if not len(rows):
+        return None
+    edges = np.diff(np.pad(mask[rows], ((0, 0), (1, 1))).astype(np.int8), axis=1)
+    indices, starts = np.nonzero(edges == 1)
+    ends = np.nonzero(edges == -1)[1]
+    long_runs = ends-starts >= .5*w
+    bands = np.zeros(h, dtype=bool)
+    bands[rows[indices[long_runs]]] = True
+    if not _parallel_stripes(bands):
+        return None
+    start, end = int(np.median(starts[long_runs])), int(np.median(ends[long_runs]))
+    if not np.all(mask[bands, start:end].mean(axis=1) >= .95):
+        return None
+    return bands, start, end
+
+
+def _panel_visibility(frame, x, y):
+    """Exclude only the observed panel span, preserving subjects beyond its ends."""
+    mask = np.zeros(frame.shape[:2], dtype=bool)
+    mask[y, x] = True
+    horizontal = _panel_axis(mask)
+    if horizontal is None:
+        return None
+    vertical = _panel_axis(mask.T)
+    if vertical is None:
+        return None
+    rows, left, right = horizontal
+    cols, top, bottom = vertical
+    if right-left >= .85*len(cols) and bottom-top >= .85*len(rows):
+        return None
+    if rows[:top].any() or rows[bottom:].any() or cols[:left].any() or cols[right:].any():
+        return None
+    visible = np.ones_like(mask)
+    visible[rows, left:right] = False
+    visible[top:bottom, cols] = False
+    return visible
+
+
 def _perspective_mask(mask, rows):
     """Fit one family of converging stripe edges from exposed scanlines."""
     h, w = mask.shape
@@ -908,7 +950,7 @@ def _perspective_grid(frame, x, y, box, candidates):
         visible = rows.T & ~vertical
     else:
         return None
-    return _visible_shape(visible, x, y, box, candidates, perspective=True)
+    return _visible_shape(visible, x, y, box, candidates, allow_hidden_side=True)
 
 
 # Coprime directions keep each projected line on the integer lattice.
@@ -1099,7 +1141,7 @@ def _opposing_edges(edges, along, start, length, span):
                for pos in (start-1, start+length-1))
 
 
-def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, dense=False):
+def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=False, dense=False):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -1129,10 +1171,10 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, de
     a, b = np.nonzero((mask[:, 1:] != mask[:, :-1]) & visible[:, 1:] & visible[:, :-1])
     c, d = np.nonzero((mask[1:] != mask[:-1]) & visible[1:] & visible[:-1])
     if min(len(a), len(c)) < 8:
-        # Converging stripes can hide both vertical or horizontal sides.
+        # Grid stripes can hide both vertical or horizontal sides.
         # Require two long, opposing straight edges before fitting a box
         # from the remaining pixels. Still compare against the circle.
-        if not (perspective and box):
+        if not (allow_hidden_side and box):
             return None
         sides = (c, d, top, height, width) if len(a) < 8 else (b, a, left, width, height)
         if not _opposing_edges(*sides):
@@ -1182,7 +1224,7 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, de
                 edge_candidate = True
     if uncertain and not edge_candidate and (fit < .95 or fit < other + .02):
         return None
-    if uncertain and perspective and box:
+    if uncertain and allow_hidden_side and box:
         # A hidden side shortens the exposed bounds. Even a near-perfect
         # rectangle can then share much of its exposed area with a disk.
         # Compare both fits against the actual transitions outside stripes.
@@ -1333,6 +1375,12 @@ def _subject_patch(frame, pixels, *, box=False, candidates=None):
     if x.size < 16:
         return None
     coverage = x.size / (frame.shape[0] * frame.shape[1])
+    if .06 <= coverage <= .45:
+        # A cropped grid plus another subject can resemble a single large
+        # disk. Once the panel is established, require evidence outside it.
+        visible = _panel_visibility(frame, x, y)
+        if visible is not None:
+            return _visible_shape(visible, x, y, box, candidates, allow_hidden_side=True)
     # Remove detached flecks before estimating bounds. Even a plausible
     # box can have an edge pulled sideways by unrelated window lights.
     component = _dominant_component(x, y) if coverage < .06 else None

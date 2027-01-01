@@ -57,9 +57,10 @@ def test_weakest_window_matches_direct_scan():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None, perspective=.4, lateral=0., angle=0.):
+           missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False):
     frames = []
-    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective")
+    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
+                           "vertical_panel")
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
@@ -91,6 +92,12 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             elif texture in ("diamond", "vertical_diamond"):
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
                 frame[grid] = (12, 12, 225)
+            elif texture in ("panel", "vertical_panel"):
+                panel = (x >= grid_shift) & (x < grid_shift+160)
+                if not full_height:
+                    panel &= (y >= 16) & (y < 128)
+                stripes = ((x-grid_shift+24) % 48 < grid_width) | ((y+12) % 40 < grid_width)
+                frame[panel & stripes] = (12, 12, 225)
             elif texture in ("grid", "vertical_grid"):
                 half = 5 if texture == "vertical_grid" else 4
                 frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
@@ -105,7 +112,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
-            radius = 24 if texture in ("rotated", "cross", "vertical_cross", "grid", "vertical_grid",
+            radius = 24 if texture in ("panel", "vertical_panel", "rotated", "cross", "vertical_cross",
+                                       "grid", "vertical_grid",
                                        "diamond", "vertical_diamond", "tilt", "reverse_tilt", "shallow",
                                        "reverse_shallow", "oblique", "reverse_oblique",
                                        "perspective", "vertical_perspective") else 15
@@ -630,6 +638,33 @@ def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
         else:
             assert point is None
         assert _single_subject(frame, hue, box=True) is None
+
+
+@pytest.mark.parametrize("texture,direction,shift,width,full_height", [
+    ("panel", "right", 0, 8, False), ("panel", "right", 48, 10, True),
+    ("vertical_panel", "down", 96, 10, False), ("vertical_panel", "down", 48, 6, True),
+])
+@pytest.mark.parametrize("box", [False, True])
+def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, full_height, box):
+    path = encode(tmp_path / "panel.mp4", texture=texture, grid_width=width, grid_shift=shift,
+                  box=box, full_height=full_height)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    result = verify_output(path, prompt, 2)
+    assert result["status"] == "pass", result
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("edit,count", [({"missing_at": 17}, 47), ({"swap_at": 17}, 47), ({"partner": True}, 0)])
+@pytest.mark.parametrize("box", [False, True])
+def test_panel_cannot_substitute_for_subject(tmp_path, edit, count, box):
+    path = encode(tmp_path / "panel.mp4", texture="panel", grid_width=10, grid_shift=48, box=box,
+                  full_height=True, **edit)
+    shape = "cube" if box else "ball"
+    result = verify_output(path, f"A blue {shape} moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] == count
 
 
 @pytest.mark.parametrize("box", [False, True])

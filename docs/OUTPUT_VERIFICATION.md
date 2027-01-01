@@ -240,6 +240,14 @@ Independent two-second H.264 fixtures at 24 fps moved a Harbor Blue ball or cube
 
 The estimated center can move as a box edge enters a stripe. Measured travel for the same box ranged from 53.5% to 55.5% of the travel axis across the two layouts. Exact positions behind a stripe remain uncertain. Denser grids and heavily obscured subjects need further work.
 
+### Partially visible grid panels
+
+A grid can end partway across the frame. Simply masking the entire row or column would discard useful evidence when a subject travels beyond the edge of the panel. The verifier finds uninterrupted runs of matching hue that cover at least half of each axis. It looks for two to eight separated stripes in each direction, estimates shared endpoints from the median run bounds and requires at least 95% coverage within those bounds on every stripe scanline. At least one span must cover less than 85% of its axis. The verifier excludes only the measured stripes inside the panel, then compares circle and box fits. If opposite box sides are obscured, the remaining two edges must support the [same contour check](#box-contours-behind-perspective-grids) used for perspective grids.
+
+Before this change, none of 12 two-second H.264 clips with eight-pixel stripes on a 160×112 panel yielded a complete track. Balls appeared in 29 to 45 of 48 frames and boxes in zero. In the expanded test all 72 clips passed every frame and all 72 wrong-shape requests yielded zero detections. A blue ball or square moved right at 256×144 or down in the transposed scene. Panels began at offset 0, 48 or 96 along the direction of travel. Stripes were 6, 8 or 10 pixels wide and the panel spanned 112 or 144 pixels on the other axis.
+
+On centered panels with ten-pixel stripes, removing or swapping the subject for frame 17 left 47 detections in each of 16 edits. A second ball left zero detections in eight more edits. A cropped panel can itself resemble a large disk, so panel detection precedes the ordinary silhouette check. Smaller panels, broken lines and cropped grids at arbitrary angles remain unverified.
+
 ### One-point perspective grids
 
 On a grid with the same hue as the subject, the verifier can now measure a ball or box through one family of parallel screen-aligned stripes and one family of converging stripes. It tries both horizontal and vertical orientations. The parallel stripes must span at least 85% of their scanlines. To estimate the other family it fits both edges of three to eight narrow runs per scanline. At least one third of scanlines (minimum eight) must agree within 2.5 sampled pixels, spanning at least 75% of the image. Neighboring stripe spacings must change by a consistent factor, and each projected centerline needs matching pixels on at least 90% of the rows outside the parallel stripes. That requirement rises to 95% when fewer than 35% of scanlines support the fit.
