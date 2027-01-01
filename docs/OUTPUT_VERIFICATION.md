@@ -128,6 +128,14 @@ For a colored bouncing ball, `bounceRequest` records the resolved RGB triple, an
 
 We tested 48 two-second 256×144 clips using a registry color of RGB (240, 48, 18), one to three contacts, left and right travel and 12, 24, 30 and 60 fps. Half used the procedural engine and half used the studio with a glossy sphere under warm light from the right. All passed with impact sounds, including decreasing energy for the two- and three-contact clips. Rescoring the same files with a different count failed all 48 count checks. Reversing the request failed all 48 direction checks. All 16 additional silent clips passed at 24 fps with the count omitted or set to one, two or three, with and without rightward travel.
 
+### Timed bounce verification
+
+For [scheduled bounces](COMPOSITION.md#timed-bounces), `bounce_timing` compares each detected contact with the requested second rounded to the nearest presentation frame. A pass requires the correct count and at most one frame of error at each contact. Missing tracks and schedules with fewer than three frame intervals at either end or between contacts leave timing unsupported. Audio synchronization is measured separately against the visible contacts.
+
+A nearly level rebound at 60 fps originally put the deepest sample one frame late, 1.8 frames after the measured sound onset. The verifier now takes the middle of the contiguous samples within one sampled pixel of the deepest point, looking up to two frames to either side and breaking ties toward the earlier frame. Neither the requested time nor the audio onset enters that estimate.
+
+All 48 local two-second 256×144 H.264/AAC clips passed. The sweep combined studio and procedural rendering, a private color of RGB (240, 48, 18), left and right travel and 12, 24, 30 and 60 fps. Contacts were requested at 0.75 seconds, at 0.5 and 1.5 seconds, or at 0.375, 1 and 1.625 seconds. The largest audio offset was 0.8 frames. Moving the first requested contact three frames later failed timing on all 48 files. The evidence covers these arcs and cannot establish exact subframe timing.
+
 ## Directed landscape pans
 
 Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.

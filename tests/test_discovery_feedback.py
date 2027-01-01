@@ -971,6 +971,27 @@ def test_studio_bounce_probe_requires_exact_motion_and_sound(monkeypatch, silent
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_timed_bounce_retries_keep_relative_contacts(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A blue ball bounces twice to the left at 1s and 3s with impact sounds."
+    record(prompt.replace("1s", "0.1s"), "bounce_timing", duration=4)
+    assert not feedback.priorities()
+    record(prompt, "bounce_timing", duration=4)
+    row, = feedback.priorities()
+    assert json.loads(row["target"])["bounceFrames"] == [12, 36]
+    original = feedback._probe_hit
+
+    def check_contacts(fields, result):
+        assert not original(dict(fields, bounceFrames=[13, 36]), result)
+        assert not original(fields, dict(result, checks=dict(result["checks"], bounce_timing={})))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_contacts)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_legacy_bounce_requires_evidence():
     fields = dict(count=2, direction="right", impact=False, quieter=False)
     assert feedback._probe_prompt(fields) == "A red ball bounces twice to the right. Fixed camera."

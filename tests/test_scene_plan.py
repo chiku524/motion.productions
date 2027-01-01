@@ -102,6 +102,40 @@ def test_studio_bounce_impact_words_are_not_actors(config, tmp_path, count):
     assert result["checks"]["decreasing_energy"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("engine,fps", [("photoreal", 12), ("procedural", 24), ("procedural", 60)])
+def test_decoded_bounce_schedule(config, tmp_path, engine, fps):
+    from src.analysis.verification import verify_output
+
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["output"]["fps"] = fps
+    prompt = ("A red ball bounces three times to the right at 0.375s, 1 second and 1.625s "
+              "with progressively quieter impact sounds. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    binding, = [b for b in plan.bindings if "contactTimes" in b]
+    assert binding["contactTimes"] == [.375, 1., 1.625]
+    assert [event["t_sec"] for event in plan.spec.sfx_events] == binding["contactTimes"]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "times.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["bounce_timing"]["expected"] == [round(t*fps) for t in binding["contactTimes"]]
+    for old, new in [("1 second", "1.25s"), ("0.375s", "0.625s")]:
+        wrong = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings)
+        assert wrong["checks"]["bounce_timing"]["status"] == "fail"
+        assert wrong["checks"]["bounces"]["status"] == wrong["checks"]["impact_sync"]["status"] == "pass"
+    tiny = verify_output(path, prompt.replace("0.375s", "0.01s"), 2, bindings=plan.bindings)
+    assert tiny["checks"]["bounce_timing"]["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("times", ["0.5s", "0.5s and 0.5s", "1s, 0.5s", "0s, 1s", "1s, 2s",
+                                    "0.5s, 1s and 1.5s", "0.5 and 1"])
+def test_bad_bounce_schedule_cannot_lock_partial_times(config, times):
+    plan = planner.compile_scene_plan(f"A red ball bounces twice at {times}.", 2, config=config)
+    assert any("time" in warning for warning in plan.warnings)
+    assert not any("contactTimes" in binding for binding in plan.bindings)
+
+
 @pytest.mark.parametrize("travel,sign", [("left to right", 1), ("right to left", -1)])
 def test_decoded_direction_and_contacts(tmp_path, config, travel, sign):
     gen = ProceduralVideoGenerator(config=config)

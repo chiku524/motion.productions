@@ -10,6 +10,12 @@ For one ball, request one to three contacts with “once”, “twice” or “t
 
 For “A blue ball bounces.” the planner uses two contacts by default. The motion binding calls this `defaultCount`. A plain horizontal bounce without a count or explicit impacts keeps its original trajectory. The [output check](OUTPUT_VERIFICATION.md#bounce-requests) requires at least one visible rebound when the brief leaves the count open.
 
+### Timed bounces
+
+Try “A glossy red ball bounces three times to the right at 0.375s, 1s and 1.625s with progressively quieter impact sounds. Fixed camera.”
+
+Give one increasing time in seconds per contact after the count and optional horizontal direction. Keep all contacts inside the clip. Leave at least three frame intervals at each end and between contacts for [independent measurement](OUTPUT_VERIFICATION.md#timed-bounce-verification). The motion binding lists `contactTimes` in seconds. Motion and impact sounds use those same times. Changing the duration of each arc keeps its rebound height, so the apparent acceleration can differ between arcs. This supports directed timing for a single ball.
+
 ## Timed solid color edits
 
 Use a two-second clip for these examples.

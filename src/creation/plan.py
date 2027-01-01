@@ -125,6 +125,10 @@ _FIXED = re.compile(
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
 )
 _BOUNCES = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[123]) times?)\b", re.I)
+_BOUNCE_TIME = r"\d+(?:\.\d+)?\s*(?:seconds?|s)\b"
+_BOUNCE_SCHEDULE = re.compile(
+    rf"(?:\s+to (?:the )?(?:left|right))?(?P<cue>\s+at\s+(?P<times>{_BOUNCE_TIME}"
+    rf"(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_BOUNCE_TIME})*))", re.I)
 _BOUNCE_AUDIO = re.compile(
     r"\bwith (?:an? )?(?:(?:progressively|gradually|successively) )?(?:quieter )?"
     r"(?:synchroni[sz]ed )?(?:impact|bounce|thump) sounds?\b", re.I)
@@ -230,6 +234,17 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     if len(balls) != 1:
         plan.warnings.append("A counted bounce needs one identifiable ball.")
         return
+    schedule = None if implicit else _BOUNCE_SCHEDULE.match(plan.prompt, match.end())
+    if not schedule and re.match(r"(?:\s+to (?:the )?(?:left|right))?\s+at\b", plan.prompt[match.end():], re.I):
+        plan.warnings.append("Specify bounce times in seconds.")
+        return
+    if schedule:
+        times = [float(value) for value in re.findall(r"\d+(?:\.\d+)?", schedule["times"])]
+        boundaries = [0., *times, plan.duration]
+        if (len(times) != count or any(a >= b for a, b in zip(boundaries, boundaries[1:]))
+                or re.match(r"\s*(?:,|and\b)\s*(?:and\s+)?(?:at\s+)?[\d.-]", plan.prompt[schedule.end():], re.I)):
+            plan.warnings.append("Give one increasing time per bounce inside the clip.")
+            return
     ball = balls[0]
     x0, x1 = (ball["keyframes"][i]["x"] for i in (0, -1))
     # The first drop occupies half an arc. Each rebound loses 25% of vertical speed.
@@ -243,7 +258,13 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
             if arc and not step:
                 continue
             u = start + (end - start) * step / 16
-            sec = t + 2 * half * rise * (u - start)
+            if schedule:
+                # Retime each arc independently, retaining its rebound height.
+                sec = boundaries[arc] + (boundaries[arc+1]-boundaries[arc])*step/16
+                if step == 16:
+                    sec = boundaries[arc+1]
+            else:
+                sec = t + 2 * half * rise * (u - start)
             keys.append({"t": sec, "x": x0 + (x1 - x0) * sec / plan.duration,
                          "y": 0.76 - 0.56 * rise ** 2 * 4 * u * (1 - u),
                          "scale": 0.9 if u == 1 else 1.0, "rot": 0.0, "opacity": 1.0})
@@ -257,7 +278,10 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     plan.spec.sfx_events = [e for e in plan.spec.sfx_events or [] if e.get("kind") != "bounce"] + hits
     plan.bindings.append({"domain": "motion", "key": "bounce", "target": ball["id"],
                           **({"defaultCount": count} if implicit else {"count": count}),
-                          "source": "instruction", "span": list(match.span(1 if implicit else 0)), "locked": True})
+                          **({"contactTimes": times} if schedule else {}),
+                          "source": "instruction", "span": [match.start(1 if implicit else 0),
+                                                            schedule.end() if schedule else match.end()],
+                          "locked": True})
 
 
 def _direct_audio(plan: ScenePlan) -> None:
@@ -441,6 +465,9 @@ def compile_scene_plan(
         # extra foreground objects. Keep the singular audio cue for SFX.
         bounce = _BOUNCES.search(visual) or _BARE_BOUNCE.search(visual)
         if bounce:
+            schedule = _BOUNCE_SCHEDULE.match(visual, bounce.end())
+            if schedule:
+                visual = visual[:schedule.start("cue")] + visual[schedule.end():]
             visual = visual[:bounce.end()] + _BOUNCE_AUDIO.sub("with an impact sound", visual[bounce.end():])
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):

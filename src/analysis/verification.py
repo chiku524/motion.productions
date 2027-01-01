@@ -512,9 +512,17 @@ def _requirements(prompt, bindings):
                      r"to (?:the )?(?:right|left)|rightward|leftward")
     if direction:
         wants["direction"] = direction[0].removesuffix("ward").split()[-1]
-    bounce = take(r"bounc(?:e|es|ing)(?: (once|twice|(?:one|two|three|[123]) times?))?")
+    stamp = r"\d+(?:\.\d+)?\s*(?:seconds?|s)"
+    bounce = take(r"bounc(?:e|es|ing)(?: (once|twice|(?:one|two|three|[123]) times?))?"
+                  rf"(?:\s+at\s+({stamp}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){stamp})*))?")
     if bounce:
         wants["bounce"] = COUNTS.get((bounce[1] or "").split(" ")[0])
+        if bounce[2]:
+            stamps = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", bounce[2])]
+            if len(stamps) != wants["bounce"] or not all(np.isfinite(stamps)):
+                unsupported.append("bounce_timing")
+            else:
+                wants["bounce_times"] = stamps
     if take(r"(?:(?:progressively|gradually|successively) )?quieter(?: (?:on|with) each (?:bounce|impact))?"):
         wants["quieter"] = True
     if take(r"(?:synchroni[sz]ed )?(?:impacts?|bounce|thump)(?: sounds?| audio| sfx)?|sound on each bounce"):
@@ -1777,7 +1785,7 @@ def _single_travel(centers, drift, wants, report, check):
     check("direction", ok, observed, direction)
 
 
-def _contacts(centers):
+def _contacts(centers, height):
     """Detect a downward excursion followed by a rebound, with 4% height hysteresis."""
     hits = []
     low = peak = 0
@@ -1786,7 +1794,15 @@ def _contacts(centers):
             peak = i
         if centers[peak][1] - y >= .04:
             if centers[peak][1] - centers[low][1] >= .04:
-                hits.append(peak)
+                # Compression can move the deepest sample by a pixel. Use
+                # the middle of a short, nearly level contact, with ties
+                # going to the earlier sample. No audio or cue times enter.
+                first = last = peak
+                while first > max(low, peak-2) and (centers[peak][1]-centers[first-1][1])*height <= 1:
+                    first -= 1
+                while last < min(i-1, peak+2) and (centers[peak][1]-centers[last+1][1])*height <= 1:
+                    last += 1
+                hits.append((first+last)//2)
             low = peak = i
         elif y < centers[low][1]:
             low = i
@@ -2412,6 +2428,7 @@ def _video(path, wants):
         paired = _confirmed_contacts(paired, retries)
     if wants.get("face_pass"):
         paired[-1] = (paired[-1][0], neutral_face(previous, pair[0]))
+    measurements["sampleHeight"] = previous.shape[0]
     centers = _grid_track(observations, previous.shape, measurements)
     return frames, fps, centers, coverage, change, drift, track, step, paired, setting_pairs, measurements
 
@@ -3741,7 +3758,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             _check_finish(measurements["finish"], wants["finish"], fps, frames, check, angular=wants.get("box"))
         _check_lighting(measurements, wants, visible, fps, frames, check)
         if visible:
-            hits = _contacts(centers)
+            hits = _contacts(centers, measurements["sampleHeight"])
         if "path" in wants:
             _check_path("waypoints", wants, centers, frames, fps, 0., duration, check)
         if "direction" in wants:
@@ -3751,6 +3768,14 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             check("bounces", (len(hits) == count if count else bool(hits)) if visible else None,
                   len(hits) if visible else None, count or "at least one")
             report["contactFrames"] = hits[:12]
+            if "bounce_times" in wants:
+                targets = [round(min(duration, t)*fps) for t in wants["bounce_times"]]
+                anchors = [0, *targets, frames]
+                if not visible or any(b-a < 3 for a, b in zip(anchors, anchors[1:])):
+                    check("bounce_timing", None, hits[:12], targets)
+                else:
+                    timely = len(hits) == len(targets) and all(abs(t-i) <= 1 for t, i in zip(targets, hits))
+                    check("bounce_timing", timely, hits[:12], targets)
     try:
         clock = inspect_audio(path, MAX_SECONDS + 1)
         channels = clock.channels

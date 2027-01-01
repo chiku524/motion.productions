@@ -289,6 +289,8 @@ The old bounce retry substituted a red ball and could count any passing report a
 
 A hit requires a matching [bounce request](OUTPUT_VERIFICATION.md#bounce-requests), the correct rate and frame count, and passes for the silhouette, background, rebounds, audio duration and requested motion, appearance and audio checks. The 48 local impact probes rejected 288 altered targets. The 16 silent probes rejected another 80. These tests do not measure sustained recovery on the desktop. Panning, percentage paths and contradictory silence and impact instructions are outside the bounce retry.
 
+For [timed bounces](OUTPUT_VERIFICATION.md#timed-bounce-verification), the worker scales contact times into its two-second slot and rounds to frames at the original rate. It skips schedules with fewer than three frame intervals at either end or between contacts. The decoded timing check must pass for the exact queued frame list. A four-second request with contacts at 1 and 3 seconds replayed at frames 12 and 36 at 24 fps. All 48 local timed retries passed, and all 336 altered targets were rejected. Moving the first requested contact two frames later on the same files failed timing in all 48 cases.
+
 ### Mirror probes
 
 For a failed orbit around a white mirror sphere or a ball crossing a white mirror box, the worker uses the analytic studio in the same two-second slot. It disables resolution upgrades and requires an active reflector in both the original and probe plans. Groups without a studio requirement use the procedural renderer.
