@@ -225,6 +225,23 @@ def _fit_horizontal_follow(layers, action, duration, margin):
             frame["x"] = 1 - x if action["direction"] == "left" else x
 
 
+def _fit_bounce_diameter(layer, diameter, output):
+    """Fit the entire arc without shrinking the ball or clipping the rebound."""
+    keys = layer["keyframes"]
+    aspect = float(output.get("width") or 1280) / max(1, float(output.get("height") or 720))
+    margin = diameter * aspect / 2 + .015
+    top = min(k["y"] for k in keys)
+    floor = max(k["y"] for k in keys)
+    # Leave room for the final, lowest rebound to remain measurable.
+    if 1 - 2*margin < .30 or floor <= top:
+        return False
+    low, high = max(top, margin), min(floor, 1-margin)
+    for key in keys:
+        key["y"] = low + (high-low)*(key["y"]-top)/(floor-top)
+    layer["bounce_floor"] = high
+    return True
+
+
 def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     """Sample gravity arcs at a fixed timeline and share contact times with audio."""
     implicit = match.re is _BARE_BOUNCE
@@ -624,8 +641,12 @@ def compile_scene_plan(
                                      "and 1.5% at the frame edges.")
             elif mixed and not vertical and actions[0].get("separation", .5) + 1e-9 < sum(dimensions.values())/2 + .03:
                 plan.warnings.append("Leave at least 3% of frame width between the ball and box edges.")
-            elif not mixed and (len(layers) != 1 or layers[0]["kind"] != shape or layers[0].get("bounce")):
-                plan.warnings.append(f"A fixed {measure} requires a single non-bouncing {label}.")
+            elif not mixed and (len(layers) != 1 or layers[0]["kind"] != shape
+                                or (shape == "rect" and layers[0].get("bounce"))):
+                plan.warnings.append(f"A fixed {measure} requires a single {label} with supported motion.")
+            elif (not mixed and layers[0].get("bounce")
+                  and not _fit_bounce_diameter(layers[0], dimensions["diameter"], output)):
+                plan.warnings.append("Reduce the diameter to leave 30% of frame height for the bounce.")
             else:
                 if mixed and not vertical and actions[0]["verb"].startswith("follow"):
                     margin = max(.14, max(dimensions.values())/2 + .02)

@@ -285,6 +285,8 @@ A local two-second test with Bright Ember measured −31 for left lighting and +
 
 ### Bounce probes
 
+When a bounce specifies a diameter, the worker preserves the fraction of frame width in its two-second retry. A diameter failure can queue the retry. A hit requires a passing decoded size check for the queued fraction. All 72 local [sized bounce probes](OUTPUT_VERIFICATION.md#measuring-ball-diameter) passed. The worker rejected 504 single changes to diameter, count, direction, impact sounds, volume trend, color or frame rate.
+
 The old bounce retry substituted a red ball and could count any passing report as a hit. A new retry keeps the registry RGB, optional count, optional horizontal direction, requested silence or impact sounds, and any decreasing volume cue. It also keeps studio finish and lighting controls. It runs for two seconds at the original integer rate from 12 through 60 fps, using 24 fps if rate information is missing. Existing queue entries without a color still use red.
 
 A hit requires a matching [bounce request](OUTPUT_VERIFICATION.md#bounce-requests), the correct rate and frame count, and passes for the silhouette, background, rebounds, audio duration and requested motion, appearance and audio checks. The 48 local impact probes rejected 288 altered targets. The 16 silent probes rejected another 80. These tests do not measure sustained recovery on the desktop. Panning, percentage paths and contradictory silence and impact instructions are outside the bounce retry.

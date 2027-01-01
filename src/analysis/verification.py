@@ -560,7 +560,7 @@ def _requirements(prompt, bindings):
         diameter = take(r"diameter (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if diameter:
             value = float(diameter[1])/100
-            if .10 <= value <= .26 and "bounce" not in wants:
+            if .10 <= value <= .26:
                 wants["diameter"] = value
             else:
                 unsupported.append("ball_diameter")
@@ -2026,6 +2026,26 @@ def _lit_box(frame, pixels):
     return None
 
 
+def _ball_spans(frame, hue, box):
+    """Measure the dim lower rim when compression shortens the hue mask."""
+    left, top, width, height = box
+    if width-height < 4 or height < .85*width:
+        return width, height
+    # Require a continuous dark extension of the central fifth. A brighter
+    # floor reflection or a detached patch cannot extend the diameter.
+    end = top+height
+    strip = frame[end-2:end+round(.06*width), left+2*width//5:left+3*width//5]
+    limit = np.median(strip[:2].max(axis=2)) + 5
+    for row in strip[2:]:
+        chroma = row - row.min(axis=1, keepdims=True)
+        strength = chroma.max(axis=1)
+        matches = np.max(abs(chroma-strength[:, None]*hue), axis=1) <= .31*strength
+        if np.mean(matches & (strength > 18) & (row.max(axis=1) <= limit)) < .7:
+            break
+        height += 1
+    return width, height
+
+
 def _box_light_contrast(frame, box):
     """Measure a brightness step between two visible faces of a box."""
     left, top, width, height = box
@@ -2282,7 +2302,8 @@ def _video(path, wants):
             if "box_width" in measurements and box:
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
-                measurements["diameter"].append([size/frame.shape[1] for size in box[2:]])
+                spans = _ball_spans(frame, hue, box) if "bounce" in wants else box[2:]
+                measurements["diameter"].append([size/frame.shape[1] for size in spans])
             if "shadow_softness" in measurements and track:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
                 measurements["shadow_softness"].append([width])

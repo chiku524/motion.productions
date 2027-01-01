@@ -502,6 +502,51 @@ def test_ball_diameter(config, tmp_path, engine, motion, diameter):
     assert wrong["checks"]["diameter"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("diameter", [10, 26])
+def test_sized_bounce(config, tmp_path, engine, diameter):
+    config["output"].update(width=256, height=144)
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]
+    brief = ("Private Ember ball bounces three times to the right at 0.375s, 1s, and 1.625s "
+             "with progressively quieter impact sounds.")
+    prompt = "A glossy " + brief + " Warm light from the right." if engine == "photoreal" else "A " + brief
+    prompt += f" Diameter {diameter}% of frame width. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert not plan.warnings
+    layer, = plan.spec.scene_layers
+    assert layer["width_radius"] == diameter/200
+    margin = diameter/200 * 256/144 + .015
+    assert all(k["scale"] == 1 and margin-1e-9 <= k["y"] <= 1-margin+1e-9 for k in layer["keyframes"])
+    assert any(b.get("contactTimes") == [.375, 1, 1.625] for b in plan.bindings)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "size.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["diameter"]["expected"] == diameter/100
+    wrong = verify_output(path, prompt.replace(f"{diameter}%", "18%"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["diameter"]["status"] == "fail"
+
+
+def test_sized_bounce_needs_vertical_space(config):
+    config["output"].update(width=432, height=144)
+    plan = compile_scene_plan("A red ball bounces twice. Diameter 26% of frame width.", 2, config=config)
+    assert any("30% of frame height" in w for w in plan.warnings)
+    assert not any(b["domain"] == "geometry" for b in plan.bindings)
+
+
+@pytest.mark.parametrize("color", [(155, 80, 80), (10, 50, 10), (0, 0, 0)])
+def test_ball_spans_stop_at_floor_or_gap(color):
+    from src.analysis.verification import _ball_spans
+
+    frame = np.zeros((100, 100, 3), dtype=np.int16)
+    frame[10:70, 15:81] = (60, 10, 10)
+    frame[70:74, 40:56] = (50, 10, 10)
+    frame[72, 40:56] = color
+    assert _ball_spans(frame, np.array([1, 0, 0]), (15, 10, 66, 60)) == (66, 62)
+
+
 @pytest.mark.parametrize("request_size", ["9%", "27%", "15% of frame width. Diameter 25%"])
 def test_invalid_ball_diameter(config, request_size):
     plan = compile_scene_plan(f"A blue ball. Diameter {request_size} of frame width.", 2, config=config)

@@ -759,6 +759,10 @@ At 320×192 and 24 fps, two-second tests covered stationary and rightward red cu
 
 For a [fixed diameter](STUDIO.md#ball-diameter), the verifier reads the requested percentage from the brief. It measures both dimensions of the detected ball’s bounding box in every decoded frame, dividing both by the sampled frame width. Each dimension must be within two percentage points of the request. Their mean must stay within 1.5 points. The report gives the smallest and largest spans and the frame with the greatest single-axis error. Missing silhouettes prevent a size pass. Dark rims, clipping and low resolution can reduce the measured span.
 
+For a bouncing ball whose hue mask is at least four pixels shorter than its width but still at least 85% as tall, the verifier checks for a dim lower rim. It reads consecutive rows below the central fifth of the mask, up to 6% of the width rounded to pixels. At least 70% of that strip must retain the hue and remain within five brightness levels of the lower edge or darker. A gap stops the measurement. A similarly colored, dark surface touching the ball can still confuse this check.
+
+All 72 two-second local deliveries and 72 corresponding [balanced retries](DISCOVERY_FEEDBACK.md#bounce-probes) passed at 256×144. Each set covered 10%, 18% and 26% diameters at 12, 24 and 60 fps, both directions, two and three timed contacts, and procedural and glossy warm-lit studio renders. Each used one registry alias with RGB (240, 48, 18) and progressively quieter impacts. Changing only the diameter request by four or more percentage points failed size verification on every file. These measurements cover one saturated color and one aspect ratio.
+
 In two-second 320×192 tests at 24 fps we rendered stationary and rightward red balls at 10%, 16%, 20% and 26% diameter in both engines. All 16 passed and all failed when rescored at 13%. Before fixing procedural radius variation, a moving 20% ball measured 23.75% to 24.37%. With the fix it measured 20% to 20.62%. A 1280×720 studio run with the local Bright Ember color binding measured 18.75% to 20% over all 48 frames for a 20% request.
 
 ## Relative placement

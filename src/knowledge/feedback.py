@@ -480,7 +480,7 @@ def _targets(prompt, plan, report):
     if "bounce" in wants:
         impact = bool(wants.get("impacts") or wants.get("quieter"))
         silence = bool(wants.get("silence"))
-        bounce_checks = {"ball_hue_shape", "direction", "bounces", "bounce_timing", "fixed_background",
+        bounce_checks = {"ball_hue_shape", "diameter", "direction", "bounces", "bounce_timing", "fixed_background",
                          "audible_impacts", "impact_sync", "decreasing_energy", "silence"}
         if (fps and wants.get("ball") and "rgb" in wants and not (impact and silence)
                 and wants.get("direction") in (None, "left", "right")
@@ -491,6 +491,8 @@ def _targets(prompt, plan, report):
                       "quieter": bool(wants.get("quieter")), "silence": silence}
             if studio:
                 fields.update(surface, studio=True)
+            if "diameter" in wants:
+                fields["diameter"] = round(wants["diameter"], 6)
             if "bounce_times" in wants and plan.duration > 0:
                 contacts = [round(min(t, plan.duration)*2*fps/plan.duration) for t in wants["bounce_times"]]
                 anchors = [0, *contacts, 2*fps]
@@ -819,7 +821,8 @@ def _probe_prompt(fields):
             if fields["impact"]:
                 prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
             silent = " No sound." if fields.get("silence") else ""
-            return f"{prompt}.{light} Fixed camera.{silent}"
+            size = f" Diameter {100*fields['diameter']:.4f}% of frame width." if "diameter" in fields else ""
+            return f"{prompt}.{size}{light} Fixed camera.{silent}"
         shape = "cube" if fields.get("box") else "ball"
         move = f" moves {fields['travel']}" if "travel" in fields else ""
         if "path" in fields:
@@ -950,6 +953,11 @@ def _bounce_hit(fields, result, controls):
         return False
     checks = result.get("checks", {})
     required = {"video_frames", "audio_duration", "fixed_background", "ball_hue_shape", "bounces"} | controls.keys()
+    if "diameter" in fields or "diameter" in checks:
+        expected = checks.get("diameter", {}).get("expected")
+        if not isinstance(expected, (int, float)) or round(expected, 6) != fields.get("diameter"):
+            return False
+        required.add("diameter")
     if checks.get("bounce_timing", {}).get("expected") != fields.get("bounceFrames"):
         return False
     if "bounceFrames" in fields:

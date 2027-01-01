@@ -21,7 +21,7 @@ The camera uses orthographic projection. View rays intersect analytic spheres an
 
 > A red ball moves right. Diameter 20% of frame width. Fixed camera.
 
-For a single non-bouncing ball, set a diameter from 10% to 26% of frame width. At 1280×720 a 20% request sets the sphere radius to 128 pixels. The planner records the fraction as a geometry binding and holds the scale constant. The procedural renderer uses the same width and disables random radius variation for that ball. The studio uses the radius for shading and shadow projection. Pick a saturated color or registry alias for [decoded size verification](OUTPUT_VERIFICATION.md#measuring-ball-diameter). Keep the ball in frame throughout its route.
+For a single ball, including [timed bounces](COMPOSITION.md#fixed-diameter-during-a-bounce), set a diameter from 10% to 26% of frame width. At 1280×720 a 20% request sets the sphere radius to 128 pixels. The planner records the fraction as a geometry binding and holds the scale constant. The procedural renderer uses the same width and disables random radius variation for that ball. The studio uses the radius for shading and shadow projection. During a bounce the shadow follows the adjusted contact plane. Pick a saturated color or registry alias for [decoded size verification](OUTPUT_VERIFICATION.md#measuring-ball-diameter). Keep the ball in frame throughout its route.
 
 ## Sizing two subjects
 

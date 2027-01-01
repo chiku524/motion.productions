@@ -10,6 +10,12 @@ For one ball, request one to three contacts with “once”, “twice” or “t
 
 For “A blue ball bounces.” the planner uses two contacts by default. The motion binding calls this `defaultCount`. A plain horizontal bounce without a count or explicit impacts keeps its original trajectory. The [output check](OUTPUT_VERIFICATION.md#bounce-requests) requires at least one visible rebound when the brief leaves the count open.
 
+### Fixed diameter during a bounce
+
+Try “A red ball bounces twice to the left at 0.5s and 1.5s with impact sounds. Diameter 26% of frame width. Fixed camera.”
+
+For a single ball, specify 10% through 26% of the frame width. The ball keeps its size at contact. To leave 1.5% of frame height clear above and below the ball, the planner can shorten the vertical path without moving the contacts in time. If less than 30% of frame height remains for the path, the planner warns and leaves the size unlocked. Use a smaller diameter or a taller frame in that case.
+
 ### Timed bounces
 
 Try “A glossy red ball bounces three times to the right at 0.375s, 1s and 1.625s with progressively quieter impact sounds. Fixed camera.”

@@ -972,17 +972,25 @@ def test_studio_bounce_probe_requires_exact_motion_and_sound(monkeypatch, silent
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-def test_timed_bounce_retries_keep_relative_contacts(monkeypatch):
+@pytest.mark.parametrize("sized", [False, True])
+def test_timed_bounce_retries_keep_relative_contacts(monkeypatch, sized):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = "A blue ball bounces twice to the left at 1s and 3s with impact sounds."
-    record(prompt.replace("1s", "0.1s"), "bounce_timing", duration=4)
+    if sized:
+        prompt += " Diameter 20% of frame width."
+    reason = "diameter" if sized else "bounce_timing"
+    record(prompt.replace("1s", "0.1s"), reason, duration=4)
     assert not feedback.priorities()
-    record(prompt, "bounce_timing", duration=4)
+    record(prompt, reason, duration=4)
     row, = feedback.priorities()
     assert json.loads(row["target"])["bounceFrames"] == [12, 36]
     original = feedback._probe_hit
 
     def check_contacts(fields, result):
+        if sized:
+            assert fields["diameter"] == .2
+            assert not original(dict(fields, diameter=.21), result)
+            assert not original(fields, dict(result, checks=dict(result["checks"], diameter={})))
         assert not original(dict(fields, bounceFrames=[13, 36]), result)
         assert not original(fields, dict(result, checks=dict(result["checks"], bounce_timing={})))
         return original(fields, result)

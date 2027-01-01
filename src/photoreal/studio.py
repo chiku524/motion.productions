@@ -315,7 +315,7 @@ def render_studio(spec, t, width, height, seed):
         radius *= pose["scale"]
         color = np.array(layer["color"], np.float32) / 255
         color = np.maximum(.012, color ** 2.2)
-        lift = max(0., .76 * height - y) if layer.get("bounce") else 0.
+        lift = max(0., layer.get("bounce_floor", .76) * height - y) if layer.get("bounce") else 0.
         objects.append((layer, x, y, radius, color, pose["opacity"]))
         _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
     for layer, x, y, radius, color, opacity in objects:
