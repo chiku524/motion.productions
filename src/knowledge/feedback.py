@@ -63,7 +63,7 @@ _GROUP_CHECKS = {
     "paths": {"two_subjects", "waypoints_1", "waypoints_2"},
     "placement": {"two_subjects", "relative_position", "position_hold"},
     "following": {"two_subjects", "follow_motion", "follow_order", "follow_spacing"},
-    "crossing": {"separate_endpoints", "changes_sides", "occlusion"},
+    "crossing": {"separate_endpoints", "changes_sides", "occlusion", "crossing_continuity"},
     "collision": {"two_subjects", "contact", "motion_transfer", "audible_impacts", "impact_sync"},
 }
 _GROUP_CHECKS["mirror_orbit"] = _GROUP_CHECKS["orbit"] | {"moving_reflection"}
@@ -210,10 +210,10 @@ def _group_target(wants, failed, duration, *, studio=False):
             fields["separation"] = round(wants["separation"], 6)
     elif kind == "crossing":
         fields["front"] = wants["front"]
+        if studio:
+            fields["studio"] = True
         if "crossing_route" in wants:
             fields["crossingRoute"] = wants["crossing_route"]
-            if studio:
-                fields["studio"] = True
         if "crossing_time" in wants:
             when = wants["crossing_time"]
             if not 0 < when < duration:

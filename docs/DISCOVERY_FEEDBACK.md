@@ -237,7 +237,9 @@ When a delivery misses subject visibility, motion, order or spacing for a [follo
 
 The balanced worker retains depth order, shape flags, colors and the relative crossing time. For a four-second request at 1.25 seconds it tests frame 15 of a two-second, 24 fps clip. The worker skips schedules leaving fewer than eight frames on either side. A hit requires the normal depth checks and a passing [timing measurement](OUTPUT_VERIFICATION.md#timing-a-pass) for the intended frame at that rate.
 
-For [directed passes](OUTPUT_VERIFICATION.md#directed-passes) the worker also retains the requested route and studio choice. A retry must pass direction verification for the original route. A simulated bottom-to-top failure at 1.5 seconds in a four-second brief produced a passing local retry with alignment requested at frame 18.
+Every crossing probe retains the studio choice and requires [continuity](OUTPUT_VERIFICATION.md#continuity-through-a-crossing) on the decoded tracks. A simulated continuity miss on a red cube passing in front of a blue ball triggered a two-second local retry.
+
+For [directed passes](OUTPUT_VERIFICATION.md#directed-passes) the worker also retains the requested route. A retry must pass direction verification for the original route. A simulated bottom-to-top failure at 1.5 seconds in a four-second brief produced a passing local retry with alignment requested at frame 18.
 
 ### Scheduled collision probes
 

@@ -665,6 +665,16 @@ For a pass behind or in front, require both shapes at the endpoints, the moving 
 
 When a ball passes in front of a box, the corners can stay visible throughout. Use 80% of the ball’s average endpoint area as the required loss, clamped to 40–62% of the box’s endpoint area. In a 720p studio clip with a Bright Ember ball passing in front of a Deep Ocean Blue cube, the cube lost 56% of its area at frame 25 of 48. The ball retained at least 98.4%. Regression tests rescore mixed pairs with either shape changed or depth reversed across both renderers.
 
+### Continuity through a crossing
+
+The `crossing_continuity` check measures both tracks beyond the endpoints. A target that moves away and returns must still stay within 0.035 of its starting position in normalized image coordinates. The mover must remain within 6% of the perpendicular frame dimension from the target's line and backtrack by at most 2.5% of the travel dimension. Forward travel per frame may reach the larger of 1/16 of that dimension or three times the average approach or departure speed. Across a gap in the track the verifier uses the mean step over the elapsed frames.
+
+On either side toward maximum cover, the rear subject's area may recover at most 22% of its endpoint average from any earlier low. This catches an unrelated disappearance even when the intended crossing looks correct. Below 95% visibility the rear center can shift with its clipped silhouette, so only visible portions contribute to the position checks. At a shared edge a single foreground detection may be missing if the adjacent frames both show it, the foreground retains 90–110% of its area and the rear falls below 90%. The test cannot see motion during total cover or rule out every small pause.
+
+Five altered H.264 clips previously passed despite a target excursion, sideways detour, reversal, jump or unrelated dropout. All five now fail while still passing the depth and endpoint checks. The measured target excursion was 0.1111 and the jump covered 15.6% of frame width in one frame. Four corresponding vertical faults with the mover in front also failed. The clean versions passed.
+
+The first implementation rejected six of the 128 directed clips below near partially covered silhouettes. All 128 passed after accounting for clipping and isolated shared-edge detection gaps. Two additional 1280×720 studio clips showed a Bright Ember ball behind a Deep Ocean Blue cube. Target drift was 0.0028 top to bottom and zero to four decimal places right to left.
+
 ### Directed passes
 
 The `crossing_direction` check compares the mover's two decoded endpoints with the stationary target on the requested axis. The mover must start and finish on the specified sides, each at least 10% of the frame dimension from the target. Depth and timing remain separate checks. During a vertical pass the approach must come within 28% of frame height and 6% of frame width on each side of maximum cover.

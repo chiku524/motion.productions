@@ -79,9 +79,9 @@ def test_crowded_background_requires_texture_and_preserves_core_drift():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False):
+           missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False):
     frames = []
-    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
+    vertical = front_pass or texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
                            "vertical_panel")
     y, x = np.indices((144, 256))
     for i in range(48):
@@ -157,9 +157,18 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 frame[(x - (208 - 3*i))**2 + (y - 105)**2 < 15**2] = (225, 12, 12)
         elif crossing:
             distance = 4 * (i - 24)
-            if crossing != "cut" or abs(distance) >= 32:
-                frame[(x - 128 - distance) ** 2 + (y - 72) ** 2 < 16 ** 2] = (240, 14, 14)
-            frame[(x - 128) ** 2 + (y - 72) ** 2 < 16 ** 2] = (14, 14, 240)
+            if crossing == "reverse" and i == 8:
+                distance -= 16
+            if crossing == "jump" and i < 10:
+                distance = -96
+            offset = 20 if crossing == "detour" and 6 <= i <= 10 else 0
+            shift = 16 if crossing == "target" and 6 <= i <= 10 else 0
+            mover = (x - 128 - distance) ** 2 + (y - 72 - offset) ** 2 < 16 ** 2
+            target = (x - 128) ** 2 + (y - 72 - shift) ** 2 < 16 ** 2
+            if (crossing == "cut" and abs(distance) < 32) or (crossing == "dropout" and i == 38):
+                mover[:] = False
+            frame[mover] = (240, 14, 14)
+            frame[target & ~mover if front_pass else target] = (14, 14, 240)
         elif solid:
             frame[:] = (255, 0, 0)
         elif not (missing and i == 20):
@@ -181,6 +190,23 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
         args += ["-af", "volume=0"]
     subprocess.run([*args, str(path)], input=np.asarray(frames).tobytes(), check=True)
     return path
+
+
+@pytest.mark.parametrize("fault", ["target", "detour", "reverse", "jump", "dropout"])
+def test_crossing_checks_the_entire_visible_track(tmp_path, fault):
+    path = encode(tmp_path / "pass.mp4", crossing=fault)
+    checks = verify_output(path, "A red ball passes behind a blue ball.", 2)["checks"]
+    assert checks["changes_sides"]["status"] == checks["occlusion"]["status"] == "pass"
+    assert checks["crossing_continuity"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("fault", ["continuous", "target", "detour", "reverse", "jump"])
+def test_vertical_pass_tracks_visible_mover_and_rear_target(tmp_path, fault):
+    path = encode(tmp_path / "front.mp4", crossing=fault, front_pass=True)
+    report = verify_output(path, "A red ball passes in front of a blue ball from top to bottom.", 2)
+    assert report["checks"]["occlusion"]["status"] == "pass"
+    expected = "pass" if fault == "continuous" else "fail"
+    assert report["checks"]["crossing_continuity"]["status"] == report["status"] == expected
 
 
 @pytest.mark.parametrize("crossing,expected", [("continuous", "pass"), ("cut", "fail")])

@@ -855,6 +855,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball above a blue cube with centers 40% apart.", "position_spacing", "placement"),
     ("A red cube right of a blue ball.", "relative_position", "placement"),
     ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
+    ("A red cube passes in front of a blue ball.", "crossing_continuity", "crossing"),
     ("A red ball passes behind a blue cube from bottom to top at 1.5s.", "crossing_direction", "crossing"),
     ("A red ball passes behind a blue cube at 1.25s.", "crossing_timing", "crossing"),
     ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),

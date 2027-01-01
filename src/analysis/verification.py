@@ -2248,6 +2248,56 @@ def _following(paired, frames, wants, check):
           requested if requested is not None else "steady center spacing")
 
 
+def _crossing_continuity(paired, front, fraction, axis, minimum, check):
+    """Test the exposed tracks and require one continuous loss of rear area."""
+    rear = fraction[:, 1-front]
+    # On either approach to maximum cover, area should only decrease.
+    # Allow fluctuations from the codec and the changing visible outline.
+    recovery = max(float(np.max(side - np.minimum.accumulate(side)))
+                   for side in (rear[:minimum+1], rear[minimum:][::-1]))
+    anchor = np.array(paired[0][0][1][:2])
+    target_drift = lateral = 0.
+    track = []
+    for n, (pair, _) in enumerate(paired):
+        # A clipped silhouette shifts its apparent center. Apply the same
+        # exposed-area threshold as the timing fit to the rear actor.
+        for actor, point in enumerate(pair):
+            if actor != front and 0 < n < len(paired)-1 and rear[n] < .95:
+                continue
+            if not point:
+                # At a shared edge compression can spoil a single foreground
+                # outline. Require intact area and both neighboring detections.
+                if (actor == front and rear[n] < .90 and .90 <= fraction[n, front] <= 1.10
+                        and 0 < n < len(paired)-1 and paired[n-1][0][front] and paired[n+1][0][front]):
+                    continue
+                check("crossing_continuity", False, {"frame": n, "missingActor": actor+1},
+                      "visible subject tracked outside cover")
+                return
+            if actor == 1:
+                target_drift = max(target_drift, float(np.linalg.norm(point[:2]-anchor)))
+            else:
+                lateral = max(lateral, abs(float(point[1-axis]-anchor[1-axis])))
+                track.append((n, point[axis]))
+    times, positions = np.asarray(track).T
+    sign = 1 if positions[-1] > positions[0] else -1
+    progress = sign*(positions-positions[0])
+    reverse = float(np.max(np.maximum.accumulate(progress)-progress))
+    # The speed may change at alignment. Bound steps on each side using
+    # the observed travel to the target and the number of elapsed frames.
+    distances = abs(positions[[0, -1]]-anchor[axis])
+    durations = np.maximum(1, [minimum, len(paired)-1-minimum])
+    limits = np.maximum(1/16, 3*distances/durations)
+    steps = np.diff(progress)/np.diff(times)
+    limit = np.where(times[1:] <= minimum, limits[0], limits[1])
+    ok = (target_drift < .035 and lateral <= .06 and reverse <= .025
+          and recovery <= .22 and np.all(steps <= limit))
+    check("crossing_continuity", ok,
+          {"targetDrift": round(target_drift, 4), "lateralDrift": round(lateral, 4),
+           "backtrack": round(reverse, 4), "areaRecovery": round(recovery, 4),
+           "largestStep": round(float(steps.max()), 4)},
+          "fixed target, steady travel and one interval of cover")
+
+
 def _crossing(paired, front, check, boxes, *, timed=False, route=None):
     """Check a pass by measuring the disappearance and return of the rear hue."""
     if len(paired) < 12:
@@ -2273,6 +2323,7 @@ def _crossing(paired, front, check, boxes, *, timed=False, route=None):
     fraction = areas / baseline
     rear = fraction[:, 1-front]
     i = int(np.argmin(rear))
+    _crossing_continuity(paired, front, fraction, axis, i, check)
     # A smaller disk can leave the corners of a larger box visible even at
     # perfect alignment. Require loss of at least 80% of the disk footprint
     # in this case, bounded below by 40% of the rear area.
