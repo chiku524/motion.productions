@@ -1490,6 +1490,25 @@ def test_camera_pan_with_two_directional_moves(tmp_path, scene, link, side):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("scene,radius,side", [("city", 20, "left"), ("mountain", 36, "right")])
+def test_orbit_during_pan(tmp_path, scene, radius, side):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 320, "height": 192, "fps": 24}}
+    prompt = (f"A red ball orbits a green cube twice counterclockwise with a radius of {radius}% "
+              f"in a {scene} setting. Camera pans {side}.")
+    gen = ProceduralVideoGenerator(config=cfg)
+    gen.prepare(prompt, 2, seed=42)
+    generate_full_video(prompt, 2, generator=gen, config=cfg, output_path=tmp_path / "orbit.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    checks = report["checks"]
+    for key in ("camera_pan", "orbit_center", "orbit_direction", "orbit_turns", "orbit_distance"):
+        assert checks[key]["status"] == "pass"
+    assert checks["orbit_center"]["observed"]["screen"] > .12
+    assert checks["orbit_center"]["observed"]["relativeToScene"] <= .035
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("scene,heading,side", [("city", "up", "right"), ("mountain", "left", "right"),
                                                 ("city", "down", "left"), ("mountain", "right", "left")])
 def test_follow_during_pan(tmp_path, scene, heading, side):
@@ -1644,13 +1663,41 @@ def test_covered_peak_needs_camera_alignment_and_obstruction():
     assert not covered_peak(reference, current, .05, [(.49, .43, .1, .1)], slopes, left)
 
 
-@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair", "mixed", "following"])
-def test_independent_camera_pan_requires_progress(tmp_path, mode):
+def _mountain_crop_source():
     y, x = np.indices((144, 320))
     ridge = 30 + abs(x % 64 - 32) + np.array([2, 20, 0, 16, 7])[x // 64]
     frame = np.full((144, 320, 3), 205, dtype=np.uint8)
     frame[y >= ridge] = 60
-    offsets = np.rint(np.linspace(0, 36, 48)).astype(int)
+    return frame, np.rint(np.linspace(0, 36, 48)).astype(int)
+
+
+def test_orbit_cannot_lock_to_screen_during_pan(tmp_path, monkeypatch):
+    source, offsets = _mountain_crop_source()
+    frames = np.stack([source[:, i:i+256] for i in offsets])
+    y, x = np.indices((144, 256))
+    for frame, angle in zip(frames, np.arange(48)*np.pi/24):
+        frame[(abs(x-128) < 11) & (abs(y-72) < 11)] = (10, 230, 10)
+        cx, cy = 128 + 64*np.cos(angle), 72 + 36*np.sin(angle)
+        frame[(x-cx)**2 + (y-cy)**2 < 11**2] = (230, 10, 10)
+    prompt = "A red ball orbits a green cube once clockwise in a mountain setting. Camera pans right."
+    checks = _verify_landscape(tmp_path, frames, prompt)["checks"]
+    for key in ("camera_pan", "orbit_direction", "orbit_turns", "orbit_radius"):
+        assert checks[key]["status"] == "pass", checks
+    anchor = checks["orbit_center"]
+    assert anchor["status"] == "fail" and anchor["observed"]["screen"] < .01
+    assert anchor["observed"]["relativeToScene"] > .1
+
+    # The radius and winding still have direct evidence when the background is unmeasurable.
+    monkeypatch.setattr("src.analysis.verification.pan_offset", lambda *args: None)
+    checks = verify_output(tmp_path / "landscape.mp4", prompt, 2)["checks"]
+    assert checks["orbit_center"]["status"] == checks["camera_pan"]["status"] == "unsupported"
+    assert checks["orbit_radius"]["status"] == checks["orbit_turns"]["status"] == "pass"
+
+
+@pytest.mark.parametrize("mode", ["pan", "stationary", "jump", "steps", "reversal", "landmark", "pair", "mixed", "following"])
+def test_independent_camera_pan_requires_progress(tmp_path, mode):
+    frame, offsets = _mountain_crop_source()
+    y, x = np.indices(frame.shape[:2])
     if mode == "stationary":
         offsets[:] = 0
     elif mode == "jump":

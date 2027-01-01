@@ -1111,6 +1111,25 @@ def test_joint_mixed_pan_probe_keeps_both_coordinate_systems(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_orbit_pan_probe_keeps_center_and_radius(monkeypatch):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball orbits a green cube twice counterclockwise with a radius of 27% "
+              "in a mountain setting. Camera pans left.")
+    for reason in ("orbit_center", "camera_pan", "orbit_distance"):
+        record(prompt, reason)
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == "orbit" and fields["turns"] == 2 and fields["radius"] == .27
+    assert fields["rotation"] == "counterclockwise" and fields["pan"] == "left"
+    assert fields["landscape"] == "mountain_range"
+    keys = feedback._GROUP_CHECKS["orbit"] | {"orbit_distance", "camera_pan", "mountain_range"}
+    for missing in keys:
+        checks = {k: {"status": "pass", "expected": .27} for k in keys - {missing}}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_follow_pan_probe_requires_both_subjects_and_landscape(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = "A red ball follows a green cube up with centers 40% apart in a city setting. Camera pans right."

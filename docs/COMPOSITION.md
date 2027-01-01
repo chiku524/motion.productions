@@ -240,3 +240,7 @@ For “a red ball passes behind a blue ball” it checks which color disappears 
 Try “A red ball follows a green cube up with centers 40% apart in a city setting. Camera pans right.” For horizontal travel, try “A red ball follows a green cube left with centers 30% apart in a mountain setting. Camera pans left.”
 
 The pair moves relative to the landscape. Horizontal spacing uses 16–50% of frame width and vertical spacing uses 32–48% of frame height. Horizontal tracks reserve 15% on each side before camera motion. Use one full-shot following action, distinct visible colors and default sizes. Directed landscape pans use procedural rendering. Studio lighting and explicit pair dimensions remain separate controls for fixed-camera shots.
+
+## Orbits during pans
+
+Try “A red ball orbits a green cube twice counterclockwise with a radius of 27% in a mountain setting. Camera pans left.” The cube stays fixed in the landscape, so its screen position changes as the camera moves. The orbit uses normalized frame coordinates, which makes the projected path elliptical on a wide frame. Choose a city or mountain setting, one horizontal pan and an optional radius between 20% and 36%. This procedural shot excludes mirror reflections and moving orbit centers.

@@ -501,11 +501,14 @@ def compile_scene_plan(
                          and all(layer["kind"] in ("circle", "rect") for layer in layers))
             following = (len(actions) == 1 and len(layers) == 2 and not sizes
                          and verbs <= {"follow", "follows"} and "separation" in actions[0])
+            orbit = (len(actions) == 1 and len(layers) == 2 and verbs == {"orbit"}
+                     and not re.search(r"\bmirror\b", motion_prompt, re.I))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
             elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
-                  or (layers and not supported and not following)):
-                plan.warnings.append("Pan in a city or mountain shot with up to two moves, paths or an unsized following pair.")
+                  or (layers and not supported and not following and not orbit)):
+                plan.warnings.append("City and mountain pans support up to two moves or paths, "
+                                     "an unsized following pair or a non-mirror orbit.")
             else:
                 pan = pans[0]
                 side = pan[1].lower()

@@ -547,7 +547,7 @@ def _requirements(prompt, bindings):
         # Untracked foreground motion cannot be evidence of a camera move.
         wants.pop("camera", None)
     if "pan" in wants:
-        group = any(k in wants for k in ("orbit", "beats", "placement", "crossing", "collision", "face_pass"))
+        group = any(k in wants for k in ("mirror", "beats", "placement", "crossing", "collision", "face_pass"))
         group |= "following" in wants and ("diameter" in wants or "box_width" in wants)
         simple_move = ("rgb" in wants and "bounce" not in wants
                        and ("direction" in wants or "path" in wants))
@@ -2215,7 +2215,7 @@ def _video(path, wants):
                                             [box] if box else pair_boxes))
             if wants.get("mountain_range") and min(h, w) >= 120:
                 paired_pan = wants.get("pan") and len(pair_boxes) == 2 and any(
-                    k in wants for k in ("paths", "tracks", "following"))
+                    k in wants for k in ("paths", "tracks", "following", "orbit"))
                 flanks = {} if paired_pan else None
                 samples = {} if paired_pan else None
                 fh, fw = frame.shape[:2]
@@ -2537,7 +2537,7 @@ def _tracks(paired, frames, fps, duration, wants, check, drift=(), report=None):
                                                 "toleranceFrames": tolerance})
 
 
-def _orbit(paired, frames, wants, check):
+def _orbit(paired, frames, wants, check, camera_offsets=()):
     """Measure winding about a stationary disk, including reversals and radial drift."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
     if wants.get("mirror"):
@@ -2551,8 +2551,20 @@ def _orbit(paired, frames, wants, check):
         return
     positions = np.array([[p[:2] for p in pair] for pair, _ in paired])
     center = positions[:, 1]
-    drift = np.linalg.norm(center - center[0], axis=1).max()
-    check("orbit_center", drift <= .035, round(float(drift), 3), "drift <= 3.5%")
+    # The radius and winding are translation invariant. Only the anchor
+    # needs independent background measurements to test scene stability.
+    displacement = center - center[0]
+    if wants.get("pan") and (len(camera_offsets) != frames-1 or None in camera_offsets):
+        check("orbit_center", None)
+    else:
+        screen = np.linalg.norm(displacement, axis=1).max()
+        if wants.get("pan"):
+            displacement[1:, 0] += camera_offsets
+        drift = np.linalg.norm(displacement, axis=1).max()
+        observed = round(float(drift), 3)
+        if wants.get("pan"):
+            observed = {"screen": round(float(screen), 3), "relativeToScene": observed}
+        check("orbit_center", drift <= .035, observed, "drift <= 3.5%")
     delta = positions[:, 0] - center
     radii = np.linalg.norm(delta, axis=1)
     spread = np.ptp(radii)
@@ -3315,7 +3327,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     visible_pairs = sum(all(pair) for pair, _ in paired) if wants.get("paths") else len(paired)
     if wants.get("pan"):
         if (((wants.get("ball") or wants.get("box")) and len(centers) != frames)
-                or (any(k in wants for k in ("paths", "tracks", "following")) and visible_pairs != frames)):
+                or (any(k in wants for k in ("paths", "tracks", "following", "orbit")) and visible_pairs != frames)):
             check("camera_pan", None)
         else:
             check_pan(drift, wants["pan"], check)
@@ -3337,7 +3349,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("face_pass"):
         check_face_pass([sample for sample, _ in paired], paired[0][1], paired[-1][1], check)
     if wants.get("orbit"):
-        _orbit(paired, frames, wants, check)
+        _orbit(paired, frames, wants, check, drift)
     if wants.get("placement"):
         _placement(paired, frames, wants, check)
     if wants.get("following"):

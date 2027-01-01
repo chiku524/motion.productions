@@ -320,3 +320,7 @@ In a controlled local test we muted a named sound at 12, 24 and 60 fps, ran the 
 ## Following during pans
 
 The balanced worker keeps the landscape, pan direction, actor colors and shapes, heading and requested gap together for a failed following shot. The replay needs both subjects, correct travel, order, spacing, camera motion and landscape evidence to count as a hit. A city replay with upward travel and a rightward pan passed locally. A probe hit still requires separate production evidence for recovery.
+
+## Orbit probes during pans
+
+For a city or mountain pan, the balanced orbit probe preserves the landscape and camera direction alongside the two subjects, rotation, turns and requested radius. It requires evidence for both the camera and the landscape as well as the original orbit checks. A local two-turn replay at 27% radius passed with a leftward mountain pan. Production recovery still requires separate delivery evidence.

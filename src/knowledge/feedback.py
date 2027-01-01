@@ -148,7 +148,7 @@ def _group_target(wants, failed, duration, *, studio=False):
         required = required | {"crossing_timing"}
     if kind == "collision" and "contact_times" in wants:
         required = required | {"contact_timing"}
-    pan = wants.get("pan") if kind in ("tracks", "paths", "following") else None
+    pan = wants.get("pan") if kind in ("tracks", "paths", "following", "orbit") else None
     if pan:
         setting = "skyline" if wants.get("skyline") else "mountain_range"
         required = required | {"camera_pan", setting}
@@ -414,7 +414,7 @@ def _targets(prompt, plan, report):
         pan = wants.get("pan")
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
-        if pan and any(k in wants for k in ("paths", "tracks", "following")):
+        if pan and any(k in wants for k in ("paths", "tracks", "following", "orbit")):
             continue  # Both subjects and the camera share one group probe.
         if key in failed or (pan and failed & {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}):
             fields = {key: True}
@@ -807,8 +807,13 @@ def _probe_prompt(fields):
         return prompt + (sound if fields["impact"] else "") + "."
     first, second = colors
     left, right = shapes
+    backdrop = ""
+    if fields.get("pan"):
+        scene = "city" if fields["landscape"] == "skyline" else "mountain"
+        backdrop = f" in a {scene} setting. Camera pans {fields['pan']}"
     if kind == "orbit":
-        return f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{radius}."
+        prompt = f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{radius}"
+        return prompt + backdrop + "."
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])
@@ -818,10 +823,7 @@ def _probe_prompt(fields):
         if "frame" in fields:
             link += f" at {fields['frame'] / 24:.8f} seconds"
         prompt = f"A {first} {left} {a}, {link} a {second} {right} {b}"
-        if fields.get("pan"):
-            scene = "city" if fields["landscape"] == "skyline" else "mountain"
-            prompt += f" in a {scene} setting. Camera pans {fields['pan']}"
-        return prompt + "."
+        return prompt + backdrop + "."
     if kind in ("placement", "following"):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
         if fields.get("heading") in ("up", "down"):
@@ -832,10 +834,7 @@ def _probe_prompt(fields):
         first = (finishes.get("finish_1", "") + " " + first).strip()
         second = (finishes.get("finish_2", "") + " " + second).strip()
         brief = f"A {first} {left} {relation} a {second} {right}{direction}{spacing}"
-        if fields.get("pan"):
-            scene = "city" if fields["landscape"] == "skyline" else "mountain"
-            return f"{brief} in a {scene} setting. Camera pans {fields['pan']}."
-        brief += "."
+        brief += backdrop + "."
         if "dimensions" in fields:
             sizes = fields["dimensions"]
             brief += (f" Diameter {100*sizes['diameter']:.4f}% of frame width."
@@ -951,7 +950,7 @@ def _probe_hit(fields, result):
     if kind is None:
         return True
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
-    if kind in ("tracks", "paths", "following") and fields.get("pan"):
+    if kind in ("tracks", "paths", "following", "orbit") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in ("orbit", "mirror_orbit") and "radius" in fields:
         expected = checks.get("orbit_distance", {}).get("expected")
