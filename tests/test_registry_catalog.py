@@ -889,7 +889,7 @@ def test_rapid_channel_changes_at_60_fps(config, tmp_path, isolated):
     shot = gen.prepare(prompt, 2, seed=8)
     path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "rapid.mp4")
     report = gen.last_verification
-    assert report["status"] == "pass", report
+    assert report["status"] == "pass", {k: v for k, v in report["checks"].items() if v["status"] != "pass"}
     assert report["frames"] == 120 and report["audioChannels"] == 2
     frame = report["checks"][key]["expected"]["frame"]
     late = prompt.replace(f"{frame/60:.8f} seconds", f"{(frame+3)/60:.8f} seconds")

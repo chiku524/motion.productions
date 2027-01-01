@@ -126,7 +126,7 @@ def _hit(x: np.ndarray, sr: int, ordinal: int) -> bool:
     return K.sound_v2_key_to_ordinal(key) == ordinal
 
 
-def _candidates(ordinal: int, sr: int, fps: float) -> list[dict[str, Any]]:
+def _candidates(ordinal: int, sr: int, fps: float, channel_handoff: bool) -> list[dict[str, Any]]:
     c = K.sound_v2_cell_center(ordinal)
     _, band, flatness, _, zcr = K.decode_sound_v2_ordinal(ordinal)
     lo = 0.0 if band == 0 else K.SOUND_V2_BAND_EDGES[band - 1]
@@ -141,17 +141,20 @@ def _candidates(ordinal: int, sr: int, fps: float) -> list[dict[str, Any]]:
         # When even the lowest full sine exceeds the crossing limit,
         # try the first whole cycle count in the band. A half-bin offset
         # keeps rounding from sending a short burst below its octave.
-        if fps > 30 and 2*lo >= sr*K.SOUND_V2_ZCR_EDGES[zcr]:
+        # Channel handoffs alternate with silence. Keep the established
+        # carrier there to avoid AAC spill into the inactive speaker.
+        if not channel_handoff and fps > 30 and 2*lo >= sr*K.SOUND_V2_ZCR_EDGES[zcr]:
             freqs.append(lo + fps/2)
         out.extend({"freq": f, "noise_ratio": 0.0, "colour": "gated"} for f in sorted(freqs))
     return out
 
 
-def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0) -> dict[str, Any]:
+def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0,
+              channel_handoff: bool = False) -> dict[str, Any]:
     """Pick the best candidate for a cell by measuring it. Returns params + expected hit rate (0..1)."""
     c = K.sound_v2_cell_center(ordinal)
     best: dict[str, Any] | None = None
-    options = _candidates(ordinal, sr, fps)
+    options = _candidates(ordinal, sr, fps, channel_handoff)
     # A whole-cycle carrier limits leakage into adjacent FFT bins. Append it
     # before sorting to preserve the seeded noise candidates' original indices.
     carrier = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(ordinal))), sr, single=True)
@@ -206,7 +209,7 @@ def tonal_carrier(bins, sample_rate=44100, *, single=False):
 
 def synth_v2_cells(
     ordinals: list[int], duration_ms: int, *, seed: int = 0, sample_rate: int = 44100, fps: float = 24.0,
-    switch_seconds: float | list[float] | None = None, periodic: bool = False,
+    switch_seconds: float | list[float] | None = None, periodic: bool = False, channel_handoff: bool = False,
 ):
     """Mono 16-bit audio split evenly for surveys or at requested changes.
 
@@ -242,7 +245,7 @@ def synth_v2_cells(
                 raise ValueError("No separated tonal carrier for this cell")
             calibrated[o] = dict(K.sound_v2_cell_center(o), ordinal=o, freq=freq, colour="periodic", noise_ratio=0.)
         else:
-            calibrated[o] = plan_cell(o, sr=sample_rate, fps=fps, seed=seed)
+            calibrated[o] = plan_cell(o, sr=sample_rate, fps=fps, seed=seed, channel_handoff=channel_handoff)
     plans = [calibrated[o].copy() for o in cells]
     chunks: list[np.ndarray] = []
     start = 0

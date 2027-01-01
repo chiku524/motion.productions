@@ -661,8 +661,9 @@ def generate_audio_from_pure_sounds(
     if (pairing_kind == "sequence" and len(entries) >= 2) or (pairing_kind == "isolated" and entries):
         from .v2_synth import synth_v2_cells
         changes = [entries[0]] + [b for a, b in zip(entries, entries[1:]) if a["ordinal"] != b["ordinal"]]
+        handoff = pairing_kind == "isolated" and len({e["channel"] for e in entries}) > 1
         bed = synth_v2_cells([e["ordinal"] for e in changes], duration_ms, seed=seed or 0,
-                             sample_rate=sample_rate, fps=fps,
+                             sample_rate=sample_rate, fps=fps, channel_handoff=handoff,
                              switch_seconds=[e["startSeconds"] for e in changes[1:]] or None)[0]
         return _isolate_channel(bed, entries, fps) if pairing_kind == "isolated" else bed
     if len(entries) == 1 and entries[0].get("space") == "sound.L1":

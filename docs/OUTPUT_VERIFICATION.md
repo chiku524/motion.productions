@@ -779,9 +779,11 @@ All 39 original cases passed on retest. An expanded run passed 195 of 195 decode
 
 We repeated the 13 pitch and crossing-rate pairs above with attack bins 0, 2 and 3, amplitude bin 8 and seed 8. Three of 195 two-second H.264/AAC deliveries missed a one-second window despite passing the overall majority check. At 30 fps cells 4494 and 4559 lost spectral flatness matches near the quiet part of the envelope. At 60 fps cell 4364 had too many zero crossings in 53 of 120 decoded frames.
 
-The smooth envelope now bottoms out at 0.07 before level normalization. For gated tones above 30 fps where even a pure sine at the bottom of the octave has too many crossings, calibration also tests a carrier half a frame-frequency bin above that lower boundary. Whole-cycle rounding moves the 60 fps candidate from a nominal 830 Hz to 840 Hz. The verifier and discovery extractor still use the original five bin boundaries.
+The smooth envelope now bottoms out at 0.07 before level normalization. For gated tones above 30 fps where even a pure sine at the bottom of the octave has too many crossings, calibration also tests a carrier half a frame-frequency bin above that lower boundary. Isolated cues that switch speakers retain the earlier carrier selection. Whole-cycle rounding moves the 60 fps candidate from a nominal 830 Hz to 840 Hz. The verifier and discovery extractor still use the original five bin boundaries.
 
 The three cells improved from 40/60, 43/60 and 67/120 matching frames to 60/60, 59/60 and 117/120 respectively. All 195 expanded attack cases passed, as did all 195 earlier attack-bin-1 cases. In a separate sweep of band 4 with the lowest crossing rate, all four attack bins passed at every integer rate from 31 to 60 fps. The weakest window had 50 of 56 matches. Sixty stereo swaps of cells 4356 and 3268 at those rates also passed with the two orders and switch times of 0.75 and 1.25 seconds. These local checks cover low-flatness tones. Broadband noise and the effect on later desktop deliveries remain unmeasured.
+
+The lower carrier passed the local 12-phase isolated handoff regression but the same test failed in GitHub CI. The log did not identify which acoustic check failed. After restoring the previous carrier choice for speaker handoffs, a local two-second 60 fps test of cell 4356 measured 900 Hz on all 120 active frames. Ten switches were exact and the remaining switch measured frames 100–101 for a target of 100. The test still rejects a three-frame delay.
 
 ### Rapid stereo changes
 
