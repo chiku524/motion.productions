@@ -631,7 +631,7 @@ def _ellipse_support(x, y):
     return .85 <= center <= 1.15 and 3.6 <= edge <= 4 and tail <= 4.35
 
 
-def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
+def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None, lit=False):
     """Locate a compact colored silhouette and distinguish its projected shape."""
     x, y = pixels
     if x.size < 16:
@@ -654,7 +654,10 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None):
     corners = np.mean(corner_pixels)
     outside = np.mean(dx*dx + dy*dy > .25)
     angular = corners >= .02 and outside >= .085
-    if not angular and outside >= .09 and fill >= .75 and min(width, height) >= 24:
+    # A two-column chroma loss leaves too few corner samples on a small
+    # illuminated face. Require a fuller silhouette and stronger edges.
+    compact = lit and min(width, height) >= 22 and fill >= .85 and outside >= .10
+    if not angular and outside >= .09 and fill >= .75 and (min(width, height) >= 24 or compact):
         # A tilted box may lose corners and one edge to chroma compression.
         # Look for a long vertical edge within three pixels of the silhouette.
         columns = np.bincount(x-left)
@@ -1970,27 +1973,49 @@ def _lit_box(frame, pixels):
         return None
     strength = np.ptp(frame[y, x], axis=1)
     peak = np.percentile(strength, 99)
-    points = []
-    for fraction in (.34, .44):
+
+    def locate(fraction, minimum):
         keep = strength >= fraction*peak
-        if keep.mean() < .8:
+        if keep.mean() < minimum:
             return None
-        point = _patch(frame, (x[keep], y[keep]), box=True)
+        return _patch(frame, (x[keep], y[keep]), box=True, lit=True)
+
+    core = locate(.44, .70)
+    if not core:
+        return None
+    left, top, width, height = core[2]
+
+    def agrees(point):
         if not point:
-            return None
-        points.append(point)
-    # Compare all four edges. Losing two pixels on each side can change
-    # width by four while keeping both edges within the same tolerance.
-    dx, dy, dw, dh = np.subtract(points[0][2], points[1][2])
-    if max(abs(dx), abs(dy), abs(dx+dw), abs(dy+dh)) <= 3:
-        return points[0]
+            return False
+        # Compare all four edges, including the ends of the dim face.
+        dx, dy, dw, dh = np.subtract(point[2], core[2])
+        return max(abs(dx), abs(dy), abs(dx+dw), abs(dy+dh)) <= 3
+
+    if np.mean(strength >= .44*peak) >= .8:
+        outer = locate(.34, .8)
+        if agrees(outer):
+            return outer
+        # The original hue mask can preserve small corners lost under
+        # stronger cutoffs. Still require agreement with the 44% core.
+        if 22 <= min(width, height) <= 26:
+            outer = _patch(frame, pixels, box=True, lit=True)
+            if agrees(outer):
+                return outer
+    # A small face can pick up a substantial reflection below it.
+    # Reject distant or lateral blobs before discounting that reflection.
+    if (22 <= min(width, height) <= 26 and x.min() >= left-3 and x.max() < left+width+3
+            and y.min() >= top-3 and y.max() < top+1.6*height and agrees(locate(.54, .70))):
+        return core
     return None
 
 
 def _box_light_contrast(frame, box):
     """Measure a brightness step between two visible faces of a box."""
     left, top, width, height = box
-    if min(width, height) < 24:
+    # Chroma subsampling can trim a nominal 24-pixel face by two pixels
+    # on either axis. At 22 we still have seven rows and two-column strips.
+    if min(width, height) < 22:
         return None
     # Stay below the top face and away from the silhouette and floor.
     rgb = frame[top+2*height//5:top+7*height//10, left:left+width].astype(np.float32)
@@ -2230,6 +2255,9 @@ def _video(path, wants):
                 last_raw = raw
             candidates = []
             point = _single_subject(frame, hue, box=wants.get("box", False), candidates=candidates) if track else None
+            if (track and not point and not candidates and wants.get("box")
+                    and ("light_side" in wants or "finish" in wants)):
+                point = _lit_box(frame, _hue_pixels(frame, hue))
             # Measure background and lighting now. A provisional box can
             # only contribute to a passing delivery after the run is confirmed.
             candidate = candidates[0] if candidates and len(candidates) == 1 else None

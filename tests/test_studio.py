@@ -320,6 +320,9 @@ def test_box_light_requires_a_step_in_surface_color():
     assert _box_light_contrast(image, rect) > 12
     assert _box_light_contrast(image[:, ::-1], rect) < -12
     assert _box_light_contrast(image, (0, 0, 20, 20)) is None
+    assert _box_light_contrast(image, (0, 0, 21, 24)) is None
+    assert _box_light_contrast(image, (0, 0, 24, 21)) is None
+    assert _box_light_contrast(image, (0, 0, 22, 22)) > 12
     image[:] = 100
     assert _box_light_contrast(image, rect) == 0
 
@@ -459,6 +462,57 @@ def test_decoded_box_finish(config, tmp_path, action, key):
     checks = verify_output(path, changed, 2, bindings=plan.bindings[::-1])["checks"]
     assert {k for k, v in checks.items() if v["status"] != "pass"} == {key}
     assert checks[key]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("action,side,key", [
+    ("glossy Bright Ember cube moves right", "right", "finish"),
+    ("matte red cube left of a polished blue cube", "right", "finish_1"),
+    ("polished red cube orbits a blue ball once clockwise", "left", "finish_1"),
+])
+def test_small_box_finish_and_light(config, tmp_path, action, side, key):
+    config["output"].update(width=160, height=96)
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = f"A {action}. Light from the {side}. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "small.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    finish = action.split()[0]
+    altered = prompt.replace(finish, "glossy" if finish == "matte" else "matte", 1)
+    checks = verify_output(path, altered, 2, bindings=plan.bindings)["checks"]
+    assert checks[key]["status"] == "fail"
+    assert checks["light_side"]["status"] == "pass"
+    opposite = prompt.replace("from the " + side, "from the " + ("left" if side == "right" else "right"))
+    checks = verify_output(path, opposite, 2, bindings=plan.bindings)["checks"]
+    assert checks["light_side"]["status"] == "fail"
+    assert checks[key]["status"] == "pass"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("action,side", [("blue cube follows a red ball", "left"),
+                                         ("red cube orbits a blue ball once clockwise", "right")])
+def test_small_box_on_cool_floor(config, tmp_path, action, side):
+    config["output"].update(width=160, height=96)
+    prompt = f"A glossy {action}. Cool light from the {side}. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "cool.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    wrong = verify_output(path, prompt.replace("cube", "ball"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["two_subjects"]["status"] == "fail"
+
+
+def test_small_box_rejects_lateral_chroma():
+    from src.analysis.verification import _lit_box
+
+    image = np.zeros((72, 72, 3), dtype=np.int16)
+    image[20:44, 20:44, 2] = 140
+    image[44:52, 20:44, 2] = 55
+    assert _lit_box(image, np.nonzero(image[..., 2])[::-1])[2] == (20, 20, 24, 24)
+    image[44:52, 20:44] = 0
+    image[20:44, 44:52, 2] = 55
+    assert _lit_box(image, np.nonzero(image[..., 2])[::-1]) is None
 
 
 def test_box_finish_requires_faces_and_a_sustained_highlight():
