@@ -676,6 +676,30 @@ def test_two_point_perspective_grid_cannot_replace_a_ball(tmp_path, edit, count)
     assert result["checks"]["ball_hue_shape"]["observed"] == count
 
 
+@pytest.mark.parametrize("texture,depth,lateral,occluded", [
+    ("perspective", -.24, -.25, 41),
+    ("vertical_perspective", -.3, .25, 12),
+    ("vertical_perspective", -.3, -.25, 41),
+])
+def test_perspective_box_with_hidden_side(tmp_path, texture, depth, lateral, occluded):
+    direction = "down" if texture.startswith("vertical") else "right"
+    prompt = f"A blue cube moves {direction}. Fixed camera."
+    for name, edit in [("original", {}), ("missing", {"missing_at": occluded}), ("swap", {"swap_at": occluded})]:
+        path = encode(tmp_path / f"{name}.mp4", texture=texture, perspective=depth, lateral=lateral,
+                      box=True, grid_width=10, **edit)
+        result = verify_output(path, prompt, 2)
+        assert result["status"] == ("fail" if edit else "pass"), result
+        assert result["checks"]["box_hue_shape"]["observed"] == (47 if edit else 48)
+
+
+def test_opposing_edges_require_distinct_positions():
+    from src.analysis.verification import _opposing_edges
+
+    edge = np.repeat([19, 59], 30)
+    assert _opposing_edges(edge, np.tile(np.arange(30), 2), 20, 40, 40)
+    assert not _opposing_edges(edge, np.tile(np.arange(10), 6), 20, 40, 40)
+
+
 def test_perspective_grid_rejects_unsupported_lines():
     from src.analysis.verification import _perspective_mask
 

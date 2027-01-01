@@ -256,7 +256,15 @@ The verifier fits converging stripes along both image axes before trying a paral
 
 We rendered a moving blue disk or square over a matching grid with three stripes in one direction and four in the other. A projective transform placed both vanishing points at finite distances. In 16 initial two-second H.264 clips at 24 fps the previous check found no subjects. The new check passed all 16 and 95 of 96 across both orientations and nominal stripe widths of 6, 8 and 10 pixels. All 96 wrong-shape requests yielded zero detections. Removing or changing the subject for frame 27 or adding another ball failed all 48 altered clips. All 80 one-point fixtures still passed.
 
-One downward square on a 10-pixel grid retained 47 of 48 detections. At frame 41, obscured edges reduced the measured height from 48 to 36 pixels. The adjacent measurements could not confirm a consistent size. Severe occlusion and more general camera orientations remain open.
+One downward square on a 10-pixel grid retained 47 of 48 detections. At frame 41, obscured edges reduced the measured height from 48 to 36 pixels. The adjacent measurements could not confirm a consistent size. The [contour check](#box-contours-behind-perspective-grids) below recovers the shape in this frame.
+
+#### Box contours behind perspective grids
+
+An obscured side can make the visible areas of a box and disk appear similar. In that case the verifier also compares the exposed boundary pixels with both fits. This check applies only to perspective grids where the rectangle already matches at least 95% of the exposed silhouette and beats the disk by at least two percentage points. Two opposite edges must each cover at least 65% of the measured span at distinct positions. At least 90% of visible boundary transitions must lie within one pixel of the corresponding rectangle sides, and at most 60% may lie within 1.5 pixels of the fitted circle.
+
+All 96 two-point clips and 80 one-point clips above passed on retest. All 176 wrong-shape requests produced zero detections. We also tested 64 clips with 10-pixel stripes, including eight from the original two-point set. Previously four of the 32 squares lost one detection each. The contour check recovered all four, and all 64 wrong-shape requests still produced zero detections. On 36 altered clips, removing the subject or replacing its shape for one frame left 47 detections. Adding another ball left zero.
+
+The recovered positions and dimensions still describe the exposed bounds. The check cannot establish the true width of a completely hidden side, and requests for exact size can still fail. Severe occlusion and more general camera orientations remain open.
 
 ### Diagonal grids
 

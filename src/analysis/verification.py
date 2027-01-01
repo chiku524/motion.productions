@@ -1001,6 +1001,12 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
     return None
 
 
+def _opposing_edges(edges, along, start, length, span):
+    """Count distinct exposed positions near each of two opposite sides."""
+    return all(len(np.unique(along[abs(edges-pos) <= 1])) >= .65*span
+               for pos in (start-1, start+length-1))
+
+
 def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
@@ -1036,9 +1042,8 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
         # from the remaining pixels. Still compare against the circle.
         if not (perspective and box):
             return None
-        edges, start, length, span = ((c, top, height, width) if len(a) < 8
-                                      else (b, left, width, height))
-        if any(np.count_nonzero(abs(edges-pos) <= 1) < .65*span for pos in (start-1, start+length-1)):
+        sides = (c, d, top, height, width) if len(a) < 8 else (b, a, left, width, height)
+        if not _opposing_edges(*sides):
             return None
     px, py = np.r_[b+.5, d], np.r_[a, c+.5]
     design = np.column_stack((2*px, 2*py, np.ones_like(px)))
@@ -1054,7 +1059,22 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
     square_fit, disk_fit = score(rect), score(circle)
     fit, other = (square_fit, disk_fit) if box else (disk_fit, square_fit)
     uncertain = fit < other + .08
-    if uncertain and (candidates is None or fit < .95 or fit < other + .02):
+    if uncertain and (fit < .95 or fit < other + .02):
+        return None
+    if uncertain and perspective and box:
+        # A hidden side shortens the exposed bounds. Even a near-perfect
+        # rectangle can then share much of its exposed area with a disk.
+        # Compare both fits against the actual transitions outside stripes.
+        straight = (_opposing_edges(b, a, left, width, height)
+                    or _opposing_edges(c, d, top, height, width))
+        if straight:
+            horizontal = np.minimum(abs(b-(left-1)), abs(b-(left+width-1)))
+            vertical = np.minimum(abs(c-(top-1)), abs(c-(top+height-1)))
+            rect_support = np.mean(np.r_[horizontal, vertical] <= 1)
+            disk_support = np.mean(abs(np.hypot(px-cx, py-cy)-radius) <= 1.5)
+            if rect_support >= .9 and disk_support <= .6:
+                uncertain = False
+    if uncertain and candidates is None:
         return None
     if fit < (.90 if box else .85):
         return None
