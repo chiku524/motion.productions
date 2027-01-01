@@ -438,25 +438,36 @@ def compose(plan, motion_prompt=None):
                     _put(layer, end, actor.x, actor.y)
                 elif relation.startswith("follow"):
                     tail = prompt[other[1]:entries[index+2][0] if index+2 < len(entries) else right]
-                    heading = re.match(r"\s+(?:to (?:the )?)?(left|right)\b", tail, re.I)
+                    heading = re.match(r"\s+(?:to (?:the )?)?(left|right|up|down)\b", tail, re.I)
+                    direction = heading[1].lower() if heading else "right"
+                    vertical = direction in ("up", "down")
                     spacing = _SPACING.search(tail)
-                    gap = float(spacing[1])/100 if spacing else .22
-                    if not .16 <= gap <= .50:
-                        plan.warnings.append("Following centers must be 16% to 50% of frame width apart.")
+                    gap = float(spacing[1])/100 if spacing else (.36 if vertical else .22)
+                    low, high, axis = (32, 48, "height") if vertical else (16, 50, "width")
+                    if not low/100 <= gap <= high/100:
+                        plan.warnings.append(f"Following centers must be {low}% to {high}% of frame {axis} apart.")
                         return False
                     if start and (heading or spacing):
                         plan.warnings.append("Directed following must start in the opening beat.")
                         return False
-                    leftward = bool(heading and heading[1].lower() == "left")
-                    travel = (gap-.74) if leftward else (.74-gap)
+                    sign = -1 if direction in ("left", "up") else 1
+                    travel = sign*((.64 if vertical else .74)-gap)
                     if not start:
-                        actor.x = .88 if leftward else .12
-                        partner.x = actor.x + (-gap if leftward else gap)
-                        actor.y = partner.y
-                        action.update(direction="left" if leftward else "right", separation=gap)
+                        if vertical:
+                            actor.x = partner.x = .5
+                            actor.y = .82 if sign < 0 else .18
+                            partner.y = actor.y + sign*gap
+                        else:
+                            actor.x = .88 if sign < 0 else .12
+                            partner.x = actor.x + sign*gap
+                            actor.y = partner.y
+                        action.update(direction=direction, separation=gap)
                     for obj in (actor, partner):
                         _put(layers[obj.key], start, obj.x, obj.y)
-                        obj.x = min(.9, obj.x + travel)
+                        if vertical:
+                            obj.y += travel
+                        else:
+                            obj.x = min(.9, obj.x + travel)
                         _put(layers[obj.key], end, obj.x, obj.y)
                 else:
                     # Equal masses, restitution 1. Transfer the incoming velocity

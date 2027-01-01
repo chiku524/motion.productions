@@ -231,7 +231,7 @@ Local retries for a 20% red cube and a 16% blue ball with centers 30% apart pass
 
 ### Following probes
 
-When a delivery misses subject visibility, motion, order or spacing for a [following pair](COMPOSITION.md#following-a-subject), the balanced worker retains the colors and shapes in follower-first order. It keeps an explicit heading and center spacing when supplied. A hit requires both subjects throughout the clip and all three following checks. A red ball following a blue cube leftward at 30% spacing and an undirected two-ball request both passed the local 256×144 probe at 24 fps.
+When a delivery misses subject visibility, motion, order or spacing for a [following pair](COMPOSITION.md#following-a-subject), the balanced worker retains the colors and shapes in follower-first order. It keeps an explicit heading and center spacing when supplied. A hit requires both subjects throughout the clip and all three following checks. For upward and downward following it accepts 32% to 48% of frame height and retains the studio engine when used. Local 256×144 probes at 24 fps passed for a red ball following a blue cube leftward at 30% spacing, upward at 36% spacing and an undirected two-ball request.
 
 ### Timed crossing probes
 

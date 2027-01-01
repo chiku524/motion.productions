@@ -653,6 +653,12 @@ The follower must stay behind the leader by more than half the sum of their meas
 
 We decoded 72 two-second 320×192 clips across both renderers, four shape combinations, three spacings (16%, 30% and 50%) and 12, 24 and 60 fps. All passed and all failed after changing the requested spacing to 22%. In a 1280×720 studio render at 24 fps, a Bright Ember ball followed a Deep Ocean Blue cube leftward with measured spacing of 29.89% to 30.15% against a target of 30%. These tests cover a straight horizontal path and two distinguishable subjects.
 
+### Vertical following
+
+For “up” and “down”, the verifier measures displacement, order and spacing along the height of the decoded frame. It compares the signed distance between centers with half the sum of the measured silhouette heights. Horizontal drift across both tracks must stay within 5% of frame width. The same travel, reversal, jump and spacing tolerances apply along the new axis.
+
+All 120 two-second H.264 clips passed at 24 fps. The sweep covered both renderers and directions, five pairings including a same-color ball and cube, default spacing and both limits at 256×144 and 320×192. All 120 reversed directions failed motion verification. In two 1280×720 studio clips, a Bright Ember ball followed a Deep Ocean Blue cube at a requested 40% spacing. Measured gaps ranged from 39.15% to 39.66% upward and 40.36% to 40.91% downward. Both reversed requests failed. These checks measure motion in the image plane and cannot determine physical depth.
+
 ## Depth order during a pass
 
 For a pass behind or in front, require both shapes at the endpoints, the moving subject on opposite sides of the target, and a close approach on each side. At the deepest overlap the foreground subject must be centered near the original target. Its visible area must stay above 65% of its endpoint average throughout the clip. The rear hue must lose over 62% of its area with partial cover on both sides of the minimum. A cut that removes the rear subject abruptly fails this test.

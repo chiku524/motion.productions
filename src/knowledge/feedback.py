@@ -198,6 +198,10 @@ def _group_target(wants, failed, duration, *, studio=False):
             low, high = (.30, .60) if fields["position"] in ("above", "below") else (.20, .70)
         elif wants.get("heading"):
             fields["heading"] = wants["heading"]
+            if fields["heading"] in ("up", "down"):
+                low, high = .32, .48
+                if studio:
+                    fields["studio"] = True
         if "separation" in wants:
             if not low <= wants["separation"] <= high:
                 return None
@@ -803,6 +807,8 @@ def _probe_prompt(fields):
         return prompt + "."
     if kind in ("placement", "following"):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
+        if fields.get("heading") in ("up", "down"):
+            direction = " " + fields["heading"]
         relation = fields.get("position", "follows")
         spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
         finishes = fields.get("finishes", {})

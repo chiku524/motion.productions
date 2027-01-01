@@ -524,6 +524,7 @@ def compile_scene_plan(
             mixed = (len(layers) == 2 and {layer["kind"] for layer in layers} == {"circle", "rect"}
                      and len(actions) == 1 and actions[0]["start"] == 0 and actions[0]["end"] == duration
                      and actions[0]["verb"] in ("left of", "right of", "follow", "follows")
+                     and actions[0].get("direction") not in ("up", "down")
                      and set(dimensions) == {"width", "diameter"} and len(sizes) == 2)
             measure = sizes[0][1].lower()
             shape, label = ("circle", "ball") if measure == "diameter" else ("rect", "box")

@@ -375,7 +375,7 @@ def _requirements(prompt, bindings):
     surface = r"matte|glossy|polished"
     first_surface = rf"(?:(?P<finish1>{surface}) )?{first}"
     second_surface = rf"{article}(?:(?P<finish2>{surface}) )?{subject}"
-    following = take(rf"{first_surface} follows {second_surface}(?: (?:to (?:the )?)?(?P<heading>left|right))?"
+    following = take(rf"{first_surface} follows {second_surface}(?: (?:to (?:the )?)?(?P<heading>left|right|up|down))?"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
     placement = take(rf"{first_surface} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second_surface}"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
@@ -492,7 +492,7 @@ def _requirements(prompt, bindings):
     if color:
         wants["rgb"] = list(terms[color[0]])
     mixed = ((wants.get("position") in ("left of", "right of") or "following" in wants)
-             and sum(wants["pair_boxes"]) == 1)
+             and wants.get("heading") not in ("up", "down") and sum(wants["pair_boxes"]) == 1)
     if wants.get("box") or mixed:
         width = take(r"width (?:of )?(\d+(?:\.\d+)?)\s*% of (?:the )?frame width")
         if width:
@@ -2127,7 +2127,8 @@ def _video(path, wants):
                     # Preserve the other track if one subject is obscured.
                     paired.append((pair, None))
                 elif (wants.get("placement") or wants.get("following")) and all(pair):
-                    paired.append((pair, frame.shape[1::-1] if wants.get("placement") else frame.shape[1]))
+                    extent = frame.shape[0] if wants.get("heading") in ("up", "down") else frame.shape[1]
+                    paired.append((pair, frame.shape[1::-1] if wants.get("placement") else extent))
                     if "shadow_softness" in measurements:
                         measurements["shadow_softness"].append([
                             _shadow_width(frame, bounds, wants["light_side"], angular=angular,
@@ -2219,22 +2220,22 @@ def _placement(paired, frames, wants, check):
 
 
 def _following(paired, frames, wants, check):
-    """Measure shared horizontal travel, actor order and spacing in every decoded frame."""
+    """Measure shared axial travel, actor order and spacing in every decoded frame."""
     check("two_subjects", len(paired) == frames, len(paired), frames)
     if len(paired) != frames or frames < 6:
         check("follow_motion", None)
         return
     centers = np.array([[point[:2] for point in pair] for pair, _ in paired])
-    x, y = centers[:, :, 0], centers[:, :, 1]
+    x = centers[:, :, 0]
     heading = wants["heading"] or ("left" if x[-1, 1] < x[0, 1] else "right")
-    if heading == "left":
-        x = -x
-    progress = x - x[0]
+    axis, sign = _TRAVEL[heading]
+    along = sign*centers[:, :, axis]
+    progress = along - along[0]
     moving = all(track[-1] >= .1 and _travel_limits(track, frames-1, {})[0] for track in progress.T)
-    level = np.ptp(y) <= .05
+    level = np.ptp(centers[:, :, 1-axis]) <= .05
     check("follow_motion", moving and level, np.round(progress[-1], 4).tolist(), heading)
-    gap = x[:, 1]-x[:, 0]
-    radii = np.array([sum(point[2][2] for point in pair)/(2*width) for pair, width in paired])
+    gap = along[:, 1]-along[:, 0]
+    radii = np.array([sum(point[2][2+axis] for point in pair)/(2*extent) for pair, extent in paired])
     check("follow_order", np.all(gap > radii), round(float(gap.min()), 4), "follower trails without overlap")
     requested = wants.get("separation")
     stable = np.ptp(gap) <= .035

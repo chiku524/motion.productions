@@ -173,7 +173,11 @@ Use “above” or “below” for vertical placement and “left of” or “ri
 
 > A Bright Ember ball follows a Deep Ocean Blue cube to the left with centers 30% apart. Fixed camera.
 
-Use two distinct color bindings or try red and blue. The first subject trails the second on a horizontal line. Direction defaults to right and center spacing defaults to 22% of frame width. Set spacing between 16% and 50% in the opening action. Both subjects travel the same distance, which decreases as the requested spacing grows to keep them in frame. The spacing is measured between centers, including the widths of the two half-shapes. Both renderers support balls and boxes. [Decoded checks](OUTPUT_VERIFICATION.md#following-order-and-spacing) measure the visible motion. Following a curved path or changing the spacing mid-shot remains outside this instruction.
+Use two distinct color bindings or try red and blue. The first subject trails the second. For horizontal travel, direction defaults to right and center spacing defaults to 22% of frame width. Set spacing between 16% and 50% in the opening action. Both subjects travel the same distance, which decreases as the requested spacing grows to keep them in frame. The spacing is measured between centers, including the widths of the two half-shapes. Both renderers support balls and boxes. [Decoded checks](OUTPUT_VERIFICATION.md#following-order-and-spacing) measure the visible motion. Following a curved path or changing the spacing mid-shot remains outside this instruction.
+
+> A Bright Ember ball follows a Deep Ocean Blue cube up with centers 40% apart. Fixed camera.
+
+Use “up” or “down” after the leader to follow vertically. The pair travels along the horizontal center of the frame. Spacing defaults to 36% of frame height and accepts 32% to 48%. The outermost centers reach 18% and 82% of frame height. The larger minimum gap leaves room for a pair of studio cubes in a 16:9 frame. Very wide aspect ratios can still cause overlap. Explicit width and diameter controls for following pairs apply only to horizontal travel.
 
 ## Timed crossings
 

@@ -199,10 +199,11 @@ def test_invalid_crossing_times(config, time):
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
-@pytest.mark.parametrize("direction,gap", [("left", 30), ("right", 16)])
+@pytest.mark.parametrize("direction,gap", [("left", 30), ("right", 16), ("up", 32), ("down", 48)])
 def test_following_roles_and_gap(config, tmp_path, engine, direction, gap):
     config["render"].update(engine=engine, upgrade_resolution=False)
-    prompt = f"A red ball follows a blue cube to the {direction} with centers {gap}% apart. Fixed camera."
+    heading = direction if direction in ("up", "down") else f"to the {direction}"
+    prompt = f"A red ball follows a blue cube {heading} with centers {gap}% apart. Fixed camera."
     gen = ProceduralVideoGenerator(config=config)
     plan = gen.prepare(prompt, 2, seed=42)
     assert plan.spec.instance["actions"][0]["separation"] == gap/100
@@ -210,11 +211,11 @@ def test_following_roles_and_gap(config, tmp_path, engine, direction, gap):
     report = gen.last_verification
     assert report["status"] == "pass", report
     assert report["checks"]["follow_motion"]["expected"] == direction
-    position = "right of" if direction == "left" else "left of"
+    position = {"left": "right of", "right": "left of", "up": "below", "down": "above"}[direction]
     static = verify_output(path, f"A red ball {position} a blue cube.", 2)
     assert static["checks"]["relative_position"]["status"] == "pass"
     assert static["checks"]["position_hold"]["status"] == "fail"
-    opposite = "left" if direction == "right" else "right"
+    opposite = {"left": "right", "right": "left", "up": "down", "down": "up"}[direction]
     for edit, key in [
         (prompt.replace(direction, opposite), "follow_motion"),
         (prompt.replace(f"{gap}%", "22%"), "follow_spacing"),
@@ -227,6 +228,22 @@ def test_following_roles_and_gap(config, tmp_path, engine, direction, gap):
 def test_following_spacing_bounds(config, gap):
     prompt = f"A blue cube follows a red ball with centres {gap}% apart."
     assert any("centers" in w for w in compile_scene_plan(prompt, 2, config=config).warnings)
+
+
+@pytest.mark.parametrize("gap", [31, 49])
+def test_vertical_following_spacing_bounds(config, gap):
+    prompt = f"A blue cube follows a red ball down with centres {gap}% apart."
+    assert any("frame height" in w for w in compile_scene_plan(prompt, 2, config=config).warnings)
+
+
+def test_vertical_following_does_not_apply_horizontal_size_track(config):
+    prompt = "A blue cube follows a red ball up. Diameter 16% of frame width. Width 16% of frame width."
+    plan = compile_scene_plan(prompt, 2, config=config)
+    assert plan.warnings and not any(b["domain"] == "geometry" for b in plan.bindings)
+    assert plan.spec.instance["actions"][0]["separation"] == .36
+    for layer in plan.spec.scene_layers:
+        first, last = layer["keyframes"][0], layer["keyframes"][-1]
+        assert first["x"] == last["x"] == .5 and first["y"] > last["y"]
 
 
 def test_following_rejects_midpoint_jump_and_spacing_drift():
