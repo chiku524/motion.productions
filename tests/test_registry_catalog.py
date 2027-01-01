@@ -658,6 +658,55 @@ def test_mono_layers_require_both_bands_in_same_frames(config, tmp_path, fps):
             assert checks["sound_layer_2" if key.endswith("1") else "sound_layer_1"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps,flat,reverse", [(24, 2, False), (30, 3, True), (60, 3, False)])
+def test_broadband_mono_requires_noise_floor_and_both_carriers(config, tmp_path, fps, flat, reverse):
+    from src.analysis.verification import verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [dict(TONES[0], key="s2.07-3-0-1-1"), dict(TONES[1], key=f"s2.08-5-{flat}-1-2")]
+    prompt = ("Mono mix: sound named High Bell, plus sound named Low Reed." if reverse else MONO)
+    prompt += " A solid red frame."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "mix.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for name, effect, layer in [("tone", "highpass=f=1400:p=2", 1), ("carrier", "lowpass=f=1000:p=2", 2),
+                                ("floor", "lowpass=f=5000:p=2,lowpass=f=5000:p=2", 2)]:
+        changed = tmp_path / f"{name}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, prompt, 2, bindings=shot.bindings)["checks"]
+        assert checks[f"sound_layer_{3-layer if reverse else layer}"]["status"] == "fail", checks
+        assert checks["sound_mix"]["status"] == "fail"
+
+
+def test_broadband_mono_needs_separation_and_short_frames(config):
+    from src.analysis.verification import _mono_layers, _requirements
+
+    config.pop("api_base")
+    config["registry_mappings"] = [TONES[0], dict(TONES[1], key="s2.08-5-2-1-2")]
+    shot = plan.compile_scene_plan(MONO, 2, config=config, seed=42)
+    cells = _requirements(MONO, shot.bindings)[0]["mono_mix"]
+    checks = {}
+
+    def record(key, status, observed, expected):
+        checks[key] = status
+
+    _mono_layers(None, None, 20, 40, cells, record, channels=1)
+    assert checks == {"mono_channels": True, "sound_mix": None}
+    for key in ("s2.08-5-3-1-2", "s2.08-4-0-1-1"):
+        config["registry_mappings"][0] = dict(TONES[0], key=key)
+        rejected = plan.compile_scene_plan(MONO, 2, config=config, seed=42)
+        assert not any(b["domain"] == "sound" for b in rejected.bindings)
+        assert any("Mono mix" in warning for warning in rejected.warnings)
+
+
 @pytest.mark.parametrize("key", ["s2.07-2-0-1-0", "s2.06-5-1-1-2", "s2.06-5-0-1-0"])
 def test_mono_mix_rejects_indistinct_noisy_and_incompatible_cells(config, key):
     config.pop("api_base")

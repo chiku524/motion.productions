@@ -14,9 +14,11 @@ import imageio_ffmpeg
 import numpy as np
 
 from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
-from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame
+from ..audio.features import CELL_SAMPLE_RATE, FFT_MAX, has_cell_signal, measure_audio_frame
 from ..audio.timing import inspect_audio
-from ..knowledge.keyspace import SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, sound_v2_bins
+from ..knowledge.keyspace import (
+    SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_pair, sound_v2_bins,
+)
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
 from .starfield import persistent_stars, star_centers
@@ -193,7 +195,8 @@ def _requirements(prompt, bindings):
             valid = (len(cues) in (2, 3)
                      and all(re.fullmatch(r"\s*,\s*plus\s+", text[a.end():b.start()])
                              for a, b in zip(cues, cues[1:]))
-                     and all(c["flat"] == 0 and c["amp"] > 0 and 2 <= c["band"] <= 6 for c in cells)
+                     and (broadband_pair(cells) or all(c["flat"] == 0 and c["amp"] > 0
+                                                       and 2 <= c["band"] <= 6 for c in cells))
                      and len({(c["band"], c["zcr"]) for c in cells}) == len(cells))
         elif isolated:
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
@@ -2552,7 +2555,7 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
 
 
 def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
-    """Check distinct tonal intervals in the actual mono delivery."""
+    """Check separated carriers and any requested noise floor in the mono delivery."""
     try:
         if channels is None:
             channels = inspect_audio(path, MAX_SECONDS + 1).channels
@@ -2561,6 +2564,10 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         return
     check("mono_channels", channels == 1, channels, 1)
     if channels != 1:
+        return
+    noisy = broadband_pair(cells)
+    if noisy and RATE / fps > FFT_MAX:
+        check("sound_mix", None, fps, "broadband mono requires one video frame within the acoustic FFT window")
         return
     intervals = list(_tone_intervals(cells))
     if any((high - low) * min(2, frames) < 6 * fps for low, high in intervals):
@@ -2622,9 +2629,20 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
             # A bandpass alone would artificially suppress flatness.
             if not _tonal(band_power):
                 continue
+            if noisy and cell["flat"]:
+                # Retain the broadband floor when measuring the noisy layer.
+                # Only the low tone's interval is unavailable in a mono sum.
+                tone_low, tone_high = intervals[1-j]
+                selected = (frequencies < tone_low) | (frequencies >= tone_high)
             isolated = np.where(selected, spectrum, 0)
             recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
             m = measure_audio_frame(recovered, RATE)
+            if noisy and cell["flat"]:
+                # Exclude the masked octave from both means. Artificial
+                # zeros in a band stop would collapse the geometric mean.
+                magnitudes = np.abs(spectrum[selected])
+                m["spectral_flatness"] = float(np.exp(np.log(magnitudes + 1e-12).mean())
+                                               / (magnitudes.mean() + 1e-12))
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
     explained = coverage >= .9
@@ -2644,7 +2662,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         start, hits, size = _weakest_window(mask, fps, frames)
         check(key, hits / size > .5, {"startFrame": start, "matches": hits, "frames": size,
                                      "tonalityFrames": span},
-              ("isolated tones and >= 90% energy coverage" if key == "sound_mix" else "tonal band matches")
+              ("isolated tones and >= 90% energy coverage" if key == "sound_mix" else "layer matches")
               + " in > 50% of every window")
 
 

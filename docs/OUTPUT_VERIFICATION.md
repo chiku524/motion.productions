@@ -699,6 +699,12 @@ The example tones matched together in all 48 frames of a 720p studio render at 2
 
 The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
 
+### Broadband mono pairs
+
+For a [low tone plus a higher broadband sound](COMPOSITION.md#a-tone-and-a-broadband-sound-in-mono), the verifier measures both carriers in their requested octaves. It removes the low octave before recovering the higher layer so that frequencies outside both octaves still contribute to its noise floor. Spectral flatness uses the geometric and arithmetic means of the retained magnitudes. Including artificial zeros from the removed octave underreported flatness and left only 8 of 48 initial clips passing in a sweep that also included 12 and 20 fps. The standard requirements for peak isolation, energy coverage and simultaneous five-bin matches still apply. A video frame longer than 2,048 samples at 44.1 kHz exceeds the analysis window and yields an unsupported mix.
+
+All 288 local two-second H.264/AAC renders passed at 160×96. They combined low band/crossing pairs 2/0 and 3/1 at amplitude bin 7 with high pairs 4/1, 4/2, 5/2 and 6/3 at flatness 2 and 3. The sweep used attack bin 1, high amplitude/seed pairs 8/8, 6/16 and 7/42 and 22, 24, 30, 48, 50 and 60 fps. All 48 mismatched flatness requests failed, including 16 clean pairs checked as noisy. Filtering out the low tone, upper carrier or high-frequency floor in separate AAC edits failed the targeted layer and joint check in nine tests. These checks cannot recover the portion of the broadband sound inside the low octave or distinguish multiple independent noise sources.
+
 ### Mono mixes at 12 to 21 fps
 
 At 44.1 kHz these rates put more than 2,048 samples in each video frame. The verifier isolates each interval over the whole frame, but the registry extractor measures spectral flatness, attack and crossing rate over the first 2,048 samples. A whole number of cycles in the frame can leave a fractional cycle in that shorter window.

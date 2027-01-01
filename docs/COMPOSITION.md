@@ -89,7 +89,15 @@ This example adds Copper Pipe (`s2.08-4-0-1-1`) and Silver Whistle (`s2.07-6-0-1
 
 Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Each combination of band and zero-crossing rate bin must be unique. Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
 
-The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. [Decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification) checks each layer, their simultaneous presence and energy outside the requested intervals. For narrow intervals, check the [frame-rate limits](OUTPUT_VERIFICATION.md#narrow-intervals-at-higher-frame-rates). This syntax does not support timed changes or broadband sounds.
+The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. [Decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification) checks each layer, their simultaneous presence and energy outside the requested intervals. For narrow intervals, check the [frame-rate limits](OUTPUT_VERIFICATION.md#narrow-intervals-at-higher-frame-rates). This syntax does not support timed changes.
+
+## A tone and a broadband sound in mono
+
+> Mono mix: sound named Low Reed, plus sound named Wind Chime. A solid red frame.
+
+For this example map Low Reed to `s2.07-3-0-1-1` and Wind Chime to `s2.08-5-3-1-2`. Either order works. Choose one tonal cell in band 2 or 3 and one broadband cell in band 4, 5 or 6 with flatness bin 2 or 3. Both need nonzero amplitude and compatible crossing rates. The noisy layer needs at least 80 Hz of usable carrier range. The renderer averages the low tone and the seeded broadband waveform at equal gain and requests 192 kbps mono AAC.
+
+Use 22–60 fps for [independent broadband verification](OUTPUT_VERIFICATION.md#broadband-mono-pairs). Below 22 integer fps the renderer can produce the mix but the verifier reports it as unsupported. Two noisy layers, flatness bin 1 and noisy trios remain unsupported.
 
 ## Paired travel with a moving camera
 

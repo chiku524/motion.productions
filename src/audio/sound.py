@@ -220,8 +220,9 @@ def mix_audio_to_video(
                     and any(isinstance(s, dict) and s.get("space") == "sound.L1" for s in pure_sounds or []))
     # AAC's default mono bitrate can remove the broadband floor even at
     # low frame rates, moving a named sound into a different flatness bin.
-    broadband = registry_bed and any(isinstance(s, dict) and (s.get("bins") or {}).get("flat")
-                                     for s in pure_sounds)
+    broadband = (registry_bed or (not audio_path and sound_pairing == "mono_mix")) and any(
+        isinstance(s, dict) and (s.get("bins") or {}).get("flat") for s in pure_sounds or []
+    )
     if broadband or (fps > 30 and (sound_pairing == "isolated" or registry_bed)):
         aac_options = ["-b:a", "320k" if audio.channels == 2 else "192k"]
         # With rapid channel changes the fast AAC quantizer preserves
@@ -645,7 +646,8 @@ def generate_audio_from_pure_sounds(
     if pairing_kind == "mono_mix" and len(entries) in (2, 3):
         import numpy as np
         from .v2_synth import synth_v2_cells
-        layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0, periodic=True,
+        layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,
+                                 periodic=not (entry.get("bins") or {}).get("flat"),
                                  sample_rate=sample_rate, fps=fps)[0] for entry in entries]
         # Average in floating point before quantizing once to avoid clipping
         # and preserve equal gain regardless of registry order.
