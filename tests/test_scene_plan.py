@@ -80,6 +80,28 @@ def test_counted_bounce_contacts(config, word, count):
     assert all(a["strength"] > b["strength"] for a, b in zip(events, events[1:]))
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("count", ["", " three times"])
+def test_studio_bounce_impact_words_are_not_actors(config, tmp_path, count):
+    config["render"].update(engine="photoreal", upgrade_resolution=False)
+    prompt = (f"A glossy red ball bounces{count} with progressively quieter impact sounds. "
+              "Warm light from the right. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.spec.instance.get("studio") and len(plan.spec.scene_layers) == 1
+    motion, = [b for b in plan.bindings if b.get("key") == "bounce" and b["domain"] == "motion"]
+    if count:
+        assert motion["count"] == 3
+    else:
+        assert motion["defaultCount"] == 2 and "count" not in motion
+    generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "bounce.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    assert result["bounceRequest"]["count"] == (3 if count else None)
+    assert len(result["contactFrames"]) == len(result["onsetSeconds"]) == (3 if count else 2)
+    assert result["checks"]["decreasing_energy"]["status"] == "pass"
+
+
 @pytest.mark.parametrize("travel,sign", [("left to right", 1), ("right to left", -1)])
 def test_decoded_direction_and_contacts(tmp_path, config, travel, sign):
     gen = ProceduralVideoGenerator(config=config)

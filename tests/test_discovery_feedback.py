@@ -937,6 +937,47 @@ def test_language_privacy_and_semantic_probe():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("silent", [False, True])
+def test_studio_bounce_probe_requires_exact_motion_and_sound(monkeypatch, silent):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A glossy Private Ember ball bounces twice to the left"
+    prompt += ". No sound." if silent else " with progressively quieter impact sounds."
+    prompt += " Warm light from the right. Fixed camera."
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+    plan = compile_scene_plan(prompt, 2, config=cfg, seed=8)
+    for reason in ("bounces", "light_side", "finish", "silence" if silent else "impact_sync"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": 30, "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields == dict(count=2, direction="left", colors=["#f03012"], studio=True, fps=30,
+                          light_side="right", light_cast="warm", finish="glossy", silence=silent,
+                          impact=not silent, quieter=not silent)
+    original = feedback._probe_hit
+
+    def check_bounce(fields, result):
+        for key, value in dict(direction="right", count=3, impact=silent, quieter=silent, silence=not silent,
+                               fps=24, colors=["blue"], finish="matte", light_side="left").items():
+            assert not original({**fields, key: value}, result)
+        audio = ["silence"] if silent else ["impact_sync", "audible_impacts", "decreasing_energy"]
+        for key in ["bounces", "direction", "ball_hue_shape", "fixed_background", "finish", *audio]:
+            assert not original(fields, dict(result, checks={k: c for k, c in result["checks"].items() if k != key}))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_bounce)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+def test_legacy_bounce_requires_evidence():
+    fields = dict(count=2, direction="right", impact=False, quieter=False)
+    assert feedback._probe_prompt(fields) == "A red ball bounces twice to the right. Fixed camera."
+    assert not feedback._probe_hit(fields, {"status": "pass", "checks": {}})
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A blue ball bounces twice to the right.", "direction")

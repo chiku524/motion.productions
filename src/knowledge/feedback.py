@@ -465,7 +465,6 @@ def _targets(prompt, plan, report):
         yield "balanced", json.dumps({"weather": weather, "colors": colors}, sort_keys=True)
         if weather_miss:
             yield "semantic", json.dumps(["setting", weather])
-    temporal = {"direction", "bounces", "audible_impacts", "impact_sync", "decreasing_energy"}
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
     size = "box_width" if wants.get("box") else "diameter"
@@ -478,7 +477,22 @@ def _targets(prompt, plan, report):
                       and not {"pan", "bounce", "path"}.intersection(wants)
                       and failed.intersection({shape, "direction"} | set(surface)))
     single_path = "path" in wants and "rgb" in wants and not wants.get("pan")
-    if single_path:
+    if "bounce" in wants:
+        impact = bool(wants.get("impacts") or wants.get("quieter"))
+        silence = bool(wants.get("silence"))
+        bounce_checks = {"ball_hue_shape", "direction", "bounces", "fixed_background",
+                         "audible_impacts", "impact_sync", "decreasing_energy", "silence"}
+        if (fps and wants.get("ball") and "rgb" in wants and not (impact and silence)
+                and wants.get("direction") in (None, "left", "right")
+                and not {"pan", "path"}.intersection(wants) and (studio or not surface)
+                and failed.intersection(bounce_checks | set(surface))):
+            fields = {"colors": [_probe_color(wants["rgb"])], "count": wants["bounce"],
+                      "direction": wants.get("direction"), "fps": fps, "impact": impact,
+                      "quieter": bool(wants.get("quieter")), "silence": silence}
+            if studio:
+                fields.update(surface, studio=True)
+            yield "balanced", json.dumps(fields, sort_keys=True)
+    elif single_path:
         if failed.intersection({"waypoints", shape, size} | set(surface)):
             fields = _probe_route(wants, plan.duration, 0., plan.duration)
             if fields:
@@ -519,13 +533,6 @@ def _targets(prompt, plan, report):
         yield "balanced", json.dumps({
             "travel": wants["direction"], "colors": [_probe_color(wants["rgb"])],
             "box": bool(wants.get("box")),
-        }, sort_keys=True)
-    elif failed & temporal and wants.get("ball") and not wants.get("pan"):
-        # Only constrained fields are stored; no raw brief, user identifiers or media.
-        yield "balanced", json.dumps({
-            "direction": wants.get("direction", "right"), "count": wants.get("bounce") or 2,
-            "impact": bool(wants.get("impacts") or wants.get("quieter")),
-            "quieter": bool(wants.get("quieter")),
         }, sort_keys=True)
     if "unmeasured_prompt" in checks or any("ambiguous" in w.lower() for w in plan.warnings):
         yield "interpret", _fingerprint(prompt)
@@ -788,11 +795,22 @@ def _probe_prompt(fields):
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
     measure = "box_width" if fields.get("box") else "diameter"
-    if measure in fields or _SURFACE_CHECKS.intersection(fields):
+    if "count" in fields or measure in fields or _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
         softness = fields["shadow_softness"] + " " if "shadow_softness" in fields else ""
         light = f" {cast}{softness}light from the {fields['light_side']}." if "light_side" in fields else ""
+        if "count" in fields:
+            # Older desktop queues used a red ball for every bounce.
+            color = fields.get("colors", ["red"])[0]
+            count = {None: "", 1: " once", 2: " twice", 3: " three times"}[fields["count"]]
+            prompt = f"A {finish}{color} ball bounces{count}"
+            if fields["direction"]:
+                prompt += f" to the {fields['direction']}"
+            if fields["impact"]:
+                prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
+            silent = " No sound." if fields.get("silence") else ""
+            return f"{prompt}.{light} Fixed camera.{silent}"
         shape = "cube" if fields.get("box") else "ball"
         move = f" moves {fields['travel']}" if "travel" in fields else ""
         if "path" in fields:
@@ -820,13 +838,6 @@ def _probe_prompt(fields):
         subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
         return subject + fields["weather"] + "."
     kind = fields.get("group")
-    if kind is None:
-        # Existing desktop queues store single-ball targets without a group.
-        counts = {1: "once", 2: "twice", 3: "three times"}
-        prompt = f"A red ball bounces {counts[fields['count']]} to the {fields['direction']}"
-        if fields["impact"]:
-            prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
-        return prompt
     colors = fields["colors"]
     shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
     if kind == "face_pass":
@@ -915,6 +926,32 @@ def _probe_prompt(fields):
     raise ValueError("Unknown group probe")
 
 
+def _bounce_hit(fields, result, controls):
+    """Require the same bounce and audio brief plus measured playback evidence."""
+    request = result.get("bounceRequest") or {}
+    if not request.get("rgb") or [_probe_color(request["rgb"])] != fields.get("colors", ["red"]):
+        return False
+    if any(request.get(k) != fields.get(k, False) for k in ("count", "direction", "impact", "quieter", "silence")):
+        return False
+    appearance = result.get("appearanceRequest") or {}
+    if appearance.get("controls", {}) != controls:
+        return False
+    fps = fields.get("fps", 24)
+    if result.get("fps") != fps or result.get("frames") != 2*fps:
+        return False
+    checks = result.get("checks", {})
+    required = {"video_frames", "audio_duration", "fixed_background", "ball_hue_shape", "bounces"} | controls.keys()
+    if fields.get("direction"):
+        required.add("direction")
+    if fields.get("impact"):
+        required.update(("audible_impacts", "impact_sync"))
+    if fields.get("quieter"):
+        required.add("decreasing_energy")
+    if fields.get("silence"):
+        required.add("silence")
+    return all(checks.get(key, {}).get("status") == "pass" for key in required)
+
+
 def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
@@ -999,6 +1036,8 @@ def _probe_hit(fields, result):
         return False
     surface = _SURFACE_CHECKS.intersection(fields)
     controls = {**{k: fields[k] for k in surface}, **fields.get("lighting", {}), **fields.get("finishes", {})}
+    if "count" in fields:
+        return _bounce_hit(fields, result, controls)
     if controls:
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
@@ -1042,7 +1081,7 @@ def _probe_hit(fields, result):
         return all(checks.get(name, {}).get("status") == "pass" for name in required)
     kind = fields.get("group")
     if kind is None:
-        return True
+        return False
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
     if kind in ("tracks", "paths", "following", "orbit") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}

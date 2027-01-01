@@ -2,6 +2,14 @@
 
 The production Python planner builds a shared timeline for two to six individually colored balls, circles, spheres, boxes, cubes, squares or blocks. Name each color immediately before its subject. A registry color ID and shape identify an unnamed actor across clauses. An unqualified later action can continue the most recent actor. The planner warns about ambiguous duplicates and unsupported timing.
 
+## Ball bounces and impact sound
+
+Try “A glossy red ball bounces twice to the left with progressively quieter impact sounds. Warm light from the right. Fixed camera.”
+
+For one ball, request one to three contacts with “once”, “twice” or “three times”. The planner assigns each sound to a contact and reduces the strength on successive rebounds. Use “No sound” for silent motion. The visual parser treats the impact words as an audio cue so they no longer add foreground shapes that force a fallback from the studio.
+
+For “A blue ball bounces.” the planner uses two contacts by default. The motion binding calls this `defaultCount`. A plain horizontal bounce without a count or explicit impacts keeps its original trajectory. The [output check](OUTPUT_VERIFICATION.md#bounce-requests) requires at least one visible rebound when the brief leaves the count open.
+
 ## Timed solid color edits
 
 Use a two-second clip for these examples.

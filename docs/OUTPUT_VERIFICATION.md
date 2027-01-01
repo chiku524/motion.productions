@@ -122,6 +122,12 @@ In six independently encoded two-second 256×144 clips at 24 fps, an upward-movi
 
 Short pauses and small jumps within the limits can pass. These checks do not establish exact speed, constrain motion on the other axis or establish identity through an occlusion. Use a timed path to specify intermediate positions.
 
+## Bounce requests
+
+For a colored bouncing ball, `bounceRequest` records the resolved RGB triple, any requested count and direction, and the impact, decreasing volume and silence controls. An omitted count or direction is null. The verifier measures vertical excursions of at least 4% of frame height followed by a rebound of at least 4%. It records contact frames independently of the planner. When impacts are requested it compares audio onsets to those contacts within one video frame. Decreasing energy needs at least two events. The contact check cannot establish the physics of the flight between contacts.
+
+We tested 48 two-second 256×144 clips using a registry color of RGB (240, 48, 18), one to three contacts, left and right travel and 12, 24, 30 and 60 fps. Half used the procedural engine and half used the studio with a glossy sphere under warm light from the right. All passed with impact sounds, including decreasing energy for the two- and three-contact clips. Rescoring the same files with a different count failed all 48 count checks. Reversing the request failed all 48 direction checks. All 16 additional silent clips passed at 24 fps with the count omitted or set to one, two or three, with and without rightward travel.
+
 ## Directed landscape pans
 
 Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.

@@ -125,6 +125,12 @@ _FIXED = re.compile(
     r"|(?:fixed|locked|static|stationary) camera|no camera movement)\b", re.I,
 )
 _BOUNCES = re.compile(r"\bbounc(?:e|es|ing)\s+(once|twice|(?:one|two|three|[123]) times?)\b", re.I)
+_BOUNCE_AUDIO = re.compile(
+    r"\bwith (?:an? )?(?:(?:progressively|gradually|successively) )?(?:quieter )?"
+    r"(?:synchroni[sz]ed )?(?:impact|bounce|thump) sounds?\b", re.I)
+_BARE_BOUNCE = re.compile(
+    rf"\b(?:ball|sphere|circle)\s+(bounces?)(?=\s*(?:[.,!?]|$|(?:to the (?:left|right)\s+)?{_BOUNCE_AUDIO.pattern}))",
+    re.I)
 _TRAVEL = re.compile(r"\b(?:from )?(?:left to right|right to left)\b", re.I)
 
 
@@ -217,8 +223,9 @@ def _fit_horizontal_follow(layers, action, duration, margin):
 
 def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     """Sample gravity arcs at a fixed timeline and share contact times with audio."""
-    count = {"once": 1, "one": 1, "twice": 2, "two": 2, "three": 3,
-             "1": 1, "2": 2, "3": 3}[match[1].lower().split()[0]]
+    implicit = match.re is _BARE_BOUNCE
+    count = 2 if implicit else {"once": 1, "one": 1, "twice": 2, "two": 2, "three": 3,
+                                "1": 1, "2": 2, "3": 3}[match[1].lower().split()[0]]
     balls = [layer for layer in plan.spec.scene_layers or [] if layer.get("kind") == "circle"]
     if len(balls) != 1:
         plan.warnings.append("A counted bounce needs one identifiable ball.")
@@ -248,8 +255,9 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
         # Keep unrelated transient beds out of the measured impact timeline.
         plan.spec.audio_presence = plan.instruction.audio_presence = "events"
     plan.spec.sfx_events = [e for e in plan.spec.sfx_events or [] if e.get("kind") != "bounce"] + hits
-    plan.bindings.append({"domain": "motion", "key": "bounce", "count": count, "target": ball["id"],
-                          "source": "instruction", "span": list(match.span()), "locked": True})
+    plan.bindings.append({"domain": "motion", "key": "bounce", "target": ball["id"],
+                          **({"defaultCount": count} if implicit else {"count": count}),
+                          "source": "instruction", "span": list(match.span(1 if implicit else 0)), "locked": True})
 
 
 def _direct_audio(plan: ScenePlan) -> None:
@@ -429,6 +437,11 @@ def compile_scene_plan(
         if len(clauses) > 1 and re.fullmatch(r"(?:a |an )?solid .+? frame", clauses[0], re.I):
             edit = [_COLOR_EDIT.fullmatch(f"{clauses[0]}. {step}") for step in clauses[1:8]]
             visual = motion_prompt = clauses[0] + "."
+        # Plural impact cues and volume modifiers can otherwise become
+        # extra foreground objects. Keep the singular audio cue for SFX.
+        bounce = _BOUNCES.search(visual) or _BARE_BOUNCE.search(visual)
+        if bounce:
+            visual = visual[:bounce.end()] + _BOUNCE_AUDIO.sub("with an impact sound", visual[bounce.end():])
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
             from ..photoreal.studio import geometry_prompt
@@ -556,7 +569,7 @@ def compile_scene_plan(
             plan.bindings.append({"domain": "motion", "key": travel[0].lower().split()[-1],
                                   "source": "instruction", "locked": True, "span": list(travel.span())})
         plan.warnings.extend(spec.instance.get("binding_warnings", []))
-        bounce = _BOUNCES.search(prompt)
+        bounce = _BOUNCES.search(prompt) or _BARE_BOUNCE.search(prompt)
         if bounce and not group:
             _counted_bounces(plan, bounce)
         if sizes:

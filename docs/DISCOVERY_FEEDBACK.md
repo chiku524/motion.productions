@@ -277,11 +277,17 @@ Previously an unsized subject could lose its movement during a lighting retry. S
 
 We simulated simultaneous failures for waypoints, finish, tint and light direction on four-second studio briefs. Each retry compressed the 1.5-second arrival to frame 18. All 48 two-second clips passed after decoding at 256×144 and 24 fps with seed 8. We combined spheres and boxes, straight segments and curves, three finishes, warm light from either side and default size or a requested 14% size. The queue stored the private color as RGB (240, 48, 18). All 288 altered targets were rejected after reversing the points, shifting the arrival by one frame, switching interpolation, changing the color, changing the finish or reversing the light.
 
-For single subjects and pairs with lighting or finish requests, a hit requires 48 decoded frames at 24 fps and an [appearance request](OUTPUT_VERIFICATION.md#reading-a-result) matching the queued controls, shapes and colors in order. A moving single subject must also pass the direction check for the queued direction. The worker stores private color aliases as RGB values and does not retain the original brief.
+Except for [bounce probes](#bounce-probes), a lighting or finish hit requires 48 decoded frames at 24 fps and an [appearance request](OUTPUT_VERIFICATION.md#reading-a-result) matching the queued controls, shapes and colors in order. A moving single subject must also pass the direction check for the queued direction. The worker stores private color aliases as RGB values and does not retain the original brief.
 
 In a local sweep, simultaneous failures of travel, finish, light side and tint produced one balanced retry per case. All 48 decoded retries passed with seed 8. We used a registry color of RGB (240, 48, 18), both shapes, three finishes, left and right travel, both light directions and warm and cool casts. All 288 comparisons against altered targets were rejected after changing shape, color, travel, finish, light direction or tint. These results measure local retry matching. Sustained recovery still requires subsequent independent deliveries.
 
-A local two-second test with Bright Ember measured −31 for left lighting and +34 for right lighting. With right lighting, median highlight lift measured 7 for matte, 78.62 for glossy and 80.08 for polished. The probe omits motion and numeric material settings.
+A local two-second test with Bright Ember measured −31 for left lighting and +34 for right lighting. With right lighting, median highlight lift measured 7 for matte, 78.62 for glossy and 80.08 for polished. That test omitted motion and numeric material settings.
+
+### Bounce probes
+
+The old bounce retry substituted a red ball and could count any passing report as a hit. A new retry keeps the registry RGB, optional count, optional horizontal direction, requested silence or impact sounds, and any decreasing volume cue. It also keeps studio finish and lighting controls. It runs for two seconds at the original integer rate from 12 through 60 fps, using 24 fps if rate information is missing. Existing queue entries without a color still use red.
+
+A hit requires a matching [bounce request](OUTPUT_VERIFICATION.md#bounce-requests), the correct rate and frame count, and passes for the silhouette, background, rebounds, audio duration and requested motion, appearance and audio checks. The 48 local impact probes rejected 288 altered targets. The 16 silent probes rejected another 80. These tests do not measure sustained recovery on the desktop. Panning, percentage paths and contradictory silence and impact instructions are outside the bounce retry.
 
 ### Mirror probes
 
