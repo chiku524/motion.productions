@@ -363,9 +363,19 @@ Timing, collision, depth order and orbital checks accept registry color names in
 
 In a local 720p test using the aliases Deep Ocean Blue (#0E4679) and Bright Ember (#F03012), the second named ball struck the first. Both subjects were visible in all 48 frames. Contact occurred at frame 23 and the impact sound was 0.44 frames away. Rescoring the same collision with the roles reversed failed the transfer check. These checks distinguish hue and motion. Only the solid-frame check measures literal RGB coverage.
 
+## One color and two shapes
+
+When a ball and a box use the same RGB value, the verifier can assign their roles by geometry. It supports paired travel, percentage paths, relative placement, following and repeated named moves. This requires two disconnected silhouettes. The verifier labels connected runs in the decoded hue mask and requires exactly two components of at least 16 sampled pixels and 0.1% of the frame each. One must fit the disk check and the other the box check. It identifies both shapes before testing their motion, without using the planner's actor IDs, positions or lane order.
+
+When matching pixels cover at least 45% of the frame, a dim background can connect to the subjects. If the 99th percentile of chroma is at least 1.4 times the 90th, the verifier selects pixels at least a quarter of the way between them. This recovered two procedural Deep Ocean Blue scenes that initially had zero complete pairs.
+
+All 36 two-second H.264/AAC clips at 320×192 and 24 fps passed with the requested roles. We tested red, blue and the local Deep Ocean Blue alias (#0E4679) in both procedural and studio modes. Each combination covered simultaneous horizontal travel, timed vertical travel, placement, following, a three-beat named sequence and two percentage paths. Rescoring the clips with the shapes swapped failed all 36. Blanking frame 24, joining the subjects with a red band or inserting a third red object each left 47 of 48 complete pairs in both modes and failed verification.
+
+This check cannot assign two identical shapes by name alone. An overlap or touching silhouettes can prevent a measurement. Shared-color collisions, depth passes and orbits remain unsupported.
+
 ## Two-subject timing
 
-For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and overlapping hue ranges such as navy and blue are unsupported. For larger groups use the named sequence below.
+For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and distinct colors with overlapping hue ranges such as navy and blue are unsupported. An [identical color on two distinct shapes](#one-color-and-two-shapes) can be checked by geometry. For larger groups use the named sequence below.
 
 Each directional actor also uses the [single subject step limit](#single-subject-travel), with the average step based on that actor's requested movement interval. A jump above the limit fails the actor's direction check and contributes no shared advance. This applies when the other actor follows a percentage path too. The report records the limits, largest steps, backward excursions and frame numbers under `pairTravel`, keyed by actor number in prompt order.
 

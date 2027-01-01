@@ -719,6 +719,54 @@ def test_concurrent_groups_with_timed_reversal(config, tmp_path, engine):
     assert verify_output(path, invalid, 2)["status"] != "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+@pytest.mark.parametrize("prompt", [
+    'A Deep Ocean Blue ball named "Pip" and a Deep Ocean Blue cube called "Dot". '
+    '"Pip" moves right, then "Dot" moves left, then "Pip" moves left.',
+    "A red ball moves from (15%, 25%) to (85%, 25%) while a red cube moves from (85%, 75%) to (15%, 75%).",
+    "A blue cube moves down, then at 0.8s a blue ball moves up.",
+    "A red ball follows a red cube to the left with centers 30% apart.",
+    "A blue ball is above a blue cube with centers 40% apart.",
+])
+def test_matching_colors_require_independent_shapes(config, tmp_path, engine, prompt):
+    config["render"]["engine"] = engine
+    config["registry_mappings"] = [dict(domain="color", key="sea", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt += " Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "pair.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    swapped = prompt.replace("cube", "sphere").replace("ball", "cube").replace("sphere", "ball")
+    assert verify_output(path, swapped, 2, bindings=shot.bindings)["status"] == "fail"
+
+
+@pytest.mark.parametrize("edit", ["missing", "touching", "extra", "duplicate"])
+def test_shape_pair_needs_exactly_two_distinguishable_components(edit):
+    from src.analysis.verification import _shape_pair
+
+    y, x = np.indices((144, 256))
+    disk = (x-64)**2 + (y-72)**2 <= 24**2
+    box = (abs(x-180) < 24) & (abs(y-72) < 24)
+    frame = np.zeros((144, 256, 3), dtype=int)
+
+    def locate(mask):
+        frame[..., 0] = mask * 220
+        return _shape_pair(frame, np.nonzero(mask)[::-1], [True, False])
+
+    cube, ball = locate(disk | box)
+    assert cube[0] > ball[0]
+    if edit == "missing":
+        mask = disk
+    elif edit == "touching":
+        mask = disk | box | ((x >= 64) & (x <= 180) & (y == 72))
+    elif edit == "extra":
+        mask = disk | box | ((x-120)**2 + (y-25)**2 < 12**2)
+    else:
+        mask = disk | ((x-180)**2 + (y-72)**2 <= 24**2)
+    assert locate(mask) == [None, None]
+
+
 def test_quoted_subjects_retain_identity_across_three_beats(config, tmp_path):
     prompt = ('A red ball named "Pip" and a red ball called "Dot". '
               '"Pip" moves right, then "Dot" moves left, then "pip" moves left.')
@@ -926,7 +974,11 @@ def test_pair_paths_require_both_tracks_and_stationary_intervals(config, tmp_pat
     assert swapped["waypoints_1"]["status"] == "pass"
     assert swapped["waypoints_2"]["status"] == "unsupported"
     assert swapped["fixed_background"]["status"] == "unsupported"
-    assert verify_output(path, prompt.replace("blue", "red"), 2)["status"] == "unsupported"
+    # A red box and red ball are distinguishable, but this clip has a blue box.
+    same_color = verify_output(path, prompt.replace("blue", "red"), 2)
+    assert same_color["status"] == same_color["checks"]["two_subjects"]["status"] == "fail"
+    identical = verify_output(path, prompt.replace("blue box", "red ball"), 2)
+    assert identical["checks"]["indistinct_subjects"]["status"] == "unsupported"
     assert verify_output(path, prompt.replace("0.4s", "0.02s"), 2)["status"] == "unsupported"
 
 

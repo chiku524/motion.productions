@@ -40,6 +40,13 @@ def _distinct_hues(colors):
     return all(np.max(np.abs(a - b)) > 2 * .31 for a, b in combinations(hues, 2))
 
 
+def _separate_subjects(colors, boxes):
+    """Two identical color requests need distinct geometry to establish identity."""
+    return _distinct_hues(colors) or (
+        len(colors) == 2 and np.array_equal(*colors) and np.ptp(colors[0]) >= 32 and boxes[0] != boxes[1]
+    )
+
+
 def _color_terms(text, bindings):
     """Protect multiword aliases from the motion grammar. Literal RGB takes precedence."""
     terms = dict(COLORS)
@@ -128,11 +135,11 @@ def _resolve_subjects(text, palette, terms, wants, unsupported):
             return text
         subjects = [name.split() for name in names.values()]
         colors = [terms[hue] for hue, _ in subjects]
-        if not _distinct_hues(colors):
+        boxes = [shape in ("box", "cube", "square", "block") for _, shape in subjects]
+        if not _separate_subjects(colors, boxes):
             unsupported.append("indistinct_subjects")
         else:
-            wants.update(tracks=colors, pair_boxes=[shape in ("box", "cube", "square", "block")
-                                                   for _, shape in subjects],
+            wants.update(tracks=colors, pair_boxes=boxes,
                          beats=[(indices[m[1]], m[2]) for m in moves],
                          handoffs=handoffs, windows=windows)
         return actions[moves[-1].end():]
@@ -342,7 +349,7 @@ def _requirements(prompt, bindings):
     if pair:
         text = text[:pair.start()] + " " + text[pair.end():]
         colors = [terms[pair["hue1"]], terms[pair["hue2"]]]
-        if not _distinct_hues(colors):
+        if not _separate_subjects(colors, _pair_boxes(pair)):
             unsupported.append("indistinct_subjects")
         else:
             wants["pair_boxes"] = _pair_boxes(pair)
@@ -405,7 +412,7 @@ def _requirements(prompt, bindings):
     elif following or placement:
         match = following or placement
         colors = [terms[match["hue1"]], terms[match["hue2"]]]
-        if not _distinct_hues(colors):
+        if not _separate_subjects(colors, _pair_boxes(match)):
             unsupported.append("indistinct_subjects")
         else:
             if following:
@@ -739,8 +746,10 @@ def _brightness_subject(frame, x, y, strength, box):
     return candidate
 
 
-def _dominant_component(x, y, *, allow_single=False):
-    """Separate a subject from disconnected flecks in a row-ordered hue mask."""
+def _component_runs(x, y):
+    """Label connected horizontal runs in a row-ordered hue mask."""
+    if not len(x):
+        return None
     # Join horizontal runs that overlap in adjacent rows. Bound the work on
     # heavily fragmented masks independently of native render resolution.
     starts = np.r_[0, 1 + np.flatnonzero((np.diff(x) != 1) | (np.diff(y) != 0))]
@@ -766,6 +775,49 @@ def _dominant_component(x, y, *, allow_single=False):
             j += 1
     labels = np.asarray([root(i) for i in range(len(starts))])
     sizes = np.bincount(labels, weights=ends-starts)
+    return labels, ends-starts, sizes
+
+
+def _shape_pair(frame, pixels, shapes):
+    """Assign two separate silhouettes by geometry alone, before measuring motion."""
+    x, y = pixels
+    if x.size >= .45*frame.shape[0]*frame.shape[1]:
+        # A dim backdrop can share both actors' hue. Only split off a
+        # clearly more saturated upper tail of the decoded mask.
+        strength = np.ptp(frame[y, x], axis=1)
+        upper, peak = np.percentile(strength, [90, 99])
+        if peak >= 1.4*upper:
+            strong = strength >= upper + .25*(peak-upper)
+            x, y = x[strong], y[strong]
+    components = _component_runs(x, y)
+    missing = [None, None]
+    if components is None:
+        return missing
+    labels, lengths, sizes = components
+    # Ignore only sub-resolution specks. A third plausible subject is ambiguous.
+    ids = np.flatnonzero(sizes >= max(16, .001 * frame.shape[0] * frame.shape[1]))
+    if len(ids) != 2:
+        return missing
+    pair = missing.copy()
+    for label in ids:
+        keep = np.repeat(labels == label, lengths)
+        part = x[keep], y[keep]
+        for i, box in enumerate(shapes):
+            point = _patch(frame, part, box=box)
+            if point:
+                if pair[i]:
+                    return missing
+                pair[i] = point
+                break
+    return pair if all(pair) else missing
+
+
+def _dominant_component(x, y, *, allow_single=False):
+    """Separate a subject from disconnected flecks in a row-ordered hue mask."""
+    components = _component_runs(x, y)
+    if components is None:
+        return None
+    labels, lengths, sizes = components
     largest = int(sizes.argmax())
     area = sizes[largest]
     if area == len(x):
@@ -773,7 +825,7 @@ def _dominant_component(x, y, *, allow_single=False):
     sizes[largest] = 0
     if area < max(.2 * len(x), 4 * sizes.max()):
         return None
-    keep = np.repeat(labels == largest, ends-starts)
+    keep = np.repeat(labels == largest, lengths)
     return x[keep], y[keep]
 
 
@@ -1812,6 +1864,7 @@ def _video(path, wants):
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter", "box_width") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
+    shared_hue = len(colors) == 2 and np.array_equal(*colors)
     face = None
     for color in colors:
         target = np.asarray(color)
@@ -1902,7 +1955,7 @@ def _video(path, wants):
                 measurements["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
             if hues:
-                pixels = [_hue_pixels(frame, c) for c in hues]
+                pixels = [_hue_pixels(frame, c) for c in (hues[:1] if shared_hue else hues)]
                 shapes = wants.get("pair_boxes", [False]*len(pixels))
                 if wants.get("mirror") and last_disk:
                     # A bright reflected image shares the source hue. Exclude
@@ -1921,7 +1974,10 @@ def _video(path, wants):
                 contrast = (wants.get("tracks") or wants.get("paths") or wants.get("following") or wants.get("placement")
                             or (wants.get("orbit") and not wants.get("mirror")))
                 locate = _subject_patch if contrast else _patch
-                pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
+                if shared_hue:
+                    pair = _shape_pair(frame, pixels[0], shapes)
+                else:
+                    pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
                 if wants.get("collision") and pair.count(None) == 1:
                     i = pair.index(None)
                     pair[i] = _contact_disk(frame, pixels[i], pair[max(0, i-1):i+2])
