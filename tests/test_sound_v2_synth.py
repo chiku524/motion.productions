@@ -133,7 +133,9 @@ def test_high_pitch_with_slow_zero_crossings_survives_frame_measurement():
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 @pytest.mark.parametrize("fps,key", [
     (24, "s2.08-3-0-1-1"), (30, "s2.08-6-0-1-2"), (48, "s2.08-6-0-1-3"), (60, "s2.08-7-0-1-3"),
-    (30, "s2.08-6-0-3-2"), (30, "s2.08-7-0-3-3"), (60, "s2.08-4-0-3-0")])
+    (30, "s2.08-6-0-3-2"), (30, "s2.08-7-0-3-3"), (60, "s2.08-4-0-3-0"),
+    (12, "s2.08-4-1-1-3"), (24, "s2.08-5-3-1-2"), (60, "s2.08-4-2-1-3"),
+    (60, "s2.08-3-1-1-1"), (60, "s2.08-6-3-1-3")])
 def test_whole_cycle_tones_survive_aac_and_discovery(tmp_path, fps, key):
     from src.knowledge.extractor_per_instance import read_audio_segments_only
     from src.pipeline import generate_full_video
@@ -168,6 +170,26 @@ def test_short_gated_frames_keep_the_requested_attack_and_crossing_bins(attack):
             m = measure_audio_frame(frame, 44100)
             assert K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"],
                                   m["attack_ratio"], m["zcr"]) == key
+
+
+@pytest.mark.parametrize("fps", [12, 24, 60])
+@pytest.mark.parametrize("flat", [1, 2, 3])
+def test_noisy_carriers_are_seeded_and_measured(fps, flat):
+    keys = [f"s2.08-4-{flat}-1-1", f"s2.08-5-{flat}-1-3"]
+    ordinals = [K.sound_v2_key_to_ordinal(key) for key in keys]
+    segment, plans = synth_v2_cells(ordinals, 1000, fps=fps, seed=8)
+    assert segment.raw_data == synth_v2_cells(ordinals, 1000, fps=fps, seed=8)[0].raw_data
+    assert segment.raw_data != synth_v2_cells(ordinals, 1000, fps=fps, seed=9)[0].raw_data
+    assert all(p["noise_ratio"] > 0 for p in plans)
+    pcm = _pcm(segment)
+    assert segment.max_dBFS <= S.PEAK_CEILING_DB + .01
+    hits = [0, 0]
+    for i in range(fps):
+        source = int(i >= fps//2)
+        m = measure_audio_frame(pcm[round(i*44100/fps):round((i+1)*44100/fps)], 44100)
+        actual = K.sound_v2_key(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
+        hits[source] += int(actual == keys[source])
+    assert min(hits) > fps/4
 
 
 def test_plan_cell_reports_expected_hit_rate_honestly():

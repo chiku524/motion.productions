@@ -785,6 +785,14 @@ The three cells improved from 40/60, 43/60 and 67/120 matching frames to 60/60, 
 
 The lower carrier passed the local 12-phase isolated handoff regression but the same test failed in GitHub CI. The log did not identify which acoustic check failed. After restoring the previous carrier choice for speaker handoffs, a local two-second 60 fps test of cell 4356 measured 900 Hz on all 120 active frames. Ten switches were exact and the remaining switch measured frames 100–101 for a target of 100. The test still rejects a three-frame delay.
 
+### Broadband named sound calibration
+
+A two-second red field with one named sound passed only 19 of 48 decoded checks at 24 and 60 fps with amplitude bin 8 and seed 8. The three nonzero spectral flatness bins passed 5, 10 and 4 of 16 cases respectively. AAC could remove the noise floor, and changing the encoder alone to 256 kbps with full cutoff yielded 30 of 48.
+
+The synthesizer now scales seeded noise by the inverse square root of the analysis length around a whole-cycle tone. For high crossing rates in bands 4 and 5 at 44.1 kHz, a quieter harmonic adds sign changes while keeping the requested pitch dominant. Candidate selection still measures all five bins. Generated broadband registry beds request 192 kbps mono or 320 kbps stereo even at 30 fps and below, which can increase file size.
+
+Local H.264/AAC renders passed all 48 original cases and all 432 cases in the expanded sweep at 160 × 96. It used 12, 20, 24, 30, 48 and 60 fps, amplitude/seed pairs 8/8, 6/16 and 7/42, attack bin 1, flatness bins 1 through 3 and band/crossing pairs 3/1, 4/1, 4/2, 4/3, 5/2, 5/3, 6/3 and 7/3. Another 20 clips passed across single, sequential, channel handoff and simultaneous stereo prompts at 12, 24, 30, 48 and 60 fps using s2.08-4-2-1-3 and s2.06-3-1-1-1. These measurements cover selected synthetic cells. Other attack envelopes, perceptual similarity and sustained desktop recovery remain open.
+
 ### Rapid stereo changes
 
 Above 30 fps the Python muxer now selects FFmpeg's fast AAC coder for generated registry stereo pairs and isolated channels at the existing 320 kbps target. The change leaves supplied audio files, mono encoding and the decoder's tolerances unchanged. In a 60 fps six-phase stereo swap the fourth phase improved from 10/20 joint matches to 20/20. In a twelve-phase handoff the highest inactive-channel sample magnitude outside the cut margins fell from 6 to 1 in 16-bit PCM. The fifth switch changed from an ambiguous range of 48–50 to exactly frame 50. Shifting the requested cut by three frames failed verification in both clips.

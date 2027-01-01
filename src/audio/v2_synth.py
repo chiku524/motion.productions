@@ -52,17 +52,24 @@ def render_frame(
 ) -> np.ndarray:
     """One frame (n samples, int16 units, float64). RMS ~= amplitude*32768 unless the peak ceiling bites."""
     length = n
-    if colour == "gated":
-        # Keep both bursts and the full attack envelope within the
-        # extractor's analysis window, even for slow video rates.
+    smooth = colour in ("smooth", "overtone")
+    if colour == "gated" or (smooth and noise_ratio):
+        # Keep the full envelope and whole cycles in the extractor's
+        # analysis window even when a video frame is longer.
         n = min(n, FFT_MAX)
     t = np.arange(n) / sr
-    if colour in ("periodic", "smooth"):
+    if colour == "periodic" or smooth:
         # Whole cycles keep the carrier concentrated in its own octave.
         # A fixed offset keeps exact zero samples from counting twice as
         # sign changes when the carrier and frame length share factors.
-        offset = .37 if colour == "smooth" else 0.
-        tone = np.sin(2 * np.pi * round(freq * n / sr) * np.arange(n) / n + offset)
+        offset = .37 if smooth else 0.
+        phase = 2 * np.pi * round(freq * n / sr) * np.arange(n) / n
+        tone = np.sin(phase + offset)
+        if colour == "overtone":
+            # A quieter harmonic can add crossings while the requested
+            # pitch remains the strongest peak.
+            harmonic = round(sr/(4*freq))
+            tone += .8*np.sin(harmonic*phase + .71)
     elif colour == "gated":
         # Two smooth bursts keep the carrier dominant while reducing zero
         # crossings. A quiet fundamental keeps the gaps stable through AAC.
@@ -75,11 +82,12 @@ def render_frame(
         tone = np.sin(round(freq * n / sr) * phase) * gate + base * np.sin(phase)
     else:
         tone = np.sqrt(2.0) * np.sin(2 * np.pi * freq * t + rng.uniform(0, 2 * np.pi))
-    x = tone + noise_ratio * _noise(rng, n, colour, sr) if noise_ratio > 0 else tone
+    noise_colour = "white" if smooth else colour
+    x = tone + noise_ratio * _noise(rng, n, noise_colour, sr) if noise_ratio > 0 else tone
     # first-half vs second-half level share -> measured attack_ratio
     r = min(0.97, max(0.03, attack_ratio))
-    long_tone = colour in ("periodic", "smooth") and n > FFT_MAX
-    if colour == "smooth" and not long_tone:
+    long_tone = (colour == "periodic" or smooth) and n > FFT_MAX
+    if smooth and not long_tone:
         # Match the mean level of each half with one smooth modulation cycle.
         # Equal levels at both ends avoid high-frequency leakage at the join.
         # Leave a 7% floor at the trough. Near-zero carrier levels let
@@ -157,16 +165,29 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     options = _candidates(ordinal, sr, fps, channel_handoff)
     # A whole-cycle carrier limits leakage into adjacent FFT bins. Append it
     # before sorting to preserve the seeded noise candidates' original indices.
-    carrier = tonal_carrier(dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(ordinal))), sr, single=True)
-    if carrier is not None:
+    bins = dict(zip(K.SOUND_V2_FIELDS, K.decode_sound_v2_ordinal(ordinal)))
+    carrier = tonal_carrier(bins, sr, single=True)
+    overtone = (bins["zcr"] == 3 and bins["band"] in (4, 5) and sr == 44100 and bins["flat"] > 0)
+    if (carrier is not None or overtone) and bins["flat"]:
+        # With a coherent tone the peak grows with N samples, while white
+        # noise per FFT bin grows with sqrt(N). Scale the RMS ratio to hold
+        # the noise floor relative to the mean spectral magnitude.
+        ratio = (0., .47, 1.2, 4.1)[bins["flat"]] / np.sqrt(min(FFT_MAX, sr/fps))
+        if overtone:
+            carrier = c["peak_hz"]
+            ratio *= 1.8
+        options.extend({"freq": carrier, "noise_ratio": float(ratio*factor),
+                        "colour": "overtone" if overtone else "smooth"}
+                       for factor in (1., 1.3, .8, 1.6, .6))
+    elif carrier is not None and not bins["flat"]:
         if sr/fps <= FFT_MAX:
             options.append({"freq": carrier, "noise_ratio": 0., "colour": "smooth"})
         options.append({"freq": carrier, "noise_ratio": 0., "colour": "periodic"})
 
-    # Prefer repeatable waveforms over three lucky random starting phases.
+    # Prefer whole-cycle carriers over three lucky random starting phases.
     def priority(item):
         candidate = item[1]
-        if candidate["noise_ratio"] > 0:
+        if candidate["noise_ratio"] > 0 and candidate["colour"] not in ("smooth", "overtone"):
             return 2
         return 1 if candidate["colour"] == "white" else 0
 
@@ -197,7 +218,7 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
 def tonal_carrier(bins, sample_rate=44100, *, single=False):
     """Midpoint of frequencies compatible with both the octave and a sine's crossing rate."""
     band, zcr = bins["band"], bins["zcr"]
-    if bins["flat"] or not bins["amp"] or (not single and not 2 <= band <= 6):
+    if not bins["amp"] or (not single and (bins["flat"] or not 2 <= band <= 6)):
         return None
     crossings = (0., *K.SOUND_V2_ZCR_EDGES, 1.)
     edges = (0., *K.SOUND_V2_BAND_EDGES, 12800.)

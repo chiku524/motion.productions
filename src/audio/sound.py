@@ -218,7 +218,11 @@ def mix_audio_to_video(
     aac_options = []
     registry_bed = (not audio_path and sound_pairing in ("sequence", "stereo", "frame", "isolated")
                     and any(isinstance(s, dict) and s.get("space") == "sound.L1" for s in pure_sounds or []))
-    if fps > 30 and (sound_pairing == "isolated" or registry_bed):
+    # AAC's default mono bitrate can remove the broadband floor even at
+    # low frame rates, moving a named sound into a different flatness bin.
+    broadband = registry_bed and any(isinstance(s, dict) and (s.get("bins") or {}).get("flat")
+                                     for s in pure_sounds)
+    if broadband or (fps > 30 and (sound_pairing == "isolated" or registry_bed)):
         aac_options = ["-b:a", "320k" if audio.channels == 2 else "192k"]
         # With rapid channel changes the fast AAC quantizer preserves
         # quiet gaps more reliably at the same stereo bitrate.
