@@ -252,7 +252,15 @@ A grid can end partway across the frame. Simply masking the entire row or column
 
 Before this change, none of 12 two-second H.264 clips with eight-pixel stripes on a 160×112 panel yielded a complete track. Balls appeared in 29 to 45 of 48 frames and boxes in zero. In the expanded test all 72 clips passed every frame and all 72 wrong-shape requests yielded zero detections. A blue ball or square moved right at 256×144 or down in the transposed scene. Panels began at offset 0, 48 or 96 along the direction of travel. Stripes were 6, 8 or 10 pixels wide and the panel spanned 112 or 144 pixels on the other axis.
 
-On centered panels with ten-pixel stripes, removing or swapping the subject for frame 17 left 47 detections in each of 16 edits. A second ball left zero detections in eight more edits. A cropped panel can itself resemble a large disk, so panel detection precedes the ordinary silhouette check. Smaller panels, broken lines and cropped grids at arbitrary angles remain unverified.
+On centered panels with ten-pixel stripes, removing or swapping the subject for frame 17 left 47 detections in each of 16 edits. A second ball left zero detections in eight more edits. A cropped panel can itself resemble a large disk, so panel detection precedes the ordinary silhouette check. Smaller panels and cropped grids at arbitrary angles remain unverified.
+
+### Short breaks in grid lines
+
+If uninterrupted runs cannot establish an axis, the verifier tries joining runs on the same scanline across gaps up to one sixteenth of the sampled axis, capped at ten pixels. It considers scanlines with at least 39% matching hue. Joined spans still need to cover half the axis and form two to eight separated stripes. Inside the shared span each stripe scanline must have at least 72% matching pixels, with median coverage of at least 78%. The joined runs locate the bands. The original decoded pixels supply all coverage and shape evidence.
+
+Before this change only four of eight centered panels with eight-pixel stripes yielded a passing track. The new sweep covered 72 two-second H.264 clips with breaks on both axes and 48 centered panels with breaks on just one axis. We used the offsets, dimensions, shapes and directions above, cutting eight pixels every 40 along horizontal lines and six every 32 along vertical lines before transposition. All 120 clips passed and all 120 wrong-shape requests yielded zero detections.
+
+Removing or swapping the subject at frame 17 or adding a second ball failed verification in all 24 edited clips. Fifteen of the 16 one-frame edits left 47 detections. One ball-to-box edit left only 40 despite consistent panel detection, so a failed track does not reliably count the number of altered frames. The eight additional-subject clips yielded zero detections. Long gaps, very sparse dashes and irregular patterns remain outside this test.
 
 ### One-point perspective grids
 

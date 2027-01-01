@@ -904,22 +904,34 @@ def _parallel_stripes(rows):
     return 4 <= len(edges) <= 16 and np.all(np.diff(edges)[1::2] >= 4)
 
 
-def _panel_axis(mask):
+def _panel_axis(mask, *, broken=False):
     """Find repeated parallel runs with a shared, partially visible span."""
     h, w = mask.shape
-    rows = np.flatnonzero(mask.sum(axis=1) >= .5*w)
+    rows = np.flatnonzero(mask.sum(axis=1) >= (.39 if broken else .5)*w)
     if not len(rows):
         return None
     edges = np.diff(np.pad(mask[rows], ((0, 0), (1, 1))).astype(np.int8), axis=1)
     indices, starts = np.nonzero(edges == 1)
     ends = np.nonzero(edges == -1)[1]
+    if broken:
+        # Join adjacent runs only within a scanline. Keep the original
+        # mask for the coverage test and the subsequent silhouette fit.
+        joins = (indices[1:] == indices[:-1]) & (starts[1:]-ends[:-1] <= min(10, w//16))
+        if not joins.any():
+            return None
+        first = np.r_[True, ~joins]
+        indices, starts, ends = indices[first], starts[first], ends[np.r_[~joins, True]]
     long_runs = ends-starts >= .5*w
     bands = np.zeros(h, dtype=bool)
     bands[rows[indices[long_runs]]] = True
     if not _parallel_stripes(bands):
         return None
     start, end = int(np.median(starts[long_runs])), int(np.median(ends[long_runs]))
-    if not np.all(mask[bands, start:end].mean(axis=1) >= .95):
+    support = mask[bands, start:end].mean(axis=1)
+    if broken:
+        if support.min() < .72 or np.median(support) < .78:
+            return None
+    elif support.min() < .95:
         return None
     return bands, start, end
 
@@ -928,10 +940,10 @@ def _panel_visibility(frame, x, y):
     """Exclude only the observed panel span, preserving subjects beyond its ends."""
     mask = np.zeros(frame.shape[:2], dtype=bool)
     mask[y, x] = True
-    horizontal = _panel_axis(mask)
+    horizontal = _panel_axis(mask) or _panel_axis(mask, broken=True)
     if horizontal is None:
         return None
-    vertical = _panel_axis(mask.T)
+    vertical = _panel_axis(mask.T) or _panel_axis(mask.T, broken=True)
     if vertical is None:
         return None
     rows, left, right = horizontal

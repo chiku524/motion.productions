@@ -79,7 +79,8 @@ def test_crowded_background_requires_texture_and_preserves_core_drift():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False):
+           missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False,
+           broken=False):
     frames = []
     vertical = front_pass or texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
                            "vertical_panel")
@@ -118,8 +119,12 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 panel = (x >= grid_shift) & (x < grid_shift+160)
                 if not full_height:
                     panel &= (y >= 16) & (y < 128)
-                stripes = ((x-grid_shift+24) % 48 < grid_width) | ((y+12) % 40 < grid_width)
-                frame[panel & stripes] = (12, 12, 225)
+                upright = (x-grid_shift+24) % 48 < grid_width
+                across = (y+12) % 40 < grid_width
+                if broken:
+                    upright &= (y+4) % 32 >= 6
+                    across &= (x-grid_shift+16) % 40 >= 8
+                frame[panel & (upright | across)] = (12, 12, 225)
             elif texture in ("grid", "vertical_grid"):
                 half = 5 if texture == "vertical_grid" else 4
                 frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
@@ -723,9 +728,10 @@ def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
     ("vertical_panel", "down", 96, 10, False), ("vertical_panel", "down", 48, 6, True),
 ])
 @pytest.mark.parametrize("box", [False, True])
-def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, full_height, box):
+@pytest.mark.parametrize("broken", [False, True])
+def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, full_height, box, broken):
     path = encode(tmp_path / "panel.mp4", texture=texture, grid_width=width, grid_shift=shift,
-                  box=box, full_height=full_height)
+                  box=box, full_height=full_height, broken=broken)
     shape, other = ("cube", "ball") if box else ("ball", "cube")
     prompt = f"A blue {shape} moves {direction}. Fixed camera."
     result = verify_output(path, prompt, 2)
@@ -736,13 +742,33 @@ def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, 
 
 @pytest.mark.parametrize("edit,count", [({"missing_at": 17}, 47), ({"swap_at": 17}, 47), ({"partner": True}, 0)])
 @pytest.mark.parametrize("box", [False, True])
-def test_panel_cannot_substitute_for_subject(tmp_path, edit, count, box):
+@pytest.mark.parametrize("broken", [False, True])
+def test_panel_cannot_substitute_for_subject(tmp_path, edit, count, box, broken):
     path = encode(tmp_path / "panel.mp4", texture="panel", grid_width=10, grid_shift=48, box=box,
-                  full_height=True, **edit)
+                  full_height=True, broken=broken, **edit)
     shape = "cube" if box else "ball"
     result = verify_output(path, f"A blue {shape} moves right. Fixed camera.", 2)
     assert result["status"] == "fail"
     assert result["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] == count
+
+
+def test_broken_panel_requires_short_gaps_and_consistent_coverage():
+    from src.analysis.verification import _panel_axis
+
+    y, x = np.indices((144, 256))
+    bands = (y % 48 < 8) & (x >= 48) & (x < 208)
+    dashed = bands & ((x-48+16) % 40 >= 8)
+    rows, start, end = _panel_axis(dashed, broken=True)
+    assert (start, end) == (48, 208)
+    assert rows.sum() == 24
+    assert _panel_axis(dashed) is None
+    # A long central break cannot be bridged even if almost all pixels match.
+    assert _panel_axis(bands & (abs(x-128) > 5), broken=True) is None
+    # Many short gaps can leave too little support for a stripe.
+    assert _panel_axis(bands & (x % 24 >= 8), broken=True) is None
+    sparse = dashed.copy()
+    sparse[1, 48:208:4] = False
+    assert _panel_axis(sparse, broken=True) is None
 
 
 @pytest.mark.parametrize("box", [False, True])
