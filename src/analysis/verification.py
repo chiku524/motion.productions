@@ -822,6 +822,71 @@ def _crossed_bands(frame, x, y, box):
     return _visible_shape(~rows[:, None] & ~cols, x, y, box)
 
 
+def _perspective_mask(mask, rows):
+    """Fit converging stripe edges from scanlines outside the subject."""
+    h, w = mask.shape
+    edges = np.flatnonzero(np.diff(np.r_[False, rows, False]))
+    if not 4 <= len(edges) <= 16 or np.any(np.diff(edges)[1::2] < 4):
+        return None
+    # Keep rows made up of separated narrow runs. Rows through a large
+    # foreground silhouette should not determine the background lines.
+    ys, xs = np.nonzero(np.diff(np.pad(mask, ((0, 0), (1, 1))), axis=1))
+    widths = xs[1::2]-xs[::2]
+    counts = np.bincount(ys[::2], minlength=h)
+    counts[ys[::2][(widths < 2) | (widths > .09*w)]] = 0
+    usable = (counts >= 3) & (counts <= 8)
+    if usable.sum() < .35*h:
+        return None
+    n = np.bincount(counts[usable]).argmax()
+    keep = counts == n
+    sample = np.flatnonzero(keep)
+    bounds = xs[keep[ys]].reshape(-1, 2*n)
+    if len(sample) < .35*h:
+        return None
+    # Reject unrelated runs before projecting both edges through the subject.
+    axis = np.column_stack((np.ones(h), np.arange(h)))
+    fit = np.linalg.lstsq(axis[sample], bounds, rcond=None)[0]
+    good = np.abs(axis[sample] @ fit - bounds).max(axis=1) <= 2.5
+    if good.sum() < .35*h or np.ptp(sample[good]) < .75*h:
+        return None
+    fit = np.linalg.lstsq(axis[sample[good]], bounds[good], rcond=None)[0]
+    limits = axis @ fit
+    centers = (limits[:, ::2]+limits[:, 1::2])/2
+    spacing = np.diff(centers[[0, -1]], axis=1)
+    if spacing.min() < 6 or np.ptp(centers[-1]-centers[0]) < .06*w:
+        return None
+    # In one-point perspective the spacing changes by a common factor.
+    if np.ptp(spacing[1] / spacing[0]) > .12:
+        return None
+    # Do not discard pixels along an extrapolated line unless the decoded
+    # image supports that stripe through most of the non-horizontal rows.
+    if centers.min() < 0 or centers.max() >= w:
+        return None
+    supported = mask[np.arange(h)[:, None], centers.astype(int)]
+    if np.any(supported[~rows].mean(axis=0) < .9):
+        return None
+    xx = np.arange(w)+.5
+    visible = np.broadcast_to(~rows[:, None], mask.shape).copy()
+    for i in range(n):
+        left, right = limits[:, 2*i:2*i+2].T
+        visible &= (xx < left[:, None]-1.5) | (xx > right[:, None]+1.5)
+    return visible
+
+
+def _perspective_grid(frame, x, y, box, candidates):
+    h, w = frame.shape[:2]
+    for transpose, coord, size, span in ((False, y, h, w), (True, x, w, h)):
+        rows = np.bincount(coord, minlength=size) >= .85*span
+        if not .06 < rows.mean() <= .25:
+            continue
+        mask = np.zeros((h, w), dtype=bool)
+        mask[y, x] = True
+        visible = _perspective_mask(mask.T if transpose else mask, rows)
+        if visible is not None:
+            return _visible_shape(visible.T if transpose else visible, x, y, box, candidates, perspective=True)
+    return None
+
+
 def _diagonal_grid(frame, x, y, box, candidates=None):
     """Test perpendicular grids at several inclinations and their mirrors."""
     for a, slope in ((1, 1), (1, 2), (1, -2), (1, 3), (1, -3), (2, 3), (2, -3)):
@@ -915,7 +980,7 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
     return None
 
 
-def _visible_shape(visible, x, y, box, candidates=None):
+def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -945,7 +1010,15 @@ def _visible_shape(visible, x, y, box, candidates=None):
     a, b = np.nonzero((mask[:, 1:] != mask[:, :-1]) & visible[:, 1:] & visible[:, :-1])
     c, d = np.nonzero((mask[1:] != mask[:-1]) & visible[1:] & visible[:-1])
     if min(len(a), len(c)) < 8:
-        return None
+        # Converging stripes can hide both vertical or horizontal sides.
+        # Require two long, opposing straight edges before fitting a box
+        # from the remaining pixels. Still compare against the circle.
+        if not (perspective and box):
+            return None
+        edges, start, length, span = ((c, top, height, width) if len(a) < 8
+                                      else (b, left, width, height))
+        if any(np.count_nonzero(abs(edges-pos) <= 1) < .65*span for pos in (start-1, start+length-1)):
+            return None
     px, py = np.r_[b+.5, d], np.r_[a, c+.5]
     design = np.column_stack((2*px, 2*py, np.ones_like(px)))
     cx, cy, offset = np.linalg.lstsq(design, px**2 + py**2, rcond=None)[0]
@@ -1112,7 +1185,8 @@ def _subject_patch(frame, pixels, *, box=False, candidates=None):
             if point:
                 return point
         if coverage <= .45:
-            point = _crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box, candidates)
+            point = (_crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box, candidates)
+                     or _perspective_grid(frame, x, y, box, candidates))
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)

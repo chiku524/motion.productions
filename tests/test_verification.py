@@ -57,9 +57,9 @@ def test_weakest_window_matches_direct_scan():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None):
+           missing_at=None, perspective=.4):
     frames = []
-    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond")
+    vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective")
     y, x = np.indices((144, 256))
     for i in range(48):
         background = ((x + (i * 2 if drift else 0)) % 200).astype(np.uint8)
@@ -74,6 +74,12 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                                 "oblique": (2, 3, 184)}[texture.removeprefix("reverse_")]
                 grid = ((a*x+b*v+grid_shift) % period < grid_width) | ((b*x-a*v+grid_shift) % period < grid_width)
                 frame[grid] = (12, 12, 225)
+            elif texture in ("perspective", "vertical_perspective"):
+                # Project a regular grid through a one-point perspective transform.
+                scale = 1 + perspective*(y-72)/144
+                u, v = (x-128)/scale, (y-72)/scale
+                grid = (np.minimum(abs(abs(u+grid_shift)-26), abs(abs(u+grid_shift)-78)) < grid_width/2)
+                frame[grid | (abs((v+24) % 48 - 24) < grid_width/2)] = (12, 12, 225)
             elif texture in ("diamond", "vertical_diamond"):
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
                 frame[grid] = (12, 12, 225)
@@ -93,7 +99,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             dx, dy = x - (48 + 3*i), y - 72
             radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
                                        "diamond", "vertical_diamond", "tilt", "reverse_tilt", "shallow",
-                                       "reverse_shallow", "oblique", "reverse_oblique") else 15
+                                       "reverse_shallow", "oblique", "reverse_oblique",
+                                       "perspective", "vertical_perspective") else 15
             square = not box if i == swap_at else box
             mask = np.maximum(abs(dx), abs(dy)) < radius if square else dx**2 + dy**2 < radius**2
             if not (missing and i == 20) and i != missing_at:
@@ -625,6 +632,47 @@ def test_vertical_grid_preserves_shape_across_stripes(tmp_path, box):
     result = verify_output(path, prompt, 2)
     assert result["status"] == "pass", result
     assert verify_output(path, prompt.replace(shape, wrong), 2)["status"] == "fail"
+
+
+@pytest.mark.parametrize("box", [False, True])
+@pytest.mark.parametrize("texture,direction,depth,width,shift", [
+    ("perspective", "right", .25, 8, 0),
+    ("perspective", "right", -.5, 10, 8),
+    ("vertical_perspective", "down", .5, 6, -8),
+    ("vertical_perspective", "down", -.25, 8, 0),
+])
+def test_perspective_grid_preserves_shape(tmp_path, box, texture, direction, depth, width, shift):
+    path = encode(tmp_path / "perspective.mp4", texture=texture, box=box, perspective=depth,
+                  grid_width=width, grid_shift=shift)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    assert verify_output(path, prompt, 2)["status"] == "pass"
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["status"] == "fail"
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("edit,count", [({"missing_at": 27}, 47), ({"swap_at": 27}, 47), ({"partner": True}, 0)])
+def test_perspective_grid_requires_visible_box(tmp_path, edit, count):
+    # At frame 27 converging lines cover both upright edges of the square.
+    path = encode(tmp_path / "hidden.mp4", texture="perspective", perspective=.25, box=True, grid_width=8, **edit)
+    result = verify_output(path, "A blue cube moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["box_hue_shape"]["observed"] == count
+
+
+def test_perspective_grid_rejects_unsupported_lines():
+    from src.analysis.verification import _perspective_mask
+
+    y, x = np.indices((144, 256))
+    scale = 1 + .4*(y-72)/144
+    u = (x-128)/scale
+    mask = np.minimum(abs(abs(u)-26), abs(abs(u)-78)) < 4
+    rows = np.arange(144) % 48 < 8
+    mask[rows] = True
+    assert _perspective_mask(mask, rows) is not None
+    mask[50:94] = False
+    assert _perspective_mask(mask, rows) is None
 
 
 @pytest.mark.parametrize("box", [False, True])
