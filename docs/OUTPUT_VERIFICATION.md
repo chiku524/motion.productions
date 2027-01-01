@@ -252,7 +252,15 @@ A grid can end partway across the frame. Simply masking the entire row or column
 
 Before this change, none of 12 two-second H.264 clips with eight-pixel stripes on a 160×112 panel yielded a complete track. Balls appeared in 29 to 45 of 48 frames and boxes in zero. In the expanded test all 72 clips passed every frame and all 72 wrong-shape requests yielded zero detections. A blue ball or square moved right at 256×144 or down in the transposed scene. Panels began at offset 0, 48 or 96 along the direction of travel. Stripes were 6, 8 or 10 pixels wide and the panel spanned 112 or 144 pixels on the other axis.
 
-On centered panels with ten-pixel stripes, removing or swapping the subject for frame 17 left 47 detections in each of 16 edits. A second ball left zero detections in eight more edits. A cropped panel can itself resemble a large disk, so panel detection precedes the ordinary silhouette check. Smaller panels and cropped grids at arbitrary angles remain unverified.
+On centered panels with ten-pixel stripes, removing or swapping the subject for frame 17 left 47 detections in each of 16 edits. A second ball left zero detections in eight more edits. A cropped panel can itself resemble a large disk, so panel detection precedes the ordinary silhouette check. Cropped grids at arbitrary angles remain unverified.
+
+### Compact grid panels
+
+For a panel covering less than half the frame on one axis, the verifier tries a second fit using uninterrupted stripes. Runs must span at least 36% of their axis and at least 64 sampled pixels. The other span must still cover at least half its axis. Each stripe family needs two to eight bands covering more than 4% and at most 25% of scanlines, separated by gaps of at least four pixels. Each detected stripe scanline needs at least 95% support inside the shared span. The fit excludes a two-pixel margin at intersection corners inside the panel. This keeps color bleed near a crossing from pulling the fitted circle off the subject.
+
+On centered 96- and 112-pixel panels, the previous verifier mistook a box for a ball in up to nine frames of a 48-frame clip. The first compact fit recovered 143 of 144 tracks. Six stray pixels near an intersection spoiled the remaining ball's last two detections. After limiting the corner margin to those intersections, all 144 two-second H.264 clips passed with all 48 detections each. All 144 swapped shapes yielded zero detections.
+
+The sweep used panel widths of 96 and 112, heights of 112 and 144, offsets of 0, 72 and 144, stripe widths of 6, 8 and 10, both shapes and both orientations at 256×144 or 144×256. On panels starting at 72 with ten-pixel stripes, all 32 one-frame removals or shape swaps yielded 47 detections. Adding another ball yielded zero detections in 16 more clips. Panels smaller than half the frame on both axes and compact panels with broken stripes still need separate evaluation.
 
 ### Short breaks in grid lines
 

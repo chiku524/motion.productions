@@ -897,17 +897,18 @@ def _crossed_bands(frame, x, y, box):
     return _visible_shape(~rows[:, None] & ~cols, x, y, box)
 
 
-def _parallel_stripes(rows):
-    if not .06 < rows.mean() <= .25:
+def _parallel_stripes(rows, minimum=.06):
+    if not minimum < rows.mean() <= .25:
         return False
     edges = np.flatnonzero(np.diff(np.r_[False, rows, False]))
     return 4 <= len(edges) <= 16 and np.all(np.diff(edges)[1::2] >= 4)
 
 
-def _panel_axis(mask, *, broken=False):
+def _panel_axis(mask, *, broken=False, compact=False):
     """Find repeated parallel runs with a shared, partially visible span."""
     h, w = mask.shape
-    rows = np.flatnonzero(mask.sum(axis=1) >= (.39 if broken else .5)*w)
+    length = max(64, .36*w) if compact else .5*w
+    rows = np.flatnonzero(mask.sum(axis=1) >= (.78 if broken else 1)*length)
     if not len(rows):
         return None
     edges = np.diff(np.pad(mask[rows], ((0, 0), (1, 1))).astype(np.int8), axis=1)
@@ -921,10 +922,10 @@ def _panel_axis(mask, *, broken=False):
             return None
         first = np.r_[True, ~joins]
         indices, starts, ends = indices[first], starts[first], ends[np.r_[~joins, True]]
-    long_runs = ends-starts >= .5*w
+    long_runs = ends-starts >= length
     bands = np.zeros(h, dtype=bool)
     bands[rows[indices[long_runs]]] = True
-    if not _parallel_stripes(bands):
+    if not _parallel_stripes(bands, .04 if compact else .06):
         return None
     start, end = int(np.median(starts[long_runs])), int(np.median(ends[long_runs]))
     support = mask[bands, start:end].mean(axis=1)
@@ -941,11 +942,21 @@ def _panel_visibility(frame, x, y):
     mask = np.zeros(frame.shape[:2], dtype=bool)
     mask[y, x] = True
     horizontal = _panel_axis(mask) or _panel_axis(mask, broken=True)
-    if horizontal is None:
-        return None
-    vertical = _panel_axis(mask.T) or _panel_axis(mask.T, broken=True)
-    if vertical is None:
-        return None
+    vertical = horizontal and (_panel_axis(mask.T) or _panel_axis(mask.T, broken=True))
+    compact = vertical is None
+    if compact:
+        # A short crop can leave only two narrow stripes on the other axis.
+        # Require unbroken spans in both directions and one long axis.
+        horizontal = _panel_axis(mask, compact=True)
+        if horizontal is None:
+            return None
+        vertical = _panel_axis(mask.T, compact=True)
+        if vertical is None:
+            return None
+        short_x = horizontal[2]-horizontal[1] < .5*mask.shape[1]
+        short_y = vertical[2]-vertical[1] < .5*mask.shape[0]
+        if short_x == short_y:
+            return None
     rows, left, right = horizontal
     cols, top, bottom = vertical
     if right-left >= .85*len(cols) and bottom-top >= .85*len(rows):
@@ -955,6 +966,15 @@ def _panel_visibility(frame, x, y):
     visible = np.ones_like(mask)
     visible[rows, left:right] = False
     visible[top:bottom, cols] = False
+    if compact:
+        # Chroma bleed can leave speckles at a stripe intersection. Keep
+        # the two-pixel allowance local to the corners inside the panel.
+        def fringe(axis):
+            padded = np.pad(axis, 2)
+            return np.logical_or.reduce([padded[i:i+len(axis)] for i in range(5)])
+
+        corners = fringe(rows)[top:bottom, None] & fringe(cols)[None, left:right]
+        visible[top:bottom, left:right] &= ~corners
     return visible
 
 

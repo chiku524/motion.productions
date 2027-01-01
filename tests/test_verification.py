@@ -80,7 +80,7 @@ def test_crowded_background_requires_texture_and_preserves_core_drift():
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
            missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False,
-           broken=False):
+           broken=False, panel_width=160):
     frames = []
     vertical = front_pass or texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
                            "vertical_panel")
@@ -116,7 +116,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 grid = ((x+y+grid_shift) % 64 < grid_width) | ((x-y+grid_shift) % 64 < grid_width)
                 frame[grid] = (12, 12, 225)
             elif texture in ("panel", "vertical_panel"):
-                panel = (x >= grid_shift) & (x < grid_shift+160)
+                panel = (x >= grid_shift) & (x < grid_shift+panel_width)
                 if not full_height:
                     panel &= (y >= 16) & (y < 128)
                 upright = (x-grid_shift+24) % 48 < grid_width
@@ -750,6 +750,40 @@ def test_panel_cannot_substitute_for_subject(tmp_path, edit, count, box, broken)
     result = verify_output(path, f"A blue {shape} moves right. Fixed camera.", 2)
     assert result["status"] == "fail"
     assert result["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] == count
+
+
+@pytest.mark.parametrize("texture,direction,span,width", [
+    ("panel", "right", 96, 6), ("vertical_panel", "down", 112, 10),
+])
+@pytest.mark.parametrize("box", [False, True])
+def test_compact_panel_preserves_shape(tmp_path, texture, direction, span, width, box):
+    path = encode(tmp_path / "small.mp4", texture=texture, grid_width=width, grid_shift=72,
+                  box=box, panel_width=span)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    assert verify_output(path, prompt, 2)["status"] == "pass"
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("edit,count", [({"missing_at": 17}, 47), ({"swap_at": 17}, 47), ({"partner": True}, 0)])
+def test_compact_panel_cannot_replace_a_subject(tmp_path, edit, count):
+    path = encode(tmp_path / "small.mp4", texture="panel", grid_width=10, grid_shift=72,
+                  panel_width=96, **edit)
+    report = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
+    assert report["status"] == "fail"
+    assert report["checks"]["ball_hue_shape"]["observed"] == count
+
+
+def test_compact_panel_requires_one_long_span():
+    from src.analysis.verification import _panel_visibility
+
+    frame = np.zeros((192, 256, 3), dtype=np.uint8)
+    y, x = np.indices(frame.shape[:2])
+    stripes = (x % 48 < 8) | (y % 40 < 8)
+    for width, height in [(96, 80), (80, 128)]:
+        mask = (x < width) & (y < height) & stripes
+        assert _panel_visibility(frame, *np.nonzero(mask)[::-1]) is None
 
 
 def test_broken_panel_requires_short_gaps_and_consistent_coverage():
