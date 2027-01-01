@@ -86,14 +86,15 @@ def zcr_bin(zcr: Any) -> int:
     return _edge_bin(_num(zcr), SOUND_V2_ZCR_EDGES)
 
 
-def broadband_pair(cells):
-    """One low tone and one higher noisy carrier in separate octaves."""
-    if len(cells) != 2:
+def broadband_mix(cells):
+    """One or two low tones and one higher noisy carrier in separate octaves."""
+    if len(cells) not in (2, 3):
         return False
-    low, high = sorted(cells, key=lambda c: c["band"])
-    return (low["band"] in (2, 3) and low["flat"] == 0
-            and high["band"] in (4, 5, 6) and high["flat"] in (2, 3)
-            and low["amp"] > 0 and high["amp"] > 0)
+    *tones, high = sorted(cells, key=lambda c: c["band"])
+    return (all(c["amp"] > 0 for c in cells)
+            and len({c["band"] for c in tones}) == len(tones)
+            and all(c["band"] in (2, 3) and c["flat"] == 0 for c in tones)
+            and high["band"] in (4, 5, 6) and high["flat"] in (2, 3))
 
 
 def sound_v2_bins(

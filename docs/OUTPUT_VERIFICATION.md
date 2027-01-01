@@ -741,6 +741,12 @@ For a [low tone plus a higher broadband sound](COMPOSITION.md#a-tone-and-a-broad
 
 All 288 local two-second H.264/AAC renders passed at 160×96. They combined low band/crossing pairs 2/0 and 3/1 at amplitude bin 7 with high pairs 4/1, 4/2, 5/2 and 6/3 at flatness 2 and 3. The sweep used attack bin 1, high amplitude/seed pairs 8/8, 6/16 and 7/42 and 22, 24, 30, 48, 50 and 60 fps. All 48 mismatched flatness requests failed, including 16 clean pairs checked as noisy. Filtering out the low tone, upper carrier or high-frequency floor in separate AAC edits failed the targeted layer and joint check in nine tests. These checks cannot recover the portion of the broadband sound inside the low octave or distinguish multiple independent noise sources.
 
+### Broadband mono trios
+
+For [two tones plus one broadband sound](COMPOSITION.md#two-tones-and-a-broadband-sound-in-mono), the verifier measures both lower octaves separately. It excludes the combined span of those adjacent octaves before measuring the broadband layer. All three layers must match in the same frames. The verifier still checks the original spectrum for unrequested energy and competing peaks. The mix cannot establish how much of the noise inside the two lower octaves came from the higher layer.
+
+All 240 local two-second 160×96 H.264/AAC clips passed. The low tones were `s2.06-2-0-1-0` and `s2.07-3-0-1-1`. We used the four high band/crossing pairs, two flatness bins and three amplitude/seed pairs from the preceding sweep at 12, 16, 20, 21, 22, 24, 30, 48, 50 and 60 fps. Each used attack bin 1. We also tested 36 mismatched flatness requests, including 12 clean trios scored as noisy. All failed the high layer. In 24 AAC edits, filtering out either low tone, the high carrier or the noise floor failed the targeted layer and joint check. Local balanced-worker probes replayed a trio at 12 and 60 fps using only cell IDs and frame rate.
+
 ### Slow broadband pairs
 
 At 12–21 fps, both layers use a whole number of carrier cycles over each full frame. The broadband layer now uses the long periodic envelope described below. When measuring the decoded mono sum, the verifier separates the low tone over the entire frame, takes the first 2,048 samples of the remaining signal and recomputes the frequency bins for that shorter window. It excludes the low octave when measuring flatness. The whole frame still contributes to level, tone isolation and coverage.

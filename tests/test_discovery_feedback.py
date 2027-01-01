@@ -653,12 +653,17 @@ def test_mono_layer_failure_selects_only_its_cell():
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-@pytest.mark.parametrize("count,failed,fps", [(2, "sound_mix", 24), (3, "sound_band_coverage", 24),
-                                              (3, "sound_tone_isolation", 60), (2, "sound_continuity", 30)])
-def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed, fps):
+@pytest.mark.parametrize("count,failed,fps,broadband", [
+    (2, "sound_mix", 24, False), (3, "sound_band_coverage", 24, False),
+    (3, "sound_tone_isolation", 60, False), (2, "sound_continuity", 30, False),
+    (3, "sound_mix", 12, True), (3, "sound_band_coverage", 60, True),
+])
+def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch, count, failed, fps, broadband):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     names = ("Secret Chime", "Private Reed", "Quiet Whistle")[:count]
     keys = ("s2.08-4-0-1-1", "s2.06-3-0-1-1", "s2.07-4-0-1-2")[:count]
+    if broadband:
+        keys = ("s2.08-5-3-1-2", "s2.07-3-0-1-1", "s2.06-2-0-1-0")
     bindings = [{"domain": "sound", "text": name, "recipe": keyspace.sound_v2_cell_summary(key)}
                 for name, key in zip(names, keys)]
     plan = SimpleNamespace(bindings=bindings[::-1], warnings=[], duration=2,

@@ -17,7 +17,7 @@ from ..knowledge.blend_depth import COLOR_ORIGIN_PRIMITIVES
 from ..audio.features import CELL_SAMPLE_RATE, FFT_MAX, has_cell_signal, measure_audio_frame
 from ..audio.timing import inspect_audio
 from ..knowledge.keyspace import (
-    SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_pair, sound_v2_bins,
+    SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix, sound_v2_bins,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -201,7 +201,7 @@ def _requirements(prompt, bindings):
             valid = (len(cues) in (2, 3)
                      and all(re.fullmatch(r"\s*,\s*plus\s+", text[a.end():b.start()])
                              for a, b in zip(cues, cues[1:]))
-                     and (broadband_pair(cells) or all(c["flat"] == 0 and c["amp"] > 0
+                     and (broadband_mix(cells) or all(c["flat"] == 0 and c["amp"] > 0
                                                        and 2 <= c["band"] <= 6 for c in cells))
                      and len({(c["band"], c["zcr"]) for c in cells}) == len(cells))
         elif isolated:
@@ -2695,8 +2695,14 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     check("mono_channels", channels == 1, channels, 1)
     if channels != 1:
         return
-    noisy = broadband_pair(cells)
+    noisy = broadband_mix(cells)
     intervals = list(_tone_intervals(cells))
+    if noisy:
+        # The clean layers occupy band 2, band 3 or both adjacent bands.
+        # Determine their joint span independently of prompt order.
+        tones = [span for span, cell in zip(intervals, cells) if not cell["flat"]]
+        tone_low = min(low for low, _ in tones)
+        tone_high = max(high for _, high in tones)
     if any((high - low) * min(2, frames) < 6 * fps for low, high in intervals):
         check("sound_mix", None, fps, "at least six frequency bins per tone interval within two frames")
         return
@@ -2758,8 +2764,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
                 continue
             if noisy and cell["flat"]:
                 # Retain the broadband floor when measuring the noisy layer.
-                # Only the low tone's interval is unavailable in a mono sum.
-                tone_low, tone_high = intervals[1-j]
+                # Exclude only the clean tones' octaves.
                 selected = (frequencies < tone_low) | (frequencies >= tone_high)
             isolated = np.where(selected, spectrum, 0)
             recovered = np.fft.irfft(isolated, n=chunk.size) * len(cells)
