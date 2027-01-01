@@ -305,9 +305,15 @@ At offset 24 we tested each shape and orientation with three separate changes. R
 
 The verifier now checks both signs of 1/4, 3/4, 1/5, 2/5, 3/5 and 4/5. At these slopes the number of pixels on successive parallel lines can vary near corners. The detector keeps the contiguous region around the image center with enough evidence. It joins fragments of the same stripe across gaps narrower than one pixel along the dominant axis. When a clean interior favors one shape but needs confirmation, a conflicting compression fringe cannot establish the opposite shape on its own.
 
-Independent H.264 fixtures rotated a 52-pixel square grid with seven-pixel blue stripes behind a matching blue disk or square traveling right. Each two-second clip contained 48 frames at 256×144. Before adding these directions, all 24 unshifted clips yielded zero detections. Afterward, 22 of 24 unshifted clips and 21 of 24 clips shifted by 19 pixels passed every frame. All 48 wrong-shape prompts yielded zero detections. At a slope of 4/5 and a shift of 19 pixels, removing or swapping the first ball left 47 detections. Adding another ball left zero.
+Independent H.264 fixtures rotated a 52-pixel square grid with seven-pixel blue stripes behind a matching blue disk or square traveling right. Each two-second clip contained 48 frames at 256×144. Before adding these directions, all 24 unshifted clips yielded zero detections. The initial implementation passed 22 of 24 unshifted clips and 21 of 24 clips shifted by 19 pixels on every frame. All 48 wrong-shape prompts yielded zero detections. At a slope of 4/5 and a shift of 19 pixels, removing or swapping the first ball left 47 detections. Adding another ball left zero.
 
-Four squares at slopes of ±1/4 or 2/5 lost one or two detections. A shifted ball at 2/5 lost five. These cases still fail verification. Compression can also affect frames after an edit. Swapping the first ball without the shift at 4/5 left only 36 detections. Arbitrary angles, wider stripes and larger occlusions remain open.
+Four squares at slopes of ±1/4 or 2/5 lost one or two detections. A shifted ball at 2/5 lost five. Compression also affected frames after an edit. Swapping the first ball without the shift at 4/5 initially left only 36 detections.
+
+#### Contours on rotated grids
+
+For near ties on these grids, the verifier now compares the mean distance of exposed transitions to the corresponding rectangle side and to the fitted circle. It requires at least 20 transitions and a winning area fit of at least 98%. The winning mean error must be at most half a pixel and no more than half its rival's error. A rival error from 0.75 to under two pixels still requires confirmation from neighboring frames. Two more measurements examine strong pixels closer to the stripes. When several provisional sizes disagree, the verifier selects the measured bounds closest to the median size.
+
+All 48 seven-pixel clips now passed every frame and all 48 wrong-shape requests yielded zero detections. We removed the subject, swapped its shape or added another subject in 18 tests around the six difficult frames. All failed as expected. Missing and changed subjects left 46 or 47 detections because losing a neighbor can invalidate an adjacent measurement. The extra subject left zero. Widening the stripes to nine pixels yielded 41 of 48 complete tracks and zero wrong-shape detections. Six squares and one disk still lost frames. Arbitrary angles and larger occlusions remain open.
 
 #### Confirming brief runs on shifted grids
 

@@ -994,11 +994,11 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
     # contour into a false straight edge. Keep a strong but ambiguous fit
     # from the clean interior for temporal confirmation in either direction.
     initial = [] if k >= 4 else None
-    point = _visible_shape(visible, x, y, box, initial)
+    point = _visible_shape(visible, x, y, box, initial, dense=k >= 4)
     if point or visible[y, x].sum() < 100:
         return point
     opposite = [] if k >= 4 else None
-    if _visible_shape(visible, x, y, not box, opposite) or opposite:
+    if _visible_shape(visible, x, y, not box, opposite, dense=k >= 4) or opposite:
         return None
 
     # A broad stripe can leave too little arc to distinguish the shapes.
@@ -1014,22 +1014,29 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         # spill into a false straight edge. Keep at least two lines clear.
         margins = ((2 if a == 2 else 1, .9), (3, .9), (5, .9))
     if k >= 4:
-        margins = ((k, .9), (k//2, .9), (2*k-1, .9))
+        margins = ((k, .9), (k//2, .9), (2*k-1, .9), (1, .95), (1, .8))
     provisional = initial or []
     for margin, cutoff in margins:
         near = exposed(margin)
         near[y, x] &= strength >= cutoff*median
         near |= visible
-        point = _visible_shape(near, x, y, box, provisional)
+        point = _visible_shape(near, x, y, box, provisional, dense=k >= 4)
         if point:
             return point
-        if _visible_shape(near, x, y, not box):
+        if _visible_shape(near, x, y, not box, dense=k >= 4):
             if initial:
                 break
             return None
     if candidates is not None:
         # Multiple measurements of the same stripes count as one candidate.
-        candidates.extend(provisional[:1])
+        if k >= 4 and len(provisional) >= 3:
+            # Prefer a measured extent close to the median when a stripe
+            # clips a side. Never extrapolate a larger hidden rectangle.
+            sizes = np.array([point[2][2:] for point in provisional])
+            deviations = abs(sizes - np.median(sizes, axis=0)).sum(axis=1)
+            candidates.append(provisional[np.argmin(deviations)])
+        else:
+            candidates.extend(provisional[:1])
     return None
 
 
@@ -1039,7 +1046,7 @@ def _opposing_edges(edges, along, start, length, span):
                for pos in (start-1, start+length-1))
 
 
-def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
+def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, dense=False):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -1091,7 +1098,23 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False):
     square_fit, disk_fit = score(rect), score(circle)
     fit, other = (square_fit, disk_fit) if box else (disk_fit, square_fit)
     uncertain = fit < other + .08
-    if uncertain and (fit < .95 or fit < other + .02):
+    edge_candidate = False
+    if uncertain and dense and fit >= .98 and fit > other and len(px) >= 20:
+        # A stripe can hide most of the pixels that distinguish the fits.
+        # Compare exposed transitions with the corresponding rectangle
+        # side and with the fitted radius, in sampled pixels.
+        vertical = np.minimum(abs(b-(left-1)), abs(b-(left+width-1)))
+        horizontal = np.minimum(abs(c-(top-1)), abs(c-(top+height-1)))
+        rect_error = np.mean(np.r_[vertical, horizontal])
+        disk_error = np.mean(abs(np.hypot(px-cx, py-cy)-radius))
+        error, rival = (rect_error, disk_error) if box else (disk_error, rect_error)
+        if error <= .5 and rival >= .75 and rival >= 2*error:
+            if rival >= 2:
+                uncertain = False
+            else:
+                # Weaker edge evidence still needs adjacent clear frames.
+                edge_candidate = True
+    if uncertain and not edge_candidate and (fit < .95 or fit < other + .02):
         return None
     if uncertain and perspective and box:
         # A hidden side shortens the exposed bounds. Even a near-perfect

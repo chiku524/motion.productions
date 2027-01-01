@@ -782,6 +782,8 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
 @pytest.mark.parametrize("a,b,shift,box", [
     (1, 4, 0, False), (-3, 4, 19, True), (1, 5, 0, True),
     (-2, 5, 0, False), (3, 5, 19, True), (4, 5, 0, False),
+    (1, 4, 0, True), (-1, 4, 0, True), (-1, 4, 19, True),
+    (2, 5, 19, False), (2, 5, 19, True),
 ])
 def test_rotated_grid_shape(tmp_path, a, b, shift, box):
     path = encode(tmp_path / "rotated.mp4", texture="rotated", angle=np.arctan(a/b),
@@ -802,6 +804,21 @@ def test_rotated_grid_cannot_supply_a_ball(tmp_path, edit, count):
     result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
     assert result["status"] == "fail"
     assert result["checks"]["ball_hue_shape"]["observed"] == count
+
+
+@pytest.mark.parametrize("a,b,shift,box,index", [
+    (1, 4, 0, True, 42), (-1, 4, 0, True, 1), (-1, 4, 19, True, 47),
+    (2, 5, 19, True, 34), (2, 5, 19, False, 35),
+])
+@pytest.mark.parametrize("edit", ["missing_at", "swap_at"])
+def test_rotated_grid_needs_actual_contours(tmp_path, a, b, shift, box, index, edit):
+    path = encode(tmp_path / "changed.mp4", texture="rotated", angle=np.arctan(a/b), box=box,
+                  grid_width=7, grid_shift=shift, **{edit: index})
+    shape = "cube" if box else "ball"
+    result = verify_output(path, f"A blue {shape} moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    # Losing a clear neighbor can also invalidate an adjacent edge candidate.
+    assert result["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] in (46, 47)
 
 
 @pytest.mark.parametrize("a,b", [(1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (3, 4), (1, 5), (2, 5), (3, 5), (4, 5)])
