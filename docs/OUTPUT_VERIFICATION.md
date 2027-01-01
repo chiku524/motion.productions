@@ -276,7 +276,13 @@ When both spans cover less than half their respective axes, the verifier require
 
 Before this change all eight centered 68-pixel-high test clips with 28-pixel row spacing failed and produced 11–30 wrong-shape detections each. Afterward all 144 two-second H.264 clips passed with zero wrong-shape detections. The sweep used 96- and 112-pixel widths, 64- and 68-pixel heights, offsets of 0, 72 and 144, stripe widths of 6, 8 and 10, both orientations and both shapes. All 32 one-frame removals and shape swaps left 47 detections. All 16 clips with an extra ball yielded zero.
 
-Spacing matters. At 40-pixel row spacing, the stripes covered the upper and lower edges of the moving subject. All eight centered clips failed with 18–33 detections out of 48. None produced a wrong-shape detection. These results apply to the tested synthetic grids and cannot establish reliability on arbitrary textures.
+### Opposite edges behind a panel
+
+At 40-pixel row spacing, stripes can hide the upper and lower edges of a moving subject. For a disk that fits at least 96% of the visible area and beats the rectangle, the verifier compares at least 20 exposed transitions on arcs spanning both sides of the center on each axis. To resolve a close result, the average radial error must be at most half a sampled pixel and at least 90% of transitions must be within one pixel. The rectangle must miss by at least 1.5 pixels on average. A square with three hidden sides needs a straight exposed edge along at least 80% of its span plus a filled interior and visible corner evidence. A completely enclosed grid cell cannot establish either shape.
+
+All 48 two-second H.264 clips with six-pixel stripes passed with zero wrong-shape detections. We used the [same panel dimensions and offsets](#grid-panels-cropped-on-both-axes), both orientations and both shapes. All 48 edited controls failed. The 16 shape swaps and 15 of 16 removals at frame 25 left 47 detections each. One removal left 45. Adding a second ball left zero detections in 16 clips.
+
+Eight centered clips with eight- or ten-pixel stripes still failed. Disk detections improved to 41–45 frames out of 48. Squares yielded 24–33. None produced a wrong-shape detection. Some frames showed no exposed boundary at all. The verifier leaves those frames unresolved. These results apply to synthetic grids and cannot establish reliability on arbitrary textures.
 
 ### Short breaks in grid lines
 

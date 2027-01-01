@@ -80,7 +80,7 @@ def test_crowded_background_requires_texture_and_preserves_core_drift():
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
            missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False,
-           broken=False, panel_width=160, panel_height=112):
+           broken=False, panel_width=160, panel_height=112, wide_rows=False):
     frames = []
     vertical = front_pass or texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
                            "vertical_panel")
@@ -120,7 +120,8 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 if not full_height:
                     panel &= (y >= 72-panel_height//2) & (y < 72+panel_height//2)
                 upright = (x-grid_shift+24) % 48 < grid_width
-                across = (y+12) % 40 < grid_width if panel_height == 112 else (y+2) % 28 < grid_width
+                pitch, phase = (40, 32) if wide_rows else (40, 12) if panel_height == 112 else (28, 2)
+                across = (y+phase) % pitch < grid_width
                 if broken:
                     upright &= (y+4) % 32 >= 6
                     across &= (x-grid_shift+16) % 40 >= 8
@@ -775,6 +776,29 @@ def test_compact_panel_cannot_replace_a_subject(tmp_path, edit, count, height):
     report = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
     assert report["status"] == "fail"
     assert report["checks"]["ball_hue_shape"]["observed"] == count
+
+
+@pytest.mark.parametrize("texture,direction", [("panel", "right"), ("vertical_panel", "down")])
+@pytest.mark.parametrize("box", [False, True])
+def test_panel_obscuring_opposite_edges(tmp_path, texture, direction, box):
+    path = encode(tmp_path / "edges.mp4", texture=texture, grid_width=6, grid_shift=72, box=box,
+                  panel_width=112, panel_height=68, wide_rows=True)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves {direction}. Fixed camera."
+    assert verify_output(path, prompt, 2)["status"] == "pass"
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("box", [False, True])
+def test_closed_grid_cell_cannot_identify_a_shape(box):
+    from src.analysis.verification import _visible_shape
+
+    y, x = np.indices((100, 100))
+    visible = ~(((x >= 24) & (x < 32)) | ((x >= 68) & (x < 76))
+                | ((y >= 24) & (y < 32)) | ((y >= 68) & (y < 76)))
+    field = ~visible | ((x >= 32) & (x < 68) & (y >= 32) & (y < 68))
+    assert _visible_shape(visible, *np.nonzero(field)[::-1], box, allow_hidden_side=True, panel=True) is None
 
 
 def test_small_panel_requires_exposed_stripe_ends_and_consistent_widths():

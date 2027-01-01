@@ -1306,7 +1306,7 @@ def _opposing_edges(edges, along, start, length, span):
                for pos in (start-1, start+length-1))
 
 
-def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=False, dense=False):
+def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=False, dense=False, panel=False):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -1337,12 +1337,17 @@ def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=Fal
     c, d = np.nonzero((mask[1:] != mask[:-1]) & visible[1:] & visible[:-1])
     if min(len(a), len(c)) < 8:
         # Grid stripes can hide both vertical or horizontal sides.
-        # Require two long, opposing straight edges before fitting a box
-        # from the remaining pixels. Still compare against the circle.
+        # Prefer two opposing straight edges and compare against the circle.
         if not (allow_hidden_side and box):
             return None
         sides = (c, d, top, height, width) if len(a) < 8 else (b, a, left, width, height)
         if not _opposing_edges(*sides):
+            # A compact panel can cover three sides. A single exposed
+            # side must be straight across most of a filled square with
+            # visible corners. Never infer a shape from a closed grid cell.
+            edges, along, start, length, span = sides
+            if panel and any(len(np.unique(along[edges == pos])) >= .8*span for pos in (start-1, start+length-1)):
+                return _grid_square(visible, x, y)
             return None
     px, py = np.r_[b+.5, d], np.r_[a, c+.5]
     design = np.column_stack((2*px, 2*py, np.ones_like(px)))
@@ -1375,16 +1380,25 @@ def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=Fal
     fit, other = (square_fit, disk_fit) if box else (disk_fit, square_fit)
     uncertain = fit < other + .08
     edge_candidate = False
-    if uncertain and dense and fit >= .98 and fit > other and len(px) >= 20:
+    curved = panel and not box and fit >= .96
+    if uncertain and (curved or (dense and fit >= .98)) and fit > other and len(px) >= 20:
         # A stripe can hide most of the pixels that distinguish the fits.
         # Compare exposed transitions with the corresponding rectangle
         # side and with the fitted radius, in sampled pixels.
         vertical = np.minimum(abs(b-(left-1)), abs(b-(left+width-1)))
         horizontal = np.minimum(abs(c-(top-1)), abs(c-(top+height-1)))
         rect_error = np.mean(np.r_[vertical, horizontal])
-        disk_error = np.mean(abs(np.hypot(px-cx, py-cy)-radius))
+        radial = abs(np.hypot(px-cx, py-cy)-radius)
+        disk_error = np.mean(radial)
         error, rival = (rect_error, disk_error) if box else (disk_error, rect_error)
-        if error <= .5 and rival >= .75 and rival >= 2*error:
+        if curved:
+            # Opposite bands may hide the top and bottom of a disk. Require
+            # exposed arcs on both sides of its center, with clear curvature
+            # even when the remaining area fits a rectangle almost as well.
+            spans = min(cx-px.min(), px.max()-cx, cy-py.min(), py.max()-cy) >= radius/3
+            if spans and error <= .5 and rival >= 1.5 and np.mean(radial <= 1) >= .9:
+                uncertain = False
+        elif error <= .5 and rival >= .75 and rival >= 2*error:
             if rival >= 2:
                 uncertain = False
             else:
@@ -1548,7 +1562,7 @@ def _subject_patch(frame, pixels, *, box=False, candidates=None):
         # disk. Once the panel is established, require evidence outside it.
         visible = _panel_visibility(frame, x, y)
         if visible is not None:
-            return _visible_shape(visible, x, y, box, candidates, allow_hidden_side=True)
+            return _visible_shape(visible, x, y, box, candidates, allow_hidden_side=True, panel=True)
     # Remove detached flecks before estimating bounds. Even a plausible
     # box can have an edge pulled sideways by unrelated window lights.
     component = _dominant_component(x, y) if coverage < .06 else None
