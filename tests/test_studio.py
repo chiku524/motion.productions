@@ -43,6 +43,46 @@ def test_lighting_moves_the_highlight_without_moving_the_subject(config):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("scene", ["A red ball left of a blue cube", "A blue cube follows a red ball to the right"])
+def test_pair_needs_matching_light_on_both_shapes(config, tmp_path, scene):
+    config["output"].update(width=256, height=144)
+    prompt = scene + " with centers 40% apart. Cool light from the left. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "lit.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    contrasts = result["checks"]["light_side"]["observed"]["medianRightMinusLeft"]
+    assert len(contrasts) == 2 and max(contrasts) <= -12
+    for old, new, key in [("Cool", "Warm", "light_cast"), ("from the left", "from the right", "light_side")]:
+        wrong = verify_output(path, prompt.replace(old, new), 2)
+        assert wrong["checks"][key]["status"] == "fail"
+    soft = verify_output(path, prompt.replace("Cool", "Soft cool"), 2)
+    assert soft["checks"]["paired_shadow_softness"]["status"] == "unsupported"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+def test_paired_light_rejects_opposite_key_on_one_subject(config, tmp_path):
+    paths = []
+    for side in ("left", "right"):
+        prompt = f"A red ball left of a blue cube with centers 40% apart. Warm light from the {side}. Fixed camera."
+        gen = ProceduralVideoGenerator(config=config)
+        gen.prepare(prompt, 2, seed=42)
+        paths.append(generate_full_video(prompt, 2, generator=gen, config=config, seed=42,
+                                         output_path=tmp_path / f"{side}.mp4"))
+        assert gen.last_verification["status"] == "pass"
+    altered = tmp_path / "split.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(paths[0]), "-i", str(paths[1]), "-filter_complex",
+                    "[0:v]crop=160:192:0:0[a];[1:v]crop=160:192:160:0[b];[a][b]hstack[v]",
+                    "-map", "[v]", "-map", "0:a", "-c:v", "libx264", "-c:a", "copy", str(altered)], check=True)
+    for side in ("left", "right"):
+        checks = verify_output(altered, prompt.replace("from the right", f"from the {side}"), 2)["checks"]
+        assert checks["two_subjects"]["status"] == checks["light_cast"]["status"] == "pass"
+        assert checks["light_side"]["status"] == "fail"
+        assert checks["light_side"]["observed"]["matches"] == 0
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
 def test_decoded_light_direction_across_second_boundary(config, tmp_path):
     config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
     prompt = "A Bright Ember ball. Light from the right. Fixed camera."

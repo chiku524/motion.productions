@@ -467,13 +467,15 @@ def _requirements(prompt, bindings):
         wants["ball"] = True
     elif take(r"box|cube|square|block"):
         wants["box"] = True
-    if wants.get("ball") or wants.get("box"):
+    if any(k in wants for k in ("ball", "box", "placement", "following")):
         light = take(r"((?:(?:warm|cool|soft|hard) ){0,2})light(?:ing)? from (?:the )?(left|right)")
         if light:
             wants["light_side"] = light[2]
             for word in light[1].split():
                 key = "light_cast" if word in ("warm", "cool") else "shadow_softness"
-                if key in wants:
+                if key == "shadow_softness" and ("placement" in wants or "following" in wants):
+                    unsupported.append("paired_shadow_softness")
+                elif key in wants:
                     unsupported.append("conflicting_light")
                     wants.pop(key)
                 else:
@@ -1726,7 +1728,7 @@ def _shadow_width(frame, box, side, *, angular=False):
     return (last-first+before+after)/max(width, height)
 
 
-def _light_cast(frame, box):
+def _light_cast(frame, box, *others):
     """Estimate the red-blue balance of midtone scenery around a tracked subject."""
     h, w = frame.shape[:2]
     left, top, width, height = box
@@ -1734,6 +1736,8 @@ def _light_cast(frame, box):
     rgb = frame[::4, ::4].astype(np.float32)
     y, x = np.ogrid[:h:4, :w:4]
     outside = (x < left) | (x >= left+width) | (y < top) | (y >= top+height)
+    for bx, by, bw, bh in others:
+        outside &= (x < bx) | (x >= bx+bw) | (y < by) | (y >= by+bh)
     level = rgb.mean(axis=2)
     red, green, blue = rgb.transpose(2, 0, 1)
     valid = (outside & (level >= 32) & (level <= 225) & (np.ptp(rgb, axis=2) <= .26*level)
@@ -1747,6 +1751,58 @@ def _light_cast(frame, box):
                 return None
             medians.append(np.median(patch))
     return medians
+
+
+def _check_lighting(measurements, wants, visible, fps, frames, check):
+    if "light_cast" in wants:
+        casts = measurements["light_cast"]
+        if visible and len(casts) == frames and all(c is not None for c in casts):
+            values = np.asarray(casts)
+            tone = wants["light_cast"]
+            matches = values >= .035 if tone == "warm" else values <= -.115
+            start, hits_cast, size = _weakest_window(matches.sum(axis=1) >= 3, fps, frames)
+            check("light_cast", hits_cast >= .8*size,
+                  {"startFrame": start, "matches": hits_cast, "frames": size,
+                   "medianRedMinusBlueRatio": round(float(np.median(values)), 4)},
+                  f"{tone} in at least three quadrants in >= 80% of each window")
+        else:
+            check("light_cast", None)
+    if "light_side" in wants:
+        contrast = measurements["light_side"]
+        if not visible or len(contrast) != frames or any(None in row for row in contrast):
+            check("light_side", None)
+            return
+        side = wants["light_side"]
+        sign = 1 if side == "right" else -1
+        values = np.asarray(contrast)
+        # Require the requested light on every subject in the same frames.
+        start, matches, size = _weakest_window((sign*values >= 12).all(axis=1), fps, frames)
+        medians = np.median(values, axis=0).round(3).tolist()
+        check("light_side", matches >= .8*size,
+              {"startFrame": start, "matches": matches, "frames": size,
+               "medianRightMinusLeft": medians[0] if len(medians) == 1 else medians},
+              f"{side} brighter by >= 12 in >= 80% of each window")
+
+
+def _lit_box(frame, pixels):
+    """Exclude tinted floor reflections only when two chroma cutoffs agree on the box."""
+    x, y = pixels
+    if len(x) < 100:
+        return None
+    strength = np.ptp(frame[y, x], axis=1)
+    peak = np.percentile(strength, 99)
+    points = []
+    for fraction in (.34, .44):
+        keep = strength >= fraction*peak
+        if keep.mean() < .8:
+            return None
+        point = _patch(frame, (x[keep], y[keep]), box=True)
+        if not point:
+            return None
+        points.append(point)
+    if np.max(np.abs(np.subtract(points[0][2], points[1][2]))) <= 3:
+        return points[0]
+    return None
 
 
 def _box_light_contrast(frame, box):
@@ -1967,11 +2023,11 @@ def _video(path, wants):
             if "shadow_softness" in measurements:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
                 measurements["shadow_softness"].append(width)
-            if "light_cast" in measurements:
+            if "light_cast" in measurements and track:
                 measurements["light_cast"].append(_light_cast(frame, box) if box else None)
-            if "light_side" in measurements:
+            if "light_side" in measurements and track:
                 contrast_fn = _box_light_contrast if wants.get("box") else _light_contrast
-                measurements["light_side"].append(contrast_fn(frame, box) if box else None)
+                measurements["light_side"].append([contrast_fn(frame, box) if box else None])
             if "finish" in measurements:
                 measurements["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
@@ -1999,7 +2055,10 @@ def _video(path, wants):
                 for indices, mask in zip(groups.values(), pixels):
                     if len(indices) == 1:
                         i = indices[0]
-                        pair[i] = locate(frame, mask, box=shapes[i])
+                        if shapes[i] and "light_side" in wants:
+                            pair[i] = _lit_box(frame, mask)
+                        if pair[i] is None:
+                            pair[i] = locate(frame, mask, box=shapes[i])
                     else:
                         i, j = indices
                         pair[i], pair[j] = _shape_pair(frame, mask, [shapes[i], shapes[j]])
@@ -2033,6 +2092,13 @@ def _video(path, wants):
                     paired.append((pair, None))
                 elif (wants.get("placement") or wants.get("following")) and all(pair):
                     paired.append((pair, frame.shape[1::-1] if wants.get("placement") else frame.shape[1]))
+                    if "light_cast" in measurements:
+                        measurements["light_cast"].append(_light_cast(frame, *pair_boxes))
+                    if "light_side" in measurements:
+                        measurements["light_side"].append([
+                            (_box_light_contrast if angular else _light_contrast)(frame, bounds)
+                            for angular, bounds in zip(shapes, pair_boxes)
+                        ])
                     for is_box, bounds in zip(shapes, pair_boxes):
                         if is_box and "box_width" in measurements:
                             measurements["box_width"].append(bounds[2]/frame.shape[1])
@@ -3136,6 +3202,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
+    if wants.get("placement") or wants.get("following"):
+        _check_lighting(measurements, wants, len(paired) == frames, fps, frames, check)
     if "box_width" in wants or "diameter" in wants:
         if wants.get("placement") or wants.get("following"):
             visible = len(paired) == frames
@@ -3177,31 +3245,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                       f"{softness} shadow width in [{lower}, {upper}) of subject size in >= 80% of each window")
             else:
                 check("shadow_softness", None)
-        if "light_cast" in wants:
-            casts = measurements["light_cast"]
-            if visible and all(c is not None for c in casts):
-                values = np.asarray(casts)
-                tone = wants["light_cast"]
-                matches = values >= .035 if tone == "warm" else values <= -.115
-                start, hits_cast, size = _weakest_window(matches.sum(axis=1) >= 3, fps, frames)
-                check("light_cast", hits_cast >= .8*size,
-                      {"startFrame": start, "matches": hits_cast, "frames": size,
-                       "medianRedMinusBlueRatio": round(float(np.median(values)), 4)},
-                      f"{tone} in at least three quadrants in >= 80% of each window")
-            else:
-                check("light_cast", None)
-        if "light_side" in wants:
-            contrast_samples = measurements["light_side"]
-            side = wants["light_side"]
-            sign = 1 if side == "right" else -1
-            if visible and None not in contrast_samples:
-                start, matches, size = _weakest_window([sign*c >= 12 for c in contrast_samples], fps, frames)
-                check("light_side", matches >= .8*size,
-                      {"startFrame": start, "matches": matches, "frames": size,
-                       "medianRightMinusLeft": round(float(np.median(contrast_samples)), 3)},
-                      f"{side} brighter by >= 12 in >= 80% of each window")
-            else:
-                check("light_side", None)
+        _check_lighting(measurements, wants, visible, fps, frames, check)
         if visible:
             hits = _contacts(centers)
         if "path" in wants:

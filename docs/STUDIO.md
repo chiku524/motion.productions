@@ -39,6 +39,10 @@ Vertical arrangements, other moving pairs and pairs of the same shape still use 
 
 For one non-bouncing cube or box, specify the horizontal span of its full silhouette from 10% to 26% of the frame width. Use one size request per shot. The geometry binding records the requested fraction. The procedural renderer uses half that fraction as the horizontal radius. In the studio a rotated cube shows more than one face, so the planner divides this radius by the sum of the absolute horizontal projections of the cube’s three axes. Both renderers therefore target a 256-pixel span in a 1280-pixel frame at 20%. [Decoded verification](OUTPUT_VERIFICATION.md#measuring-box-width) checks the visible result. The height follows the geometry and camera angle.
 
+## Lighting two subjects
+
+Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. Paired shadow softness and individual material finishes remain outside this check.
+
 ## Shadow softness
 
 Try “A Bright Ember cube moves right. Hard warm light from the left. Fixed camera.” Swap “Hard” for “Soft” to broaden the shadow and the specular highlight. The color and softness words can appear in either order. The preview records `lightSize` as 0.15 for hard light or 0.54 for soft light. The [independent shadow check](OUTPUT_VERIFICATION.md#hard-and-soft-studio-shadows) measures the encoded floor shadow.

@@ -247,6 +247,10 @@ A missed [three-ball transfer](OUTPUT_VERIFICATION.md#three-ball-collisions) ret
 
 For [four to six balls](COMPOSITION.md#longer-chains-and-named-participants), the same probe stores colors in transfer order, omitting quoted names. It requires full group visibility and all contacts, including every requested impact. A six-ball probe at 256×144 passed after a simulated visibility failure.
 
+### Lighting probes for pairs
+
+When a studio placement or following prompt specifies light direction, the balanced worker stores the side and optional warm or cool cast with the pair. It can retry a missed lighting check while retaining the shapes, color bindings, relation and any recorded spacing, heading and sizes. A hit requires the group checks, a stable background and every requested lighting check. Local two-second probes recovered a simulated direction failure on a stationary pair and a simulated cast failure on a following pair. These tests exercise the retry path. Desktop recovery rates still need measurement.
+
 ### Light direction probes
 
 A failed light direction check on a [ball](OUTPUT_VERIFICATION.md#light-direction-on-a-sphere) or [cube](OUTPUT_VERIFICATION.md#light-direction-on-a-box) in the analytic studio puts the shape, color and requested light direction into the balanced queue. When the brief specifies a [warm or cool cast](OUTPUT_VERIFICATION.md#warm-and-cool-studio-lighting), a failure of either lighting check queues both controls together. The probe must reproduce both. A requested [hard or soft shadow](OUTPUT_VERIFICATION.md#hard-and-soft-studio-shadows) also travels with the lighting controls. A local probe for a warm, hard light on a registry-colored cube passed all three decoded lighting checks. A ball probe can also test [sphere finish](OUTPUT_VERIFICATION.md#sphere-finish) alone or together with lighting. The probe uses a stationary subject and fixed camera at 256×144. A hit requires the studio backend, passing checks for the requested shape and fixed background, and a pass for each requested surface control.

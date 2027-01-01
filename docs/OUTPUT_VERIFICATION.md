@@ -547,6 +547,14 @@ At least three quadrant medians must reach +0.035 for warm or −0.115 or lower 
 
 In 48 two-second H.264 clips we combined Deep Ocean Blue and Bright Ember, moving balls and cubes, left and right lighting, and warm, cool or unspecified casts. The two runs used 320×192 with seed 42 and 256×144 with seed 8. All passed and all 48 swapped-shape requests failed. On a cool field the moving blue ball initially appeared in only 42 frames under right lighting at 320×192. Retrying with higher chroma thresholds and requiring an elliptical outline recovered the six missing detections.
 
+## Lighting on two subjects
+
+For placement and following, `light_side` measures both tracked shapes in prompt order. Both must be brighter on the requested side by at least 12 levels in the same frames, covering at least 80% of every window. The report gives two medians in `medianRightMinusLeft`. A single subject still reports one number. The optional `light_cast` check masks both bounding boxes before sampling the background. Missing tracks leave lighting unsupported.
+
+Cool floor reflections can stretch a blue cube's apparent height. For an individually segmented box under directional light, the tracker tries two chroma thresholds at 34% and 44% of the 99th percentile. Both must retain at least 80% of the pixels, fit a box and agree on its position and dimensions within three pixels. Otherwise the standard tracker runs.
+
+All 48 two-second clips passed at 24 fps across six red and blue pair arrangements, two key directions, warm and cool casts and two resolutions (256×144 and 320×192). Reversing the requested direction failed in 48 of 48 cases. Swapping the cast also failed in 48 of 48. A composite with opposite lighting on the two subjects passed shape and cast checks but matched zero frames for either shared direction. These measurements cover visible lighting cues on simple geometry. They cannot establish physical realism or verify paired shadow softness.
+
 ## Light direction on a sphere
 
 “A Bright Ember ball moves right. Light from the left. Fixed camera.”

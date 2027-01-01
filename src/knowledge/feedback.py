@@ -124,6 +124,10 @@ def _group_target(wants, failed, duration, *, studio=False):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
     dimensions = {}
+    lighting = {}
+    if studio and kind in ("placement", "following") and "light_side" in wants:
+        lighting = {k: wants[k] for k in ("light_side", "light_cast") if k in wants}
+        required = required | lighting.keys()
     if kind in ("placement", "following") and ("diameter" in wants or "box_width" in wants):
         if not {"diameter", "box_width"} <= wants.keys():
             return None
@@ -147,6 +151,8 @@ def _group_target(wants, failed, duration, *, studio=False):
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
     if dimensions:
         fields.update(dimensions=dimensions, studio=bool(studio))
+    if lighting:
+        fields.update(lighting=lighting, studio=True)
     if pan:
         fields.update(pan=pan, landscape=setting)
     if any(wants.get("pair_boxes", ())):
@@ -799,7 +805,13 @@ def _probe_prompt(fields):
         if "dimensions" in fields:
             sizes = fields["dimensions"]
             brief += (f" Diameter {100*sizes['diameter']:.4f}% of frame width."
-                      f" Width {100*sizes['box_width']:.4f}% of frame width. Fixed camera.")
+                      f" Width {100*sizes['box_width']:.4f}% of frame width.")
+        if "lighting" in fields:
+            light = fields["lighting"]
+            cast = light["light_cast"] + " " if "light_cast" in light else ""
+            brief += f" {cast}light from the {light['light_side']}."
+        if "dimensions" in fields or "lighting" in fields:
+            brief += " Fixed camera."
         return brief
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
@@ -908,6 +920,8 @@ def _probe_hit(fields, result):
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
     if kind in ("placement", "following"):
+        if "lighting" in fields:
+            required = required | fields["lighting"].keys() | {"fixed_background"}
         for key, value in fields.get("dimensions", {}).items():
             expected = checks.get(key, {}).get("expected")
             if not isinstance(expected, (float, int)) or round(expected, 6) != value:
