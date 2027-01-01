@@ -256,9 +256,17 @@ A single ball or axis-aligned box can travel along one stripe and cross another 
 
 Outside both stripes, the verifier fits a circle to the visible boundary and a rectangle to the visible bounds. It compares the intersection over union of each candidate with the exposed pixels. The better fit must lead by at least eight percentage points and reach 85% for a circle or 90% for a box. A narrow exposed arc can still locate a disk. For a box, the estimated center can shift when one face disappears into a stripe.
 
-At least 100 matching pixels and 18% of the estimated area must remain exposed. The center must match and gaps anywhere inside the candidate must occupy at most 5% of its area. The verifier cannot determine what is hidden behind matching pixels. Rotated boxes and diagonal bands need separate checks.
+A standalone measurement needs at least 100 exposed matching pixels covering at least 18% of the estimated area. The center must match and gaps anywhere inside the candidate must occupy at most 5% of its area. The verifier cannot determine what is hidden behind matching pixels. Rotated boxes and diagonal bands need separate checks.
 
-In independent two-second H.264 fixtures at 24 fps, a Harbor Blue subject moved right or down by about 55% of the corresponding dimension. Both shapes passed all 48 frames with 16- and 20-pixel stripes at 256×144 and 144×256. With 24-pixel stripes both boxes passed, but the balls were only detected in 40 frames each. Scaling the 16-pixel case to 80-pixel stripes at 1280×720 and 720×1280 yielded four passes. All 16 swapped-shape requests failed. Removing the ball for one frame at 256×144 yielded 47 detections and adding a second ball yielded zero.
+In independent two-second H.264 fixtures at 24 fps, a Harbor Blue subject moved right or down by about 55% of the corresponding dimension. Both shapes passed all 48 frames with 16- and 20-pixel stripes at 256×144 and 144×256. With 24-pixel stripes both boxes passed. The original standalone check detected the balls in only 40 frames each. Scaling the 16-pixel case to 80-pixel stripes at 1280×720 and 720×1280 yielded four passes. All 16 swapped-shape requests failed. Removing the ball for one frame at 256×144 yielded 47 detections and adding a second ball yielded zero.
+
+### Small arcs at a wide crossing
+
+Where one horizontal and one vertical stripe cross, the verifier can measure a disk with 10% to 18% exposed. It still needs at least 100 matching pixels outside the stripes. The circle fit must score at least 90% and beat the rectangle by 15 percentage points. Exposed transitions must span at least 80% of the fitted diameter along one axis, and at least 90% must lie within one sampled pixel of the fitted circle.
+
+Each such measurement needs independent detections before and after the run. Up to eight consecutive frames can qualify if all meet these arc tests. Centers must follow the line between the two detections and dimensions must match the starting size within two sampled pixels or 8% per axis, whichever is larger. The verifier records the measured positions and lists confirmed frames in `gridFrames`. Missing evidence breaks the run.
+
+In 48-frame H.264 fixtures at 24 fps, both 24-pixel crossings improved from 40 to 48 ball detections. Frames 23 through 30 qualified on the arc measurements. All 20 clips with 16, 18, 20, 22 and 24 pixel stripes passed for balls and boxes moving right at 256×144 or down at 144×256. All 20 wrong-shape requests failed. Removing the ball or swapping in a box at each of the eight frames in each direction failed all 32 checks. At 26 pixels all four clips failed, with 37 and 38 ball detections. Longer crossings and more extreme coverage remain unresolved.
 
 ### Repeated grids
 

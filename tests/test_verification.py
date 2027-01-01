@@ -80,7 +80,7 @@ def test_crowded_background_requires_texture_and_preserves_core_drift():
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
            missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False, front_pass=False,
-           broken=False, panel_width=160, panel_height=112, wide_rows=False):
+           broken=False, panel_width=160, panel_height=112, wide_rows=False, cross_half=None):
     frames = []
     vertical = front_pass or texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective",
                            "vertical_panel")
@@ -130,7 +130,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 half = 5 if texture == "vertical_grid" else 4
                 frame[(abs(y % 48 - 23.5) < half) | (abs(x % 64 - 31.5) < half)] = (12, 12, 225)
             elif texture in ("cross", "vertical_cross"):
-                half = 10 if texture == "vertical_cross" else 8
+                half = cross_half or (10 if texture == "vertical_cross" else 8)
                 frame[72-half:72+half] = (12, 12, 225)
                 frame[:, 128-half:128+half] = (12, 12, 225)
             elif texture == "broad":
@@ -1165,6 +1165,38 @@ def test_box_emerging_from_a_broad_stripe_keeps_direction(tmp_path):
     result = verify_output(path, "A blue cube moves down. Fixed camera.", 2)
     assert result["status"] == "pass", result
     assert result["travel"]["largestStep"] <= result["travel"]["stepLimit"]
+
+
+@pytest.mark.parametrize("texture,direction", [("cross", "right"), ("vertical_cross", "down")])
+@pytest.mark.parametrize("fault", [{}, {"missing_at": 26}, {"swap_at": 27}])
+def test_wide_cross_requires_measured_arcs(tmp_path, texture, direction, fault):
+    path = encode(tmp_path / "wide.mp4", texture=texture, cross_half=12, **fault)
+    result = verify_output(path, f"A blue ball moves {direction}. Fixed camera.", 2)
+    if fault:
+        assert result["checks"]["ball_hue_shape"]["status"] == "fail"
+        assert not set(fault.values()).intersection(result.get("gridFrames", []))
+    else:
+        assert result["status"] == "pass", result
+        assert result["checks"]["ball_hue_shape"]["observed"] == 48
+        assert result["gridFrames"] == list(range(23, 31))
+        assert verify_output(path, f"A blue cube moves {direction}.", 2)["status"] == "fail"
+
+
+def test_cross_run_needs_two_anchors_and_consistent_evidence():
+    from src.analysis.verification import _grid_track
+
+    def point(i):
+        return (.2+i*.03, .5, (20+6*i, 80, 40, 40))
+
+    def track(run):
+        return _grid_track([(point(0), None), *run, (point(len(run)+1), None)], (200, 200, 3), {})
+
+    arcs = [(None, (*point(i), "cross")) for i in range(1, 10)]
+    assert len(track(arcs[:8])) == 10
+    assert len(track(arcs)) == 2
+    assert len(track(arcs[:7] + [(None, point(8))])) == 2
+    assert len(track(arcs[:7] + [(None, (*point(9), "cross"))])) == 2
+    assert len(track(arcs[:7] + [(None, None)])) == 2
 
 
 def test_vertical_cross_keeps_partly_hidden_arc(tmp_path):

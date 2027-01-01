@@ -929,11 +929,12 @@ def _strip_texture(frame, x, y):
     return np.nonzero(mask)[::-1]
 
 
-def _crossed_bands(frame, x, y, box):
+def _crossed_bands(frame, x, y, box, candidates=None):
     """Compare box and circle fits on pixels outside perpendicular stripes or a grid."""
     h, w = frame.shape[:2]
     rows = np.bincount(y, minlength=h) >= .85*w
     cols = np.bincount(x, minlength=w) >= .85*h
+    single_cross = True
     for axis in (rows, cols):
         if not .06 < axis.mean() <= .25:
             return None
@@ -942,7 +943,9 @@ def _crossed_bands(frame, x, y, box):
         edges = np.flatnonzero(np.diff(np.r_[False, axis, False]))
         if len(edges) > 16 or np.any(np.diff(edges)[1::2] < 4):
             return None
-    return _visible_shape(~rows[:, None] & ~cols, x, y, box)
+        single_cross &= len(edges) == 2
+    return _visible_shape(~rows[:, None] & ~cols, x, y, box,
+                          cross_candidates=candidates if single_cross and not box else None)
 
 
 def _parallel_stripes(rows, minimum=.06):
@@ -1313,7 +1316,8 @@ def _opposing_edges(edges, along, start, length, span):
                for pos in (start-1, start+length-1))
 
 
-def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=False, dense=False, panel=False):
+def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=False, dense=False, panel=False,
+                   cross_candidates=None):
     """Compare a disk and rectangle using only pixels outside detected stripes."""
     h, w = visible.shape
     exposed = visible[y, x]
@@ -1439,7 +1443,15 @@ def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=Fal
             return None
     shape = rect if box else circle
     area = shape.sum()
-    if len(u) < .18*area or not mask[round(cy), round(cx)] or np.count_nonzero(shape & ~mask) > .05*area:
+    if not mask[round(cy), round(cx)] or np.count_nonzero(shape & ~mask) > .05*area:
+        return None
+    if len(u) < .18*area:
+        # At the crossing only small arcs remain. Require measured curvature
+        # on opposite sides and a stronger fit before checking nearby frames.
+        if (cross_candidates is not None and len(u) >= .10*area and fit >= .90 and fit >= other + .15
+                and max(np.ptp(px), np.ptp(py)) >= 1.6*radius
+                and np.mean(abs(np.hypot(px-cx, py-cy)-radius) <= 1) >= .90):
+            cross_candidates.append((float(cx/w), float(cy/h), bounds, "cross"))
         return None
     if dense and box and not uncertain:
         bounds = _filled_edges(mask, *bounds)
@@ -1588,7 +1600,7 @@ def _subject_patch(frame, pixels, *, box=False, candidates=None):
             if point:
                 return point
         if coverage <= .45:
-            point = (_crossed_bands(frame, x, y, box) or _diagonal_grid(frame, x, y, box, candidates)
+            point = (_crossed_bands(frame, x, y, box, candidates) or _diagonal_grid(frame, x, y, box, candidates)
                      or _perspective_grid(frame, x, y, box, candidates))
             if point:
                 return point
@@ -1710,9 +1722,16 @@ def _grid_track(observations, shape, measurements):
         start = i
         while i < len(points) and not points[i] and observations[i][1]:
             i += 1
-        if i-start > 4:
+        if i-start > 8:
             continue
         run = [candidate for _, candidate in observations[start:i]]
+        # Small arcs at a wide crossing need independent observations on
+        # both sides. Only these stronger fits qualify beyond four frames.
+        crosses = sum(p[3:] == ("cross",) for p in run)
+        if crosses and (not start or i == len(points)):
+            continue
+        if len(run) > 4 and crosses != len(run):
+            continue
         if start == 0:
             valid = _consistent_grid_edge(points[i:i+4][::-1], run[::-1], shape)
         elif i == len(points):
