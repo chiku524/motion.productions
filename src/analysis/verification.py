@@ -1027,6 +1027,13 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
             if initial:
                 break
             return None
+    if candidates is not None and k >= 4 and box and not provisional:
+        for margin in (k, k//2, 1):
+            near = exposed(margin)
+            near[y, x] &= strength >= .9*median
+            square = _grid_square(near | visible, x, y)
+            if square:
+                provisional.append(square)
     if candidates is not None:
         # Multiple measurements of the same stripes count as one candidate.
         if k >= 4 and len(provisional) >= 3:
@@ -1038,6 +1045,49 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         else:
             candidates.extend(provisional[:1])
     return None
+
+
+def _filled_edges(mask, left, top, width, height):
+    """Recover full rows and columns cut off by the stripe exclusion margin."""
+    right, bottom = left+width, top+height
+    for _ in range(min(width, height)//5):
+        grow_left = left > 0 and mask[top:bottom, left-1].all()
+        grow_right = right < mask.shape[1] and mask[top:bottom, right].all()
+        grow_top = top > 0 and mask[top-1, left:right].all()
+        grow_bottom = bottom < mask.shape[0] and mask[bottom, left:right].all()
+        if not (grow_left or grow_right or grow_top or grow_bottom):
+            break
+        left -= int(grow_left)
+        right += int(grow_right)
+        top -= int(grow_top)
+        bottom += int(grow_bottom)
+    return left, top, right-left, bottom-top
+
+
+def _grid_square(visible, x, y):
+    """Measure an exposed square when stripes obscure most edge transitions."""
+    h, w = visible.shape
+    exposed = visible[y, x]
+    if exposed.sum() < 100:
+        return None
+    u, v = x[exposed], y[exposed]
+    left, top = int(u.min()), int(v.min())
+    width, height = int(u.max())-left+1, int(v.max())-top+1
+    if min(width, height) < 24 or min(width, height) < .9*max(width, height):
+        return None
+    area = width*height
+    region = np.s_[top:top+height, left:left+width]
+    if len(u) < .35*area or len(u) < .98*visible[region].sum():
+        return None
+    mask = np.zeros_like(visible)
+    mask[y, x] = True
+    if mask[region].sum() < .995*area:
+        return None
+    cx, cy = left+(width-1)/2, top+(height-1)/2
+    corners = np.hypot(u-cx, v-cy) > .52*max(width, height)
+    if corners.sum() < .01*area:
+        return None
+    return (float(cx/w), float(cy/h), (left, top, width, height))
 
 
 def _opposing_edges(edges, along, start, length, span):
@@ -1096,6 +1146,19 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, de
         return np.count_nonzero(candidate[v, u]) / (len(u) + np.count_nonzero(candidate & visible & ~mask))
 
     square_fit, disk_fit = score(rect), score(circle)
+    if dense and .95 <= disk_fit < .98 and disk_fit > square_fit:
+        # A single exposed arc can bias the algebraic center. Compare nearby
+        # centers against all exposed pixels, keeping the measured median
+        # distance to the contour as the radius for each trial.
+        origin_x, origin_y = cx, cy
+        for dx in (-2, -1, 0, 1, 2):
+            for dy in (-2, -1, 0, 1, 2):
+                tx, ty = origin_x + dx, origin_y + dy
+                r = np.median(np.hypot(px-tx, py-ty))
+                trial = (xx-tx)**2 + (yy-ty)**2 <= r**2
+                quality = score(trial)
+                if quality > disk_fit:
+                    cx, cy, radius, circle, disk_fit = tx, ty, r, trial, quality
     fit, other = (square_fit, disk_fit) if box else (disk_fit, square_fit)
     uncertain = fit < other + .08
     edge_candidate = False
@@ -1144,6 +1207,10 @@ def _visible_shape(visible, x, y, box, candidates=None, *, perspective=False, de
     area = shape.sum()
     if len(u) < .18*area or not mask[round(cy), round(cx)] or np.count_nonzero(shape & ~mask) > .05*area:
         return None
+    if dense and box and not uncertain:
+        bounds = _filled_edges(mask, *bounds)
+        left, top, width, height = bounds
+        cx, cy = left+(width-1)/2, top+(height-1)/2
     point = (float(cx/w), float(cy/h), bounds)
     if uncertain:
         candidates.append(point)

@@ -807,6 +807,22 @@ def test_rotated_grid_cannot_supply_a_ball(tmp_path, edit, count):
 
 
 @pytest.mark.parametrize("a,b,shift,box,index", [
+    (1, 4, 0, True, 42), (-1, 4, 0, True, 1), (-1, 4, 19, True, 46),
+    (1, 5, 0, True, 43), (-1, 5, 0, True, 0), (1, 5, 19, True, 1), (2, 5, 19, False, 32),
+])
+def test_wide_rotated_stripes_require_visible_subject(tmp_path, a, b, shift, box, index):
+    shape = "cube" if box else "ball"
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    for name, edit in [("original", {}), ("swapped", {"swap_at": index}), ("missing", {"missing_at": index})]:
+        path = encode(tmp_path / f"{name}.mp4", texture="rotated", angle=np.arctan(a/b), box=box,
+                      grid_width=9, grid_shift=shift, **edit)
+        result = verify_output(path, prompt, 2)
+        assert result["status"] == ("fail" if edit else "pass"), result
+        count = result["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"]
+        assert count in ((45, 46, 47) if edit else (48,))
+
+
+@pytest.mark.parametrize("a,b,shift,box,index", [
     (1, 4, 0, True, 42), (-1, 4, 0, True, 1), (-1, 4, 19, True, 47),
     (2, 5, 19, True, 34), (2, 5, 19, False, 35),
 ])
