@@ -948,7 +948,7 @@ def _parallel_stripes(rows, minimum=.06):
 def _panel_axis(mask, *, broken=False, compact=False):
     """Find repeated parallel runs with a shared, partially visible span."""
     h, w = mask.shape
-    length = max(64, .36*w) if compact else .5*w
+    length = max(62, .36*w) if compact else .5*w
     rows = np.flatnonzero(mask.sum(axis=1) >= (.78 if broken else 1)*length)
     if not len(rows):
         return None
@@ -974,7 +974,13 @@ def _panel_axis(mask, *, broken=False, compact=False):
         if support.min() < .72 or np.median(support) < .78:
             return None
     elif support.min() < .95:
-        return None
+        # The subject can extend some runs as it enters a cropped grid.
+        # Accept only a common uninterrupted core with one stable end.
+        if not compact or min(np.ptp(starts[long_runs]), np.ptp(ends[long_runs])) > 2:
+            return None
+        start, end = int(starts[long_runs].max()), int(ends[long_runs].min())
+        if end-start < length:
+            return None
     return bands, start, end
 
 
@@ -987,7 +993,7 @@ def _panel_visibility(frame, x, y):
     compact = vertical is None
     if compact:
         # A short crop can leave only two narrow stripes on the other axis.
-        # Require unbroken spans in both directions and one long axis.
+        # Require uninterrupted spans in both directions.
         horizontal = _panel_axis(mask, compact=True)
         if horizontal is None:
             return None
@@ -996,10 +1002,24 @@ def _panel_visibility(frame, x, y):
             return None
         short_x = horizontal[2]-horizontal[1] < .5*mask.shape[1]
         short_y = vertical[2]-vertical[1] < .5*mask.shape[0]
-        if short_x == short_y:
+        if not (short_x or short_y):
             return None
+        if short_x and short_y:
+            # Avoid masking a small subject as a grid. Require comparable,
+            # narrow stripes with visible ends beyond the crossings.
+            for bands, start, end in ((horizontal[0], *vertical[1:]), (vertical[0], *horizontal[1:])):
+                edges = np.flatnonzero(np.diff(np.r_[False, bands, False]))
+                widths = edges[1::2]-edges[::2]
+                if (edges[0]-start < 2 or end-edges[-1] < 2 or widths.max()-widths.min() > 3
+                        or widths.sum() > .35*(end-start)):
+                    return None
     rows, left, right = horizontal
     cols, top, bottom = vertical
+    # A subject crossing the ends can temporarily extend a short grid
+    # past half the image. Keep allowing chroma bleed at those tips.
+    if compact and right-left < .7*len(cols) and bottom-top < .7*len(rows):
+        left, right = max(0, left-1), min(len(cols), right+1)
+        top, bottom = max(0, top-1), min(len(rows), bottom+1)
     if right-left >= .85*len(cols) and bottom-top >= .85*len(rows):
         return None
     if rows[:top].any() or rows[bottom:].any() or cols[:left].any() or cols[right:].any():
@@ -1336,7 +1356,10 @@ def _visible_shape(visible, x, y, box, candidates=None, *, allow_hidden_side=Fal
         return np.count_nonzero(candidate[v, u]) / (len(u) + np.count_nonzero(candidate & visible & ~mask))
 
     square_fit, disk_fit = score(rect), score(circle)
-    if dense and .95 <= disk_fit < .98 and disk_fit > square_fit:
+    # Short grid segments can also hide most of an arc. Refine
+    # disk centers against the same pixels even when testing a box.
+    refine = (dense and disk_fit >= .95) or (allow_hidden_side and disk_fit >= .90)
+    if refine and square_fit < disk_fit < .98:
         # A single exposed arc can bias the algebraic center. Compare nearby
         # centers against all exposed pixels, keeping the measured median
         # distance to the contour as the radius for each trial.

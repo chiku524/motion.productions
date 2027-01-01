@@ -264,11 +264,19 @@ On centered panels with ten-pixel stripes, removing or swapping the subject for 
 
 ### Compact grid panels
 
-For a panel covering less than half the frame on one axis, the verifier tries a second fit using uninterrupted stripes. Runs must span at least 36% of their axis and at least 64 sampled pixels. The other span must still cover at least half its axis. Each stripe family needs two to eight bands covering more than 4% and at most 25% of scanlines, separated by gaps of at least four pixels. Each detected stripe scanline needs at least 95% support inside the shared span. The fit excludes a two-pixel margin at intersection corners inside the panel. This keeps color bleed near a crossing from pulling the fitted circle off the subject.
+For a panel covering less than half the frame on one axis, the verifier tries a second fit using uninterrupted stripes. Runs must span at least 36% of their axis and at least 62 sampled pixels, allowing a 64-pixel stripe to lose a pixel at each end during encoding. Each stripe family needs two to eight bands covering more than 4% and at most 25% of scanlines, separated by gaps of at least four pixels. Each detected stripe scanline needs at least 95% support inside the shared span. If a subject extends some stripes, the verifier can use their uninterrupted common span when the opposite ends agree within two pixels. The fit excludes a two-pixel margin at intersection corners inside the panel. This keeps color bleed near a crossing from pulling the fitted circle off the subject.
 
 On centered 96- and 112-pixel panels, the previous verifier mistook a box for a ball in up to nine frames of a 48-frame clip. The first compact fit recovered 143 of 144 tracks. Six stray pixels near an intersection spoiled the remaining ball's last two detections. After limiting the corner margin to those intersections, all 144 two-second H.264 clips passed with all 48 detections each. All 144 swapped shapes yielded zero detections.
 
-The sweep used panel widths of 96 and 112, heights of 112 and 144, offsets of 0, 72 and 144, stripe widths of 6, 8 and 10, both shapes and both orientations at 256×144 or 144×256. On panels starting at 72 with ten-pixel stripes, all 32 one-frame removals or shape swaps yielded 47 detections. Adding another ball yielded zero detections in 16 more clips. Panels smaller than half the frame on both axes and compact panels with broken stripes still need separate evaluation.
+The sweep used panel widths of 96 and 112, heights of 112 and 144, offsets of 0, 72 and 144, stripe widths of 6, 8 and 10, both shapes and both orientations at 256×144 or 144×256. On panels starting at 72 with ten-pixel stripes, all 32 one-frame removals or shape swaps yielded 47 detections. Adding another ball yielded zero detections in 16 more clips. Compact panels with broken stripes still need separate evaluation.
+
+### Grid panels cropped on both axes
+
+When both spans cover less than half their respective axes, the verifier requires at least two exposed pixels beyond the outer crossings. Stripe widths in each direction must agree within three pixels and occupy at most 35% of that span. The mask allows one extra pixel at each tip for chroma bleed on small panels. When stripes hide part of a circle, the verifier searches nearby centers and compares the disk and rectangle on the same exposed pixels.
+
+Before this change all eight centered 68-pixel-high test clips with 28-pixel row spacing failed and produced 11–30 wrong-shape detections each. Afterward all 144 two-second H.264 clips passed with zero wrong-shape detections. The sweep used 96- and 112-pixel widths, 64- and 68-pixel heights, offsets of 0, 72 and 144, stripe widths of 6, 8 and 10, both orientations and both shapes. All 32 one-frame removals and shape swaps left 47 detections. All 16 clips with an extra ball yielded zero.
+
+Spacing matters. At 40-pixel row spacing, the stripes covered the upper and lower edges of the moving subject. All eight centered clips failed with 18–33 detections out of 48. None produced a wrong-shape detection. These results apply to the tested synthetic grids and cannot establish reliability on arbitrary textures.
 
 ### Short breaks in grid lines
 
