@@ -25,6 +25,10 @@ The independent verifier resolves an introduction of two balls or boxes with dis
 
 > A red ball named "Pip", a green cube called "Dot", and a blue ball named "Kit". "Kit" moves right, then at 0.4s "Pip" moves left, then "Dot" slides right, then "Kit" moves left. Fixed camera.
 
+A color can recur once as long as the shapes differ. Try “A red cube orbits a red ball clockwise” or use [three colors for six roles](OUTPUT_VERIFICATION.md#repeated-colors-in-groups-and-orbits).
+
+> A red ball named "Pip", a green cube named "Dot", a blue ball named "Sky", a red cube named "Kit", a green ball named "Ray" and a blue cube named "Jay". "Kit" moves down while "Pip" moves up, then "Dot" moves down while "Ray" moves up, then "Sky" moves down while "Jay" moves up.
+
 For four or more subjects in a widescreen frame, vertical moves generally leave more space between lanes. The planner does not prevent overlaps.
 
 Use “while” or “as” for actors that move together. Use “then” to start another beat. In this example all three move together for 0.8 seconds. The cube then waits while the two balls reverse.

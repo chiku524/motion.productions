@@ -810,6 +810,7 @@ def test_balanced_probe_runs_offline_without_requeue(monkeypatch):
     ("A red ball passes behind a blue cube.", "occlusion", "crossing"),
     ("A red ball passes behind a blue cube at 1.25s.", "crossing_timing", "crossing"),
     ("A red cube orbits a blue cube.", "orbit_turns", "orbit"),
+    ("A red cube orbits a red ball.", "orbit_center", "orbit"),
     ("A red ball moves left, then at 1.5 seconds a blue ball moves right.", "motion_timing", "tracks"),
     ('A red cube named "Private" and a blue ball named "Guest". '
      '"Guest" moves right, then at 1s "Private" moves left, then "Guest" moves left.',
@@ -1200,9 +1201,10 @@ def test_multi_actor_probe_requires_every_direction(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-def test_concurrent_group_probe_preserves_participants(monkeypatch):
+@pytest.mark.parametrize("third", ["blue ball", "red cube"])
+def test_concurrent_group_probe_preserves_participants(monkeypatch, third):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = ('A red ball named "Private", a green cube named "Second" and a blue ball named "Third". '
+    prompt = (f'A red ball named "Private", a green cube named "Second" and a {third} named "Third". '
               '"Third" moves right while "Private" moves left, then at 1s "Second" slides right '
               'while "Private" moves right.')
     record(prompt, "concurrent_travel", duration=4)

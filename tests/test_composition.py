@@ -678,6 +678,46 @@ def test_three_named_subjects_in_studio(config, tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_six_named_roles_share_three_colors(config, tmp_path, engine):
+    config["render"]["engine"] = engine
+    config["output"]["width"] = 480
+    prompt = ('A red ball named "Pip", a green cube named "Dot", a blue ball named "Sky", '
+              'a red cube named "Kit", a green ball named "Ray" and a blue cube named "Jay". '
+              '"Kit" moves down while "Pip" moves up, then "Dot" moves down while "Ray" moves up, '
+              'then "Sky" moves down while "Jay" moves up.')
+    gen = ProceduralVideoGenerator(config=config)
+    gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "six.mp4")
+    result = gen.last_verification
+    assert result["status"] == "pass", result
+    assert result["checks"]["group_visibility"]["observed"] == 48
+    changed = verify_output(path, prompt.replace('"Kit" moves down', '"Kit" moves up'), 2)
+    assert changed["checks"]["direction_4"]["status"] == "fail"
+    assert changed["checks"]["direction_1"]["status"] == "pass"
+    for wrong in ("red ball", "blue cube", "navy cube"):
+        invalid = verify_output(path, prompt.replace("red cube", wrong), 2)
+        assert invalid["checks"]["indistinct_subjects"]["status"] == "unsupported"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,outer,center", [("procedural", "ball", "cube"), ("photoreal", "cube", "ball")])
+def test_same_registry_color_orbit_requires_correct_center(config, tmp_path, engine, outer, center):
+    config["render"]["engine"] = engine
+    config["registry_mappings"] = [dict(domain="color", key="sea", name="Deep Ocean Blue", r=14, g=70, b=121)]
+    prompt = f"A Deep Ocean Blue {outer} orbits a Deep Ocean Blue {center} twice counterclockwise. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "orbit.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    for old, new, key in [(f"{outer} orbits a Deep Ocean Blue {center}",
+                           f"{center} orbits a Deep Ocean Blue {outer}", "orbit_center"),
+                          ("twice", "once", "orbit_turns"), ("counterclockwise", "clockwise", "orbit_direction")]:
+        wrong = verify_output(path, prompt.replace(old, new), 2, bindings=shot.bindings)
+        assert wrong["checks"][key]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_six_sequential_vertical_lanes(config, tmp_path):
     prompt = ('A red ball named "One", a green ball named "Two", a blue ball named "Three", '
               'a cyan ball named "Four", a magenta ball named "Five" and a yellow ball named "Six". '

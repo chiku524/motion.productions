@@ -371,7 +371,15 @@ When matching pixels cover at least 45% of the frame, a dim background can conne
 
 All 36 two-second H.264/AAC clips at 320×192 and 24 fps passed with the requested roles. We tested red, blue and the local Deep Ocean Blue alias (#0E4679) in both procedural and studio modes. Each combination covered simultaneous horizontal travel, timed vertical travel, placement, following, a three-beat named sequence and two percentage paths. Rescoring the clips with the shapes swapped failed all 36. Blanking frame 24, joining the subjects with a red band or inserting a third red object each left 47 of 48 complete pairs in both modes and failed verification.
 
-This check cannot assign two identical shapes by name alone. An overlap or touching silhouettes can prevent a measurement. Shared-color collisions, depth passes and orbits remain unsupported.
+This check cannot assign two identical shapes by name alone. An overlap or touching silhouettes can prevent a measurement. Shared-color collisions and depth passes remain unsupported.
+
+### Repeated colors in groups and orbits
+
+For an orbit or named movement sequence, the verifier groups the requested RGB values before reading frames. Each color can identify one disk and one box. It assigns measured centers back to the original prompt indices before scoring direction, timing or the stationary center of an orbit. A third subject of that color, a repeated shape in the same color or distinct colors with overlapping hue masks leave the interaction unsupported.
+
+All 24 two-second H.264/AAC clips at 320×192 and 24 fps passed. The tests combined red, blue and Deep Ocean Blue with procedural and studio rendering, both orbital roles and named groups of three and four. Swapping the requested geometries failed all 24. Local balanced-worker tests also reproduced a red cube orbiting a red ball and a three-subject sequence with two red shapes using only the saved probe parameters.
+
+At 480×192, five and six named actors completed three vertical movement windows in both render modes. All four clips failed a request reversing only the fourth actor's direction. The additional fixed-camera check was unsupported on the six-actor procedural clip because the verifier lacked enough background evidence. The motion checks still passed.
 
 ## Two-subject timing
 
@@ -392,9 +400,9 @@ These bounds allow tracking noise and short pauses. For a very short movement in
 
 > A red cube named "Pip" and a blue ball named "Dot". "Dot" moves left, then at 0.45s "Pip" moves right, then "Dot" slides right, then at 1.6s "Pip" moves left.
 
-Use two to six distinct hues and three to six moves left, right, up or down. Introduce all subjects first and quote the moving subject for each action. Every name must have an action. “While” and “as” join moves in the same beat. Each subject may move only once per beat. Only “then” starts a new beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
+Use two to six distinct color and shape combinations and three to six moves left, right, up or down. Introduce all subjects first and quote the moving subject for each action. Every name must have an action. “While” and “as” join moves in the same beat. Each subject may move only once per beat. Only “then” starts a new beat. Untimed cuts fall at equal fractions of the entire duration. In this two-second example the second cut is at one second. Each beat needs at least three frames.
 
-For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. All hue pairs must be distinguishable. Three-ball collisions have a separate check.
+For three or more subjects, `group_visibility` counts frames where every shape is detected. A missing subject fails this check and prevents timing and direction scores. Different colors need distinct hue masks. [Two subjects of one color](#repeated-colors-in-groups-and-orbits) require separate silhouettes and different shapes. Three-ball collisions have a separate check.
 
 For every beat with simultaneous moves, `concurrent_travel` measures new forward progress along each requested axis. Sum the smallest advance across participants for each frame interval entirely within that beat. Each shared beat must reach 8% of the relevant frame dimension. This can undercount very slow or subpixel motion.
 

@@ -41,10 +41,9 @@ def _distinct_hues(colors):
 
 
 def _separate_subjects(colors, boxes):
-    """Two identical color requests need distinct geometry to establish identity."""
-    return _distinct_hues(colors) or (
-        len(colors) == 2 and np.array_equal(*colors) and np.ptp(colors[0]) >= 32 and boxes[0] != boxes[1]
-    )
+    """Every role needs a unique combination of color and geometry."""
+    roles = {(tuple(color), box) for color, box in zip(colors, boxes)}
+    return len(roles) == len(colors) and _distinct_hues(set(map(tuple, colors)))
 
 
 def _color_terms(text, bindings):
@@ -400,7 +399,7 @@ def _requirements(prompt, bindings):
         rotation = orbit["rotation"] or (suffix[0] if suffix else None)
         if not turns or (orbit["rotation"] and suffix):
             unsupported.append("orbit_instruction")
-        elif mirror or (not orbit["mirror"] and _distinct_hues(colors)):
+        elif mirror or (not orbit["mirror"] and _separate_subjects(colors, boxes)):
             wants["pair_boxes"] = boxes
             wants["orbit"] = colors[:1] if mirror else colors
             if mirror:
@@ -1864,9 +1863,12 @@ def _video(path, wants):
     measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter", "box_width") if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
-    shared_hue = len(colors) == 2 and np.array_equal(*colors)
+    # Keep prompt indices even when two nonadjacent subjects share a mask.
+    groups = {}
+    for i, color in enumerate(colors):
+        groups.setdefault(tuple(color), []).append(i)
     face = None
-    for color in colors:
+    for color in groups:
         target = np.asarray(color)
         hues.append((target - target.min()) / np.ptp(target))
     change, coverage, frames = 0., 1., 0
@@ -1955,8 +1957,8 @@ def _video(path, wants):
                 measurements["finish"].append(_surface_sample(frame, box) if box else None)
             pair_boxes = []
             if hues:
-                pixels = [_hue_pixels(frame, c) for c in (hues[:1] if shared_hue else hues)]
-                shapes = wants.get("pair_boxes", [False]*len(pixels))
+                pixels = [_hue_pixels(frame, c) for c in hues]
+                shapes = wants.get("pair_boxes", [False]*len(colors))
                 if wants.get("mirror") and last_disk:
                     # A bright reflected image shares the source hue. Exclude
                     # the tracked stationary mirror from the outer silhouette.
@@ -1974,10 +1976,14 @@ def _video(path, wants):
                 contrast = (wants.get("tracks") or wants.get("paths") or wants.get("following") or wants.get("placement")
                             or (wants.get("orbit") and not wants.get("mirror")))
                 locate = _subject_patch if contrast else _patch
-                if shared_hue:
-                    pair = _shape_pair(frame, pixels[0], shapes)
-                else:
-                    pair = [locate(frame, p, box=shapes[i]) for i, p in enumerate(pixels)]
+                pair = [None]*len(colors)
+                for indices, mask in zip(groups.values(), pixels):
+                    if len(indices) == 1:
+                        i = indices[0]
+                        pair[i] = locate(frame, mask, box=shapes[i])
+                    else:
+                        i, j = indices
+                        pair[i], pair[j] = _shape_pair(frame, mask, [shapes[i], shapes[j]])
                 if wants.get("collision") and pair.count(None) == 1:
                     i = pair.index(None)
                     pair[i] = _contact_disk(frame, pixels[i], pair[max(0, i-1):i+2])
