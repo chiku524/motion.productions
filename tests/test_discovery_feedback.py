@@ -345,6 +345,22 @@ def test_paired_lighting_probe(monkeypatch, relation, reason):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_paired_finish_probe(monkeypatch):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A matte red ball follows a glossy blue ball with centers 40% apart. Warm light from the right."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"finish_2": {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["finishes"] == {"finish_1": "matte", "finish_2": "glossy"}
+    assert fields["lighting"] == {"light_side": "right", "light_cast": "warm"}
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

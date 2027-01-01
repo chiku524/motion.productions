@@ -22,8 +22,18 @@ _FINISH = {"glossy": .16, "polished": .10, "metal": .22, "metallic": .22,
 _METALS = {"metallic", "metal", "mirror"}
 
 
-def geometry_prompt(prompt):
-    for pattern in (_LIGHT, _MATERIAL, _ROUGHNESS):
+def geometry_prompt(prompt, colors=()):
+    # Keep the full label for registry binding even when it includes an
+    # appearance word. Only strip controls from the surrounding text.
+    controls = (_LIGHT, _MATERIAL, _ROUGHNESS)
+    colors = [label for label in colors if any(pattern.search(label) for pattern in controls)]
+    if colors:
+        labels = "|".join(map(re.escape, sorted(colors, key=len, reverse=True)))
+        pieces = re.split(r"(?<!\w)(" + labels + r")(?!\w)", prompt, flags=re.I)
+        if len(pieces) > 1:
+            return " ".join(part if i % 2 else geometry_prompt(part)
+                            for i, part in enumerate(pieces) if part.strip()).strip()
+    for pattern in controls:
         prompt = pattern.sub(" ", prompt)
     prompt = re.sub(r"\b(?:rolls?|slides?|moves?|travels?)\s+(?=(?:to |from )?(?:the )?(?:left|right)\b)",
                     "", prompt, flags=re.I)
@@ -45,16 +55,16 @@ def prepare(plan):
         layers[0]["kind"] = "rect"
     if any(layer["kind"] not in ("circle", "rect") for layer in layers):
         return False
-    material = _MATERIAL.search(plan.prompt)
-    finish = material[0].lower() if material else "ceramic"
-    roughness = _FINISH[finish]
-    override = _ROUGHNESS.search(plan.prompt)
-    # Registry labels such as "Warm Ember" describe the subject, not the light.
+    # Registry labels can contain light and material words.
     lighting_text = plan.prompt
     for binding in plan.bindings:
         if binding.get("domain") in ("color", "sound") and binding.get("span"):
             start, end = binding["span"]
             lighting_text = lighting_text[:start] + " "*(end-start) + lighting_text[end:]
+    material = _MATERIAL.search(lighting_text)
+    finish = material[0].lower() if material else "ceramic"
+    roughness = _FINISH[finish]
+    override = _ROUGHNESS.search(lighting_text)
     light = _LIGHT.search(lighting_text)
     softness = re.search(r"\b(hard|soft) (?:(?:warm|cool) )?light(?:ing)?\b", lighting_text, re.I)
     temperature = (re.search(r"\b(warm|cool) light(?:ing)?\b", lighting_text, re.I)

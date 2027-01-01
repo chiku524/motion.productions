@@ -370,7 +370,7 @@ def compile_scene_plan(
         visual = _BOUNCES.sub("bounces", visual)
         if (config.get("render") or {}).get("engine") in ("photoreal", "realistic"):
             from ..photoreal.studio import geometry_prompt
-            visual = geometry_prompt(visual)
+            visual = geometry_prompt(visual, [m["text"] for m in matches if m["domain"] == "color" and m["confidence"]])
         visual = visual.strip(" .,!;") or prompt
     parsed = _parser_text(visual, matches) if matches else visual
     instruction = interpret_user_prompt(parsed, default_duration=duration,

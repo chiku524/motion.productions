@@ -41,7 +41,13 @@ For one non-bouncing cube or box, specify the horizontal span of its full silhou
 
 ## Lighting two subjects
 
-Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. Paired shadow softness and individual material finishes remain outside this check.
+Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. Paired shadow softness remains unsupported.
+
+## Finishes on two subjects
+
+Try “A glossy Bright Ember ball follows a matte blue ball with centers 40% apart. Warm light from the right. Fixed camera.” Bind Bright Ember to RGB (240, 48, 18) or substitute a known color. Put the finish immediately before the color of each sphere. A finish word inside a resolved color name such as Matte Ember stays part of the name.
+
+The [decoded finish checks](OUTPUT_VERIFICATION.md#finishes-in-pairs) evaluate each requested sphere independently. A box can share the scene, but its finish remains unverified.
 
 ## Shadow softness
 

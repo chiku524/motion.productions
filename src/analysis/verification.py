@@ -372,9 +372,12 @@ def _requirements(prompt, bindings):
     face_pass = take(rf"({palette}) (?:ball|sphere|circle) passes in front of {article}mirror white (?:cube|box|block)")
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}"
                     r"(?: at (?P<when>\d+(?:\.\d+)?)\s*(?:s|seconds?))?")
-    following = take(rf"{first} follows {second}(?: (?:to (?:the )?)?(?P<heading>left|right))?"
+    surface = r"matte|glossy|polished"
+    first_surface = rf"(?:(?P<finish1>{surface}) )?{first}"
+    second_surface = rf"{article}(?:(?P<finish2>{surface}) )?{subject}"
+    following = take(rf"{first_surface} follows {second_surface}(?: (?:to (?:the )?)?(?P<heading>left|right))?"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
-    placement = take(rf"{first} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second}"
+    placement = take(rf"{first_surface} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second_surface}"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
     target = rf"{article}(?P<mirror>mirror )?{subject}"
@@ -419,6 +422,13 @@ def _requirements(prompt, bindings):
             else:
                 wants.update(placement=colors, position=placement["position"])
             wants["pair_boxes"] = _pair_boxes(match)
+            for i, angular in enumerate(wants["pair_boxes"], 1):
+                key = f"finish_{i}"
+                if match[f"finish{i}"]:
+                    if angular:
+                        unsupported.append(key)
+                    else:
+                        wants[key] = match[f"finish{i}"]
             if match["gap"]:
                 wants["separation"] = float(match["gap"])/100
     elif crossing:
@@ -1858,15 +1868,15 @@ def _surface_sample(frame, box):
     return float(lift), float(shading)
 
 
-def _check_finish(samples, finish, fps, frames, check):
-    if None in samples:
-        check("finish", None)
+def _check_finish(samples, finish, fps, frames, check, key="finish"):
+    if len(samples) != frames or None in samples:
+        check(key, None)
         return
     matte = finish == "matte"
     matches = [shade >= 24 and (lift <= 20 if matte else lift >= 40) for lift, shade in samples]
     start, hits, size = _weakest_window(matches, fps, frames)
     lift, shade = np.median(samples, axis=0)
-    check("finish", hits >= .8*size,
+    check(key, hits >= .8*size,
           {"startFrame": start, "matches": hits, "frames": size,
            "medianHighlightLift": round(float(lift), 2), "medianShading": round(float(shade), 2)},
           f"{finish} highlight lift {'<= 20' if matte else '>= 40'} and shading >= 24 in >= 80% of each window")
@@ -1935,7 +1945,8 @@ def _video(path, wants):
     track = (wants.get("ball") or wants.get("box")) and np.ptp(rgb) >= 32
     observations, drift, paired = [], [], []
     retries = set()
-    measurements = {key: [] for key in ("light_side", "light_cast", "shadow_softness", "finish", "diameter", "box_width") if key in wants}
+    metrics = ("light_side", "light_cast", "shadow_softness", "finish", "finish_1", "finish_2", "diameter", "box_width")
+    measurements = {key: [] for key in metrics if key in wants}
     hues = []
     colors = next((wants[k] for k in ("collision", "tracks", "paths", "placement", "following", "crossing", "orbit", "face_pass") if k in wants), [])
     # Keep prompt indices even when two nonadjacent subjects share a mask.
@@ -2099,7 +2110,9 @@ def _video(path, wants):
                             (_box_light_contrast if angular else _light_contrast)(frame, bounds)
                             for angular, bounds in zip(shapes, pair_boxes)
                         ])
-                    for is_box, bounds in zip(shapes, pair_boxes):
+                    for i, (is_box, bounds) in enumerate(zip(shapes, pair_boxes), 1):
+                        if f"finish_{i}" in measurements:
+                            measurements[f"finish_{i}"].append(_surface_sample(frame, bounds))
                         if is_box and "box_width" in measurements:
                             measurements["box_width"].append(bounds[2]/frame.shape[1])
                         if not is_box and "diameter" in measurements:
@@ -3204,6 +3217,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
     if wants.get("placement") or wants.get("following"):
         _check_lighting(measurements, wants, len(paired) == frames, fps, frames, check)
+        for key in ("finish_1", "finish_2"):
+            if key in wants:
+                _check_finish(measurements[key], wants[key], fps, frames, check, key)
     if "box_width" in wants or "diameter" in wants:
         if wants.get("placement") or wants.get("following"):
             visible = len(paired) == frames

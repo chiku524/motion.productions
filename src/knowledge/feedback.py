@@ -124,6 +124,8 @@ def _group_target(wants, failed, duration, *, studio=False):
         kind = "mirror_orbit"
     required = _group_checks(kind, len(colors), wants.get("windows", ()), wants.get("routes", ()))
     dimensions = {}
+    finishes = {k: wants[k] for k in ("finish_1", "finish_2") if k in wants} if studio else {}
+    required = required | finishes.keys()
     lighting = {}
     if studio and kind in ("placement", "following") and "light_side" in wants:
         lighting = {k: wants[k] for k in ("light_side", "light_cast") if k in wants}
@@ -151,6 +153,8 @@ def _group_target(wants, failed, duration, *, studio=False):
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
     if dimensions:
         fields.update(dimensions=dimensions, studio=bool(studio))
+    if finishes:
+        fields.update(finishes=finishes, studio=True)
     if lighting:
         fields.update(lighting=lighting, studio=True)
     if pan:
@@ -801,6 +805,9 @@ def _probe_prompt(fields):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
         relation = fields.get("position", "follows")
         spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
+        finishes = fields.get("finishes", {})
+        first = (finishes.get("finish_1", "") + " " + first).strip()
+        second = (finishes.get("finish_2", "") + " " + second).strip()
         brief = f"A {first} {left} {relation} a {second} {right}{direction}{spacing}."
         if "dimensions" in fields:
             sizes = fields["dimensions"]
@@ -810,7 +817,7 @@ def _probe_prompt(fields):
             light = fields["lighting"]
             cast = light["light_cast"] + " " if "light_cast" in light else ""
             brief += f" {cast}light from the {light['light_side']}."
-        if "dimensions" in fields or "lighting" in fields:
+        if "dimensions" in fields or "lighting" in fields or finishes:
             brief += " Fixed camera."
         return brief
     if kind == "crossing":
@@ -920,6 +927,8 @@ def _probe_hit(fields, result):
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
     if kind in ("placement", "following"):
+        if "finishes" in fields:
+            required = required | fields["finishes"].keys() | {"fixed_background"}
         if "lighting" in fields:
             required = required | fields["lighting"].keys() | {"fixed_background"}
         for key, value in fields.get("dimensions", {}).items():

@@ -288,6 +288,38 @@ def test_encoded_surface_finish_is_independent_of_plan(config, tmp_path, finish,
     assert checks["finish"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("relation", ["left of", "follows"])
+def test_paired_finishes_follow_prompt_order(config, tmp_path, relation):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = (f"A glossy Bright Ember ball {relation} a matte blue ball with centers 40% apart. "
+              "Warm light from the right. Fixed camera.")
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, seed=42, output_path=tmp_path / "pair.mp4")
+    assert generator.last_verification["status"] == "pass", generator.last_verification
+    for i, (old, new) in enumerate([("glossy", "matte"), ("matte", "glossy")], 1):
+        checks = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings[::-1])["checks"]
+        assert {k for k, v in checks.items() if v["status"] == "fail"} == {f"finish_{i}"}
+        assert checks[f"finish_{3-i}"]["status"] == "pass"
+
+
+def test_finish_in_color_label_does_not_change_material(config):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Matte Ember", r=240, g=48, b=18)]
+    plan = compile_scene_plan("A Matte Ember ball.", 2, config=config, seed=42)
+    assert plan.preview()["studio"]["material"] == "ceramic"
+    assert plan.spec.scene_layers[0]["color"] == [240, 48, 18]
+    assert not any(b["key"] == "material" for b in plan.bindings)
+
+
+def test_box_finish_in_a_pair_is_unsupported():
+    from src.analysis.verification import _requirements
+
+    wants, unsupported = _requirements("A matte red cube left of a polished blue ball.", [])
+    assert "finish_1" in unsupported and "finish_1" not in wants
+    assert wants["finish_2"] == "polished"
+
+
 def test_flat_surface_and_isolated_glint_do_not_establish_finish():
     from src.analysis.verification import _surface_sample, _check_finish
 

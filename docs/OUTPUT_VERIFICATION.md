@@ -587,7 +587,13 @@ The `finish` check samples the inner 78% of the tracked diameter on a single sat
 
 Two 1280×720 H.264 clips used the same Bright Ember color, motion and left light over 48 frames. Median highlight lift was 77.99 for glossy and 7.00 for matte. Median shading was 95.9 and 98.0 respectively. Each weakest window matched 24 of 24 frames. The regression suite swaps finish requests on the same files and requires the finish check alone to fail.
 
-These thresholds describe appearance under studio lighting. Painted reflections can mimic gloss. The check cannot distinguish polished from glossy, measure numeric roughness or identify a physical material. Neutral subjects, colored lights, multiple actors and boxes need further work.
+These thresholds describe appearance under studio lighting. Painted reflections can mimic gloss. The check cannot distinguish polished from glossy, measure numeric roughness or identify a physical material. Neutral subjects and box finishes need further work.
+
+### Finishes in pairs
+
+For placement and following, `finish_1` and `finish_2` refer to the first and second subjects in prompt order. Each explicitly described sphere uses the single-sphere thresholds above, including the 16-pixel minimum. A missing pair track leaves requested finishes unsupported. A box finish also remains unsupported.
+
+All 48 two-second H.264 clips passed at 24 fps. We combined six arrangements of red and blue spheres or sphere and box pairs with warm and cool lighting from each side at 256×144 and 320×192. Swapping matte and glossy on the same files failed all 80 requested finish checks. In separate placement and following tests with Bright Ember, changing one finish failed only that subject's check even with the registry bindings reversed.
 
 ## Orbital motion
 
