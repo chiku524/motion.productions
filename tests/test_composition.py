@@ -1,5 +1,6 @@
 """Verify independent actor trajectories and contacts on the actual delivery."""
 import shutil
+import subprocess
 
 import imageio.v2 as io
 import numpy as np
@@ -685,13 +686,26 @@ def test_six_named_roles_share_three_colors(config, tmp_path, engine):
     prompt = ('A red ball named "Pip", a green cube named "Dot", a blue ball named "Sky", '
               'a red cube named "Kit", a green ball named "Ray" and a blue cube named "Jay". '
               '"Kit" moves down while "Pip" moves up, then "Dot" moves down while "Ray" moves up, '
-              'then "Sky" moves down while "Jay" moves up.')
+              'then "Sky" moves down while "Jay" moves up. Fixed camera.')
     gen = ProceduralVideoGenerator(config=config)
     gen.prepare(prompt, 2, seed=42)
     path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "six.mp4")
     result = gen.last_verification
     assert result["status"] == "pass", result
     assert result["checks"]["group_visibility"]["observed"] == 48
+    assert result["checks"]["fixed_background"]["status"] == "pass"
+    if engine == "procedural":
+        recovery = result["backgroundRecovery"]
+        assert .1 <= recovery["minCore"] < .25 <= recovery["minCoverage"]
+        index = recovery["minCoreFrame"]
+        altered = tmp_path / "flash.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path),
+                        "-vf", f"eq=brightness=0.1:enable='eq(n,{index})'",
+                        "-c:v", "libx264", "-c:a", "copy", str(altered)], check=True)
+        flash = verify_output(altered, prompt, 2)
+        assert flash["checks"]["group_visibility"]["status"] == "pass"
+        assert flash["checks"]["fixed_background"]["status"] == "fail"
+        assert flash["backgroundPeakFrame"] == index
     changed = verify_output(path, prompt.replace('"Kit" moves down', '"Kit" moves up'), 2)
     assert changed["checks"]["direction_4"]["status"] == "fail"
     assert changed["checks"]["direction_1"]["status"] == "pass"

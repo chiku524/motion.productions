@@ -55,6 +55,28 @@ def test_weakest_window_matches_direct_scan():
             assert hits / size == min(group.mean() for group in groups)
 
 
+def test_crowded_background_requires_texture_and_preserves_core_drift():
+    from src.analysis.verification import _background
+
+    first = np.zeros((120, 120, 3), dtype=int)
+    box = (28, 28, 64, 64)
+    # Texture confined to the area near the actor cannot establish a fixed camera.
+    first[10:110:2, 10:110] = 100
+    assert _background(first, first, [box], {}, 1) is None
+    first[::2] = 100
+    assert _background(first, first, [(24, 24, 72, 72)], {}, 1) is None
+    changed = first.copy()
+    changed[:7] += 12
+    changed[-7:] += 12
+    # The larger sample averages below five, but the distant strips disagree.
+    stats = {}
+    assert _background(changed, first, [box], stats, 7) > 5
+    assert stats["backgroundRecovery"]["minCoreFrame"] == 7
+    changed = first.copy()
+    changed[12:108, 12:108] += 32
+    assert _background(changed, first, [box], {}, 8) > 5
+
+
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
            missing_at=None, perspective=.4, lateral=0., angle=0., full_height=False):

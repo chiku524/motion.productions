@@ -1663,16 +1663,35 @@ def _contacts(centers):
     return hits
 
 
-def _background(frame, first, boxes):
-    keep = np.ones(frame.shape[:2], dtype=bool)
-    for box in boxes:
-        if box:
-            x, y, w, h = box
-            keep[max(0, y-h//3):y+h+h//3, max(0, x-w//3):x+w+w//3] = False
-    # Textureless backgrounds offer no evidence of camera stability.
-    if keep.mean() < .25 or np.max(first[keep].std(axis=0)) < 6:
+def _background(frame, first, boxes, measurements, index):
+    def outside(divisor):
+        keep = np.ones(frame.shape[:2], dtype=bool)
+        for box in boxes:
+            if box:
+                x, y, w, h = box
+                dx, dy = max(2, w//divisor), max(2, h//divisor)
+                keep[max(0, y-dy):y+h+dy, max(0, x-dx):x+w+dx] = False
+        return keep
+
+    # Preserve a textured core far from the subjects. A smaller margin
+    # can recover samples when foreground motion occupies most of the frame.
+    core = outside(3)
+    fraction = core.mean()
+    if fraction < .1 or np.max(first[core].std(axis=0)) < 6:
         return None
-    return float(np.abs(frame - first)[keep].mean())
+    if fraction >= .25:
+        return float(np.abs(frame - first)[core].mean())
+    expanded = outside(8)
+    if expanded.mean() < .25 or np.max(first[expanded].std(axis=0)) < 6:
+        return None
+    stats = measurements.setdefault("backgroundRecovery", {"frames": 0, "minCore": 1., "minCoverage": 1.})
+    stats["frames"] += 1
+    if round(float(fraction), 4) < stats["minCore"]:
+        stats.update(minCore=round(float(fraction), 4), minCoreFrame=index)
+    stats["minCoverage"] = min(stats["minCoverage"], round(float(expanded.mean()), 4))
+    # Extra samples must never dilute drift already visible in the core.
+    delta = np.abs(frame - first)
+    return float(max(delta[core].mean(), delta[expanded].mean()))
 
 
 def _shadow_width(frame, box, side, *, angular=False):
@@ -2031,7 +2050,8 @@ def _video(path, wants):
                 first, first_box, first_pair = frame, box, pair_boxes
             else:
                 if wants.get("camera"):
-                    drift.append(_background(frame, first, (first_box, box, *first_pair, *pair_boxes)))
+                    boxes = (first_box, box, *first_pair, *pair_boxes)
+                    drift.append(_background(frame, first, boxes, measurements, frames))
                 elif wants.get("pan"):
                     drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
                                             [box] if box else pair_boxes))
@@ -2984,6 +3004,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         report["gridFrames"] = measurements["gridFrames"]
     if "fullFrame" in measurements:
         report["fullFrame"] = measurements["fullFrame"]
+    if "backgroundRecovery" in measurements:
+        report["backgroundRecovery"] = measurements["backgroundRecovery"]
     measured_rate = _video_timing(path, frames, fps, check)
     # The decoder's display rate is rounded. Preserve the rational stream rate
     # when converting audio sample boundaries and requested event times.
@@ -3056,7 +3078,14 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames
         pair_missing = any(k in wants for k in ("orbit", "tracks", "paths", "placement", "following", "collision")) and visible_pairs != frames
-        score = max(drift) if drift and None not in drift and not (single_missing or pair_missing) else None
+        score = None
+        if not (single_missing or pair_missing):
+            # A missing measurement prevents a pass but cannot erase
+            # an observed background change elsewhere in the clip.
+            worst = max((d for d in drift if d is not None), default=None)
+            if worst is not None and (worst > 5 or None not in drift):
+                score = worst
+                report["backgroundPeakFrame"] = drift.index(worst) + 1
         check("fixed_background", score <= 5 if score is not None else None,
               round(score, 3) if score is not None else None, "mean drift <= 5")
     hits = []

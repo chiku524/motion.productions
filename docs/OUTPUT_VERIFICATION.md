@@ -369,7 +369,7 @@ When a ball and a box use the same RGB value, the verifier can assign their role
 
 When matching pixels cover at least 45% of the frame, a dim background can connect to the subjects. If the 99th percentile of chroma is at least 1.4 times the 90th, the verifier selects pixels at least a quarter of the way between them. This recovered two procedural Deep Ocean Blue scenes that initially had zero complete pairs.
 
-All 36 two-second H.264/AAC clips at 320×192 and 24 fps passed with the requested roles. We tested red, blue and the local Deep Ocean Blue alias (#0E4679) in both procedural and studio modes. Each combination covered simultaneous horizontal travel, timed vertical travel, placement, following, a three-beat named sequence and two percentage paths. Rescoring the clips with the shapes swapped failed all 36. Blanking frame 24, joining the subjects with a red band or inserting a third red object each left 47 of 48 complete pairs in both modes and failed verification.
+All 36 two-second H.264/AAC clips at 24 fps passed with the requested roles. The requested size was 320×192, with the default studio upgrade to 1280×720. We tested red, blue and the local Deep Ocean Blue alias (#0E4679) in both procedural and studio modes. Each combination covered simultaneous horizontal travel, timed vertical travel, placement, following, a three-beat named sequence and two percentage paths. Rescoring the clips with the shapes swapped failed all 36. Blanking frame 24, joining the subjects with a red band or inserting a third red object each left 47 of 48 complete pairs in both modes and failed verification.
 
 This check cannot assign two identical shapes by name alone. An overlap or touching silhouettes can prevent a measurement. Shared-color collisions and depth passes remain unsupported.
 
@@ -377,9 +377,19 @@ This check cannot assign two identical shapes by name alone. An overlap or touch
 
 For an orbit or named movement sequence, the verifier groups the requested RGB values before reading frames. Each color can identify one disk and one box. It assigns measured centers back to the original prompt indices before scoring direction, timing or the stationary center of an orbit. A third subject of that color, a repeated shape in the same color or distinct colors with overlapping hue masks leave the interaction unsupported.
 
-All 24 two-second H.264/AAC clips at 320×192 and 24 fps passed. The tests combined red, blue and Deep Ocean Blue with procedural and studio rendering, both orbital roles and named groups of three and four. Swapping the requested geometries failed all 24. Local balanced-worker tests also reproduced a red cube orbiting a red ball and a three-subject sequence with two red shapes using only the saved probe parameters.
+All 24 two-second H.264/AAC clips at 24 fps passed with the same 320×192 request and default studio upgrade. The tests combined red, blue and Deep Ocean Blue with procedural and studio rendering, both orbital roles and named groups of three and four. Swapping the requested geometries failed all 24. Local balanced-worker tests also reproduced a red cube orbiting a red ball and a three-subject sequence with two red shapes using only the saved probe parameters.
 
-At 480×192, five and six named actors completed three vertical movement windows in both render modes. All four clips failed a request reversing only the fourth actor's direction. The additional fixed-camera check was unsupported on the six-actor procedural clip because the verifier lacked enough background evidence. The motion checks still passed.
+With a 480×192 request and the default studio upgrade, five and six named actors completed three vertical movement windows in both render modes. All four clips failed a request reversing only the fourth actor's direction. The additional fixed-camera check was initially unsupported on the six-actor procedural clip because the verifier excluded too much background.
+
+### Fixed cameras in crowded scenes
+
+The verifier excludes the subject bounds in the first and current frames plus a margin of one third of each dimension. If this leaves 10% to under 25% of the image, it also measures a larger sample using a margin of one eighth. Both margins are at least two sampled pixels. The larger sample must cover at least 25% of the image. Each sample needs a first-frame standard deviation of at least six levels in at least one channel. The greater mean absolute change must stay within five levels. With complete actor tracks, a measured violation fails the check even if another frame lacks evidence. A pass still requires evidence throughout.
+
+The report gives the zero-based frame of greatest measured change in `backgroundPeakFrame`. When the larger sample is used, `backgroundRecovery` records the number of recovered frames, minimum coverage of each sample and the frame with the smallest distant sample.
+
+The previously unsupported 480×192 procedural scene recovered seven frames. At frame 45 only 22.43% of the frame remained under the wider margin. The larger sample covered at least 43.17% throughout recovery. Maximum drift reached 0.125 levels.
+
+All 12 six-actor H.264/AAC clips at 24 fps passed in procedural and studio modes with resolution upgrades disabled at 192 pixels high and widths of 320, 384, 416, 480, 512 and 640. Eight clips needed recovery. A single-frame brightness increase of 0.1 in each clip preserved all 48 group detections and failed the background check at exactly the edited frame. Peak drift ranged from 28.82 to 29.27 levels. Stationary uniform backgrounds remain inconclusive, and changing light or moving scenery can still resemble camera motion.
 
 ## Two-subject timing
 
