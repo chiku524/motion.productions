@@ -18,7 +18,8 @@ from ..audio.features import CELL_SAMPLE_RATE, FFT_MAX, has_cell_signal, measure
 from ..audio.timing import inspect_audio
 from ..media_streams import MultipleStreamsError
 from ..knowledge.keyspace import (
-    MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix, sound_v2_bins,
+    MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix,
+    sound_v2_amp_range, sound_v2_bins,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -2936,6 +2937,22 @@ def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
     return False
 
 
+def _layer_continuity(present, fps, check):
+    """Look for sustained loss of a single carrier across scoring windows."""
+    longest = start = 0
+    layer = None
+    for index, active in enumerate(present, 1):
+        edges = np.flatnonzero(np.diff(np.r_[True, active, True]))
+        if edges.size:
+            lengths = edges[1::2] - edges[::2]
+            i = int(lengths.argmax())
+            if lengths[i] > longest:
+                longest, start, layer = int(lengths[i]), int(edges[2*i]), index
+    check("sound_layer_continuity", longest * 10 < fps,
+          {"layer": layer, "startFrame": start, "frames": longest, "durationMs": round(1000*longest/fps, 2)},
+          "less than 100 ms of consecutive frames below 25% of each layer's minimum RMS")
+
+
 def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     """Check separated carriers and any requested noise floor in the mono delivery."""
     try:
@@ -2965,6 +2982,10 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     # video-frame frequency apart even for a single clean carrier.
     balanced = [span for span, cell in zip(intervals, cells) if cell["attack"] in (1, 2)]
     matches = np.zeros((len(cells), frames), dtype=bool)
+    present = np.zeros_like(matches)
+    # Equal gains are part of the mono prompt contract. Use only the
+    # requested octave or subinterval, even for a broadband carrier.
+    floors = [(sound_v2_amp_range(c["amp"])[0]*32768 / (4*len(cells)))**2 for c in cells]
     coverage = np.zeros(frames)
     isolated_tones = np.zeros(frames, dtype=bool)
     for i in range(frames):
@@ -2999,7 +3020,9 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         for j, (cell, (low, high)) in enumerate(zip(cells, intervals)):
             selected = (frequencies >= low) & (frequencies < high)
             band_power = power[selected]
-            coverage[i] += 2 * band_power.sum() / total
+            energy = 2 * band_power.sum()
+            coverage[i] += energy / total
+            present[j, i] = energy >= floors[j] * chunk.size**2
             if high - low < 6 * fps:
                 # Check concentration on two adjacent frames at higher
                 # frequency resolution. Keep layer measurements local so
@@ -3037,6 +3060,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
                                                / (magnitudes.mean() + 1e-12))
             bins = sound_v2_bins(m["amplitude"], m["peak_hz"], m["spectral_flatness"], m["attack_ratio"], m["zcr"])
             matches[j, i] = bins == tuple(cell[k] for k in SOUND_V2_FIELDS)
+    _layer_continuity(present, fps, check)
     explained = coverage >= .9
     start, hits, size = _weakest_window(explained, fps, frames)
     check("sound_band_coverage", hits >= .8 * size,

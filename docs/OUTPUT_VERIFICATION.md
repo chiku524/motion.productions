@@ -809,6 +809,14 @@ The example tones matched together in all 48 frames of a 720p studio render at 2
 
 The three-tone studio example matched Copper Pipe, Low Reed and Silver Whistle together in 48 of 48 frames at 720p and 24 fps. We applied three separate filters to that AAC track. A 1060 Hz notch removed evidence for Copper Pipe, a 600 Hz high-pass removed Low Reed and a 2100 Hz low-pass removed Silver Whistle. Each edit reduced the affected layer and the joint score to 0/24 in the weakest window. The other two layers each retained 24/24.
 
+### Mono layer continuity
+
+A carrier can disappear across a one-second boundary while other layers keep the audio active and every layer still passes its window majority. The independent `sound_layer_continuity` check measures RMS in each requested frequency interval on every video frame. It compensates for equal gain using the count of requested layers. For a broadband sound, this check uses only the carrier interval so that noise elsewhere cannot conceal its loss.
+
+A run of at least 100 ms of consecutive frames below one quarter of the requested amplitude bin's lower RMS limit fails the check. The report gives the longest run's one-based prompt layer, zero-based start frame, frame count and duration in milliseconds. This is a frame-level energy check. Partial frames can hide short gaps, and unrelated energy within the same interval can mask a missing carrier. The separate sample-level silence, competing peak and registry cell checks still apply.
+
+We rendered 18 two-second six-layer H.264/AAC clips at 160×96 with attack bin 2, seed 42 and 12, 21, 24, 30, 48 and 60 fps. The highest carrier used flatness 0, 2 or 3. All 18 passed. For each clip we removed each carrier interval separately for about a third of a second across the one-second boundary and re-encoded the audio at 192 kbps. The check identified the correct layer in all 108 edits. In 43 edits every other check passed.
+
 ### Four to six tones
 
 At 44.1 kHz, six distinct band and crossing-rate pairs meet the 120 Hz minimum width in bands 2–6. The verifier separates both regions of band 4 when requested. It requires all layers to match in the same frames. Overlapping regions, timed changes within a mix and multiple independent noise floors remain unsupported.

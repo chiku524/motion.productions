@@ -390,7 +390,9 @@ def _targets(prompt, plan, report):
         if f"sound_layer_{i}" in failed:
             yield "sound", str(_sound_ordinal(bins))
     # Test the combination without attributing a joint failure to one cell.
-    if (fps and mix and failed & {"sound_mix", "sound_band_coverage", "sound_tone_isolation", "sound_continuity"}
+    joint_checks = {"sound_mix", "sound_band_coverage", "sound_tone_isolation", "sound_continuity",
+                    "sound_layer_continuity"}
+    if (fps and mix and failed & joint_checks
             and all(checks.get(f"sound_layer_{i+1}", {}).get("status") == "pass" for i in range(len(mix)))):
         ordinals = sorted(map(_sound_ordinal, mix))
         yield _audio_target({"mono_mix": ordinals}, fps)
@@ -910,7 +912,8 @@ def _probe_hit(fields, result):
         elif "stereo" in fields:
             required.update(("stereo_channels", "sound_left", "sound_right", "sound_overlap"))
         else:
-            required.update(("mono_channels", "sound_mix", "sound_band_coverage", "sound_tone_isolation"))
+            required.update(("mono_channels", "sound_mix", "sound_band_coverage", "sound_tone_isolation",
+                             "sound_layer_continuity"))
             required.update(f"sound_layer_{i+1}" for i in range(len(fields["mono_mix"])))
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
                 and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))

@@ -439,6 +439,60 @@ def test_three_mono_tones_require_joint_evidence(config, tmp_path, fps, shared_o
             assert checks[f"sound_layer_{j}"]["status"] == ("fail" if i == j else "pass"), checks
 
 
+@pytest.mark.parametrize("start,length,ok", [(0, 3, False), (27, 2, True), (29, 3, False), (57, 3, False)])
+def test_mono_layer_continuity_counts_whole_frames(start, length, ok):
+    from src.analysis.verification import _layer_continuity
+
+    present = np.ones((3, 60), dtype=bool)
+    present[1, start:start+length] = False
+    result = {}
+
+    def record(key, passed, observed, expected):
+        result[key] = passed, observed
+
+    _layer_continuity(present, 30, record)
+    passed, observed = result["sound_layer_continuity"]
+    assert passed == ok and observed["layer"] == 2
+    assert observed["startFrame"] == start and observed["frames"] == length
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fps,shared", [(12, False), (24, False), (60, True)])
+def test_mono_mix_one_layer_drops_across_windows(config, tmp_path, fps, shared):
+    from src.analysis.verification import RATE, _audio, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = NEAR_TONES if shared else TRIO_TONES
+    prompt = TRIO + " A solid red frame."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "clean.mp4")
+    assert gen.last_verification["status"] == "pass"
+    pcm = _audio(path)[0][:2*RATE].copy()
+    # Remove only the third carrier on either side of the one-second boundary.
+    low, high = (1323, 1600) if shared else (3200, 6400)
+    for i in range(fps-fps//6, fps+fps//6):
+        chunk = pcm[round(i*RATE/fps):round((i+1)*RATE/fps)]
+        spectrum = np.fft.rfft(chunk)
+        hz = np.fft.rfftfreq(chunk.size, 1/RATE)
+        spectrum[(hz >= low) & (hz < high)] = 0
+        chunk[:] = np.fft.irfft(spectrum, n=chunk.size)
+    edited = tmp_path / "gap.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ar", str(RATE), "-ac", "1",
+                    "-i", "-", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    str(edited)], input=np.rint(pcm).astype("<i2").tobytes(), check=True)
+    report = verify_output(edited, prompt, 2, bindings=shot.bindings[::-1])
+    checks = report["checks"]
+    assert checks["sound_continuity"]["status"] == checks["sound_mix"]["status"] == "pass", checks
+    gap = checks["sound_layer_continuity"]
+    assert gap["status"] == report["status"] == "fail" and gap["observed"]["layer"] == 3, checks
+    assert gap["observed"]["startFrame"] < fps < gap["observed"]["startFrame"] + gap["observed"]["frames"]
+
+
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
 def test_mono_mix_rejects_unrequested_energy_between_windows(config, tmp_path):
     from src.analysis.verification import verify_output

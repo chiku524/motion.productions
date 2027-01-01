@@ -708,6 +708,7 @@ def test_mono_layer_failure_selects_only_its_cell():
 @pytest.mark.parametrize("count,failed,fps,broadband", [
     (2, "sound_mix", 24, False), (3, "sound_band_coverage", 24, False),
     (3, "sound_tone_isolation", 60, False), (2, "sound_continuity", 30, False),
+    (3, "sound_layer_continuity", 30, False),
     (6, "sound_mix", 24, False), (4, "sound_tone_isolation", 60, False),
     (3, "sound_mix", 12, True), (3, "sound_band_coverage", 60, True),
     (4, "sound_band_coverage", 21, True), (6, "sound_mix", 60, True),
@@ -752,7 +753,7 @@ def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch
 def test_mono_probe_requires_independent_evidence_for_all_layers():
     fields = {"mono_mix": [123, 456]}
     checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "sound_continuity", "video_frames",
-              "sound_band_coverage", "sound_tone_isolation", "sound_layer_1", "sound_layer_2", "sound_mix")}
+              "sound_band_coverage", "sound_tone_isolation", "sound_layer_continuity", "sound_layer_1", "sound_layer_2", "sound_mix")}
     report = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
     assert feedback._probe_hit(fields, report)
     assert not feedback._probe_hit(dict(fields, fps=60), report)
