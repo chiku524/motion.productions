@@ -142,8 +142,31 @@ def test_six_cuts_and_unobservable_intermediate_hold(config, tmp_path):
     assert invalid.warnings and not invalid.spec.instance.get("color_sequence")
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("middle", ["Cut", "Dissolve", "Wipe left"])
+def test_color_sequence_wipe_order(config, tmp_path, middle):
+    span = "" if middle == "Cut" else " over 0.25s"
+    prompt = ("A solid red frame. Wipe right to solid blue at 0.25s over 0.5s. "
+              f"{middle} to solid green at 0.875s{span}. "
+              "Wipe up to solid red at 1.25s over 0.5s. No sound.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    assert not plan.warnings
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "mixed.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["wipe_fields"]["status"] == "pass"
+    for old, new in [("right", "left"), ("up", "down")]:
+        checks = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings)["checks"]
+        assert checks["color_sequence"]["status"] == checks["color_sequence_timing"]["status"] == "pass"
+        assert checks["wipe_fields"]["status"] == "fail"
+    for old, new, key in [("Wipe up", "Dissolve", "field_uniformity"), ("1.25s", "1.375s", "color_sequence_timing")]:
+        checks = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings)["checks"]
+        assert checks[key]["status"] == "fail"
+
+
 @pytest.mark.parametrize("last", ["Cut to solid unknown at 1s", "Cut to solid blue at 1s",
-                                  "Cut to solid red at 0.6s", "Wipe up to solid green at 1s over 0.5s",
+                                  "Cut to solid red at 0.6s", "Wipe up to solid green at 1s over 0s",
                                   "Dissolve to solid green at 1s"])
 def test_bad_sequence_does_not_commit_partial_edits(config, last):
     prompt = f"A solid red frame. Dissolve to solid blue at 0.25s over 0.5s. {last}."

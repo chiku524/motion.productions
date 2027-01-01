@@ -268,9 +268,9 @@ def _requirements(prompt, bindings):
     first = re.fullmatch(rf"(?:a |an )?solid ({palette}) frame", fields[0])
     if len(fields) > 2 and first:
         before = terms[first[1]]
-        edits = []
+        edits, directions = [], []
         for step in fields[1:]:
-            cue = re.fullmatch(rf"(cut|dissolve) to solid ({palette}) at (\d+(?:\.\d+)?)\s*(?:seconds?|s)"
+            cue = re.fullmatch(rf"(cut|dissolve|wipe (?:left|right|up|down)) to solid ({palette}) at (\d+(?:\.\d+)?)\s*(?:seconds?|s)"
                                r"(?: over (\d+(?:\.\d+)?)\s*(?:seconds?|s))?", step)
             if not cue or len(edits) >= 6 or (cue[1] == "cut") != (cue[4] is None):
                 unsupported.append("color_sequence")
@@ -280,9 +280,12 @@ def _requirements(prompt, bindings):
                     or start <= (edits[-1][2] + edits[-1][3] if edits else 0)):
                 unsupported.append("color_sequence")
                 return wants, unsupported
+            directions.append(cue[1].partition(" ")[2] or None)
             edits.append((before, after, start, length))
             before = after
         wants["color_sequence"] = edits
+        if any(directions):
+            wants["sequence_wipes"] = directions
         if wants.pop("camera", False):
             unsupported.append("camera_on_solid")
         return wants, unsupported
@@ -2131,8 +2134,7 @@ def _video(path, wants):
                     previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
             if "color_edit" in wants or "color_sequence" in wants:
-                # Store measured RGB only. Verify the schedule once the exact
-                # presentation rate is known, including repeated held frames.
+                # Keep scalar evidence until we know the exact presentation rate.
                 if raw != last_raw:
                     mean = native.mean(axis=(0, 1))
                     if "wipe" in wants:
@@ -2140,7 +2142,23 @@ def _video(path, wants):
                         measurements["wipe_extent"] = extent
                     else:
                         fraction, _ = _field_metrics(native, None, np.rint(mean))
-                    coverage = min(coverage, fraction)
+                    if "sequence_wipes" not in wants:
+                        coverage = min(coverage, fraction)
+                if "sequence_wipes" in wants:
+                    measurements.setdefault("uniformity", []).append(fraction)
+                    edits = wants["color_sequence"]
+                    for i, direction in enumerate(wants["sequence_wipes"]):
+                        if not direction:
+                            continue
+                        # Include both adjacent holds and allow for rounded decoder fps.
+                        lo = sum(edits[i-1][2:]) if i else 0
+                        hi = edits[i+1][2] if i+1 < len(edits) else float("inf")
+                        if lo*(fps-.01) <= frames <= hi*(fps+.01):
+                            samples = measurements.setdefault("fronts", {}).setdefault(i, {})
+                            if raw == last_raw and frames-1 in samples:
+                                samples[frames] = samples[frames-1]
+                            else:
+                                samples[frames] = _wipe_fields(native, direction, *edits[i][:2])
                 if "wipe" in wants:
                     measurements.setdefault("wipe_fronts", []).append(front)
                 measurements.setdefault("field_colors", []).append(mean)
@@ -3348,17 +3366,19 @@ def _check_color_edit_timing(means, times, fps, start, length, check, offset=0):
           {"startFrame": begin, "endFrame": end, "inwardToleranceFrames": round(slack, 3)})
 
 
-def _check_color_sequence(means, fps, edits, check):
+def _check_color_sequence(means, fps, edits, check, directions, measurements):
     """Require a decoded hold between edits and measure both sides of every cue."""
     times = np.arange(len(means))/fps
     expected = np.tile(np.asarray(edits[0][0], dtype=float), (len(times), 1))
     cues = []
+    uniform = np.ones(len(times), dtype=bool)
+    spatial = 1.
     offset = 0
     for i, (before, after, start, length) in enumerate(edits):
         stop = int(np.searchsorted(times, edits[i+1][2])) if i+1 < len(edits) else len(times)
         end = int(np.searchsorted(times, start+length))
         if end >= stop or (length and length*fps < 3):
-            check("color_sequence", None, i+1, "visible holds and at least three intervals per dissolve")
+            check("color_sequence", None, i+1, "visible holds and at least three intervals per dissolve or wipe")
             return
         mix = np.clip((times-start)/length, 0, 1) if length else (times >= start).astype(float)
         expected += mix[:, None]*(np.asarray(after)-before)
@@ -3366,12 +3386,30 @@ def _check_color_sequence(means, fps, edits, check):
         def record(key, passed, observed, target):
             cues.append({"passed": bool(passed), **observed})
 
-        _check_color_edit_timing(means[offset:stop], times[offset:stop], fps, start, length, record, offset)
+        if directions and directions[i]:
+            samples = measurements.get("fronts", {}).get(i, {})
+            if any(frame not in samples for frame in range(offset, stop)):
+                check("color_sequence_timing", None, i+1, "complete wipe samples")
+                return
+            fronts, extents, fractions = np.asarray([samples[j] for j in range(offset, stop)]).T
+            spatial = min(spatial, float(fractions.min()))
+            uniform[(times > start) & (times < start+length)] = False
+            error = abs(fronts - mix[offset:stop]*extents)
+            cues.append({"passed": bool(error.max() <= 2), "direction": directions[i],
+                         "worstFrame": offset+int(error.argmax()), "maxPixelError": round(float(error.max()), 3)})
+        else:
+            _check_color_edit_timing(means[offset:stop], times[offset:stop], fps, start, length, record, offset)
         offset = end
     error = np.abs(means-expected).max(axis=1)
+    if directions:
+        coverage = float(np.asarray(measurements["uniformity"])[uniform].min())
+        check("field_uniformity", coverage >= .99, round(coverage, 4), "99% uniform outside wipes")
+        check("wipe_fields", spatial >= .99, round(spatial, 4),
+              "99% within 8 levels of the ordered colors outside the seam")
     check("color_sequence", error.max() <= 8,
           {"worstFrame": int(error.argmax()), "maxError": round(float(error.max()), 3)},
-          {"colors": [edits[0][0], *(edit[1] for edit in edits)], "edits": [list(edit[2:]) for edit in edits]})
+          {"colors": [edits[0][0], *(edit[1] for edit in edits)], "edits": [list(edit[2:]) for edit in edits],
+           **({"directions": directions} if directions else {})})
     check("color_sequence_timing", all(c["passed"] for c in cues), cues, "all cues match")
 
 
@@ -3440,8 +3478,11 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         else:
             check(key, None)
     if "color_sequence" in wants:
-        _check_color_sequence(np.asarray(measurements["field_colors"]), fps, wants["color_sequence"], check)
-        check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
+        directions = wants.get("sequence_wipes")
+        _check_color_sequence(np.asarray(measurements["field_colors"]), fps, wants["color_sequence"], check,
+                              directions, measurements)
+        if not directions:
+            check("field_uniformity", coverage >= .99, round(coverage, 4), "99% within 8 levels of each frame mean")
     if "color_edit" in wants:
         before, after, start, length = wants["color_edit"]
         times = np.arange(frames) / fps

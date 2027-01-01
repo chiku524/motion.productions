@@ -302,15 +302,16 @@ def test_color_edit_probe(monkeypatch, edit, span, reason):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
-def test_color_sequence_probe_preserves_timeline(monkeypatch):
+@pytest.mark.parametrize("verb", ["Dissolve", "Wipe down"])
+def test_color_sequence_probe_preserves_timeline(monkeypatch, verb):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     config = {"registry_mappings": [dict(domain="color", name="Private Ember", key="ember", r=240, g=48, b=18)]}
     prompt = ("A solid Private Ember frame. Cut to solid blue at 0.5s. "
-              "Dissolve to solid Private Ember at 1s over 0.5s.")
+              f"{verb} to solid Private Ember at 1s over 0.5s.")
     plan = compile_scene_plan(prompt, 2, config=config, seed=42)
-    for reason in ("color_sequence", "color_sequence_timing"):
+    for reason in (("wipe_fields",) if verb == "Wipe down" else ("color_sequence", "color_sequence_timing")):
         feedback.capture(prompt, plan, {"status": "fail", "fps": 30, "checks": {reason: {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
@@ -319,6 +320,10 @@ def test_color_sequence_probe_preserves_timeline(monkeypatch):
     original = feedback._probe_hit
 
     def check_controls(fields, result):
+        if verb == "Wipe down":
+            assert fields["directions"] == [None, "down"]
+            assert not original(dict(fields, directions=[None, "up"]), result)
+            assert not original(fields, dict(result, checks=dict(result["checks"], wipe_fields={})))
         assert not original(dict(fields, colorSequence=[[.5, 0], [1, 0]]), result)
         assert not original(dict(fields, colors=["red", "blue", "red"]), result)
         return original(fields, result)

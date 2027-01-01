@@ -360,9 +360,6 @@ def _apply_field_edits(plan, edits, knowledge):
         if not palette or not target:
             plan.warnings.append("A color edit requires resolved colors.")
             return
-        if direction and len(edits) > 1:
-            plan.warnings.append("Use a wipe as a single edit.")
-            return
         previous = actions[-1]["end"] if actions else 0.
         if not previous < start <= start + length < plan.duration or (
                 kind == "cut" and edit[5] is not None or kind != "cut" and not length):
