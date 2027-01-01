@@ -342,6 +342,32 @@ def test_orbit_checks_finish_independently_of_motion(config, tmp_path, center):
             assert checks["moving_reflection"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("action,light", [
+    ("glossy red ball moves right while a matte blue ball moves left", "warm hard"),
+    ("matte red ball moves from (20%, 25%) to (80%, 25%), then at 0.75 seconds "
+     "a glossy blue ball moves from (80%, 70%) to (20%, 70%)", "cool soft"),
+    ("glossy red ball orbits a matte blue ball twice clockwise", "warm"),
+])
+def test_lit_motion_pair(config, tmp_path, action, light):
+    prompt = f"A {action}. {light} light from the left. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=42, output_path=tmp_path / "lit.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    edits = [("the left", "the right", "light_side"),
+             ("glossy", "matte", "finish_1" if action.startswith("glossy") else "finish_2")]
+    if "soft" in light or "hard" in light:
+        edits.append(("soft", "hard", "shadow_softness") if "soft" in light else ("hard", "soft", "shadow_softness"))
+    for old, new, key in edits:
+        checks = verify_output(path, prompt.replace(old, new), 2, bindings=plan.bindings[::-1])["checks"]
+        assert checks[key]["status"] == "fail", checks
+        assert checks["two_subjects"]["status"] == "pass"
+    if "orbits" in action:
+        checks = verify_output(path, prompt.replace("warm", "warm hard"), 2, bindings=plan.bindings)["checks"]
+        assert checks["shadow_softness"]["status"] == "unsupported"
+
+
 def test_finish_in_color_label_does_not_change_material(config):
     config["registry_mappings"] = [dict(domain="color", key="ember", name="Matte Ember", r=240, g=48, b=18)]
     plan = compile_scene_plan("A Matte Ember ball.", 2, config=config, seed=42)

@@ -318,6 +318,9 @@ def _requirements(prompt, bindings):
     article = r"(?:(?:an?|the) )?"
     subject = rf"(?P<hue2>{palette})\s+(?P<shape2>{_SHAPE})"
     second = article + subject
+    surface = r"matte|glossy|polished"
+    first_surface = rf"(?:(?P<finish1>{surface}) )?{first}"
+    second_surface = rf"{article}(?:(?P<finish2>{surface}) )?{subject}"
     move = r"\s+(?:moves?|slides?|rolls?)\s+(?:to (?:the )?)?"
     link = (r"\s*,?\s+(?:(?:and )?then(?: at (?P<time>\d+(?:\.\d+)?)\s*(?:s|seconds?))?"
             r"|(?P<parallel>while|as))\s+")
@@ -345,7 +348,7 @@ def _requirements(prompt, bindings):
     def action(i):
         return rf"(?:\s+(?P<path{i}>{route})|{move}(?P<dir{i}>left|right|up|down)\b)"
 
-    pair = re.search(rf"\b{first}{action(1)}{link}{second}{action(2)}", text)
+    pair = re.search(rf"\b{first_surface}{action(1)}{link}{second_surface}{action(2)}", text)
     paths = pair and (pair["path1"] or pair["path2"])
     if pair:
         text = text[:pair.start()] + " " + text[pair.end():]
@@ -375,9 +378,6 @@ def _requirements(prompt, bindings):
     crossing = take(rf"{first} passes (?P<relation>behind|in front of) {second}"
                     r"(?: from (?P<route>left to right|right to left|top to bottom|bottom to top))?"
                     r"(?: at (?P<when>\d+(?:\.\d+)?)\s*(?:s|seconds?))?")
-    surface = r"matte|glossy|polished"
-    first_surface = rf"(?:(?P<finish1>{surface}) )?{first}"
-    second_surface = rf"{article}(?:(?P<finish2>{surface}) )?{subject}"
     following = take(rf"{first_surface} follows {second_surface}(?: (?:to (?:the )?)?(?P<heading>left|right|up|down))?"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
     placement = take(rf"{first_surface} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second_surface}"
@@ -456,8 +456,10 @@ def _requirements(prompt, bindings):
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
-    if any(k in wants for k in ("placement", "following", "orbit")):
-        match = following or placement or orbit
+    surface_pair = "beats" not in wants and any(
+        k in wants for k in ("placement", "following", "orbit", "tracks", "paths"))
+    if surface_pair:
+        match = following or placement or orbit or pair
         for i, angular in enumerate(wants["pair_boxes"], 1):
             key = f"finish_{i}"
             if match[f"finish{i}"]:
@@ -491,7 +493,7 @@ def _requirements(prompt, bindings):
         wants["ball"] = True
     elif take(r"box|cube|square|block"):
         wants["box"] = True
-    if any(k in wants for k in ("ball", "box", "placement", "following")):
+    if "ball" in wants or "box" in wants or (surface_pair and not wants.get("mirror")):
         light = take(r"((?:(?:warm|cool|soft|hard) ){0,2})light(?:ing)? from (?:the )?(left|right)")
         if light:
             wants["light_side"] = light[2]
@@ -2161,6 +2163,20 @@ def _video(path, wants):
                         last_disk = disk
                     pair.append(disk)
                 pair_boxes = [p[2] for p in pair if p]
+                if "light_side" in measurements and len(pair) == 2 and all(pair):
+                    if "shadow_softness" in measurements:
+                        measurements["shadow_softness"].append([
+                            _shadow_width(frame, bounds, wants["light_side"], angular=angular,
+                                          neighbor=pair_boxes[1-i])
+                            for i, (angular, bounds) in enumerate(zip(shapes, pair_boxes))
+                        ])
+                    if "light_cast" in measurements:
+                        measurements["light_cast"].append(_light_cast(frame, *pair_boxes))
+                    if "light_side" in measurements:
+                        measurements["light_side"].append([
+                            (_box_light_contrast if angular else _light_contrast)(frame, bounds)
+                            for angular, bounds in zip(shapes, pair_boxes)
+                        ])
                 # Keep prompt indices even if one silhouette is missing.
                 for i, point in enumerate(pair, 1):
                     if f"finish_{i}" in measurements:
@@ -2182,19 +2198,6 @@ def _video(path, wants):
                 elif (wants.get("placement") or wants.get("following")) and all(pair):
                     extent = frame.shape[0] if wants.get("heading") in ("up", "down") else frame.shape[1]
                     paired.append((pair, frame.shape[1::-1] if wants.get("placement") else extent))
-                    if "shadow_softness" in measurements:
-                        measurements["shadow_softness"].append([
-                            _shadow_width(frame, bounds, wants["light_side"], angular=angular,
-                                          neighbor=pair_boxes[1-i])
-                            for i, (angular, bounds) in enumerate(zip(shapes, pair_boxes))
-                        ])
-                    if "light_cast" in measurements:
-                        measurements["light_cast"].append(_light_cast(frame, *pair_boxes))
-                    if "light_side" in measurements:
-                        measurements["light_side"].append([
-                            (_box_light_contrast if angular else _light_contrast)(frame, bounds)
-                            for angular, bounds in zip(shapes, pair_boxes)
-                        ])
                     for is_box, bounds in zip(shapes, pair_boxes):
                         if is_box and "box_width" in measurements:
                             measurements["box_width"].append(bounds[2]/frame.shape[1])
@@ -3419,8 +3422,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("ball") or wants.get("box"):
         visible = len(centers) == frames if track else None
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
-    if wants.get("placement") or wants.get("following"):
-        _check_lighting(measurements, wants, len(paired) == frames, fps, frames, check)
+    if "light_side" in wants and "ball" not in wants and "box" not in wants:
+        _check_lighting(measurements, wants, visible_pairs == frames, fps, frames, check)
     for key in ("finish_1", "finish_2"):
         if key in wants:
             _check_finish(measurements[key], wants[key], fps, frames, check, key)

@@ -571,15 +571,21 @@ In 48 two-second H.264 clips we combined Deep Ocean Blue and Bright Ember, movin
 
 ## Lighting on two subjects
 
-For placement and following, `light_side` measures both tracked shapes in prompt order. Both must be brighter on the requested side by at least 12 levels in the same frames, covering at least 80% of every window. The report gives two medians in `medianRightMinusLeft`. A single subject still reports one number. The optional `light_cast` check masks both bounding boxes before sampling the background. Missing tracks leave lighting unsupported.
+For placement, following, two directional moves, paired paths and non-mirror orbits, `light_side` measures both tracked shapes in prompt order. Both must be brighter on the requested side by at least 12 levels in the same frames, covering at least 80% of every window. The report gives two medians in `medianRightMinusLeft`. A single subject still reports one number. The optional `light_cast` check masks both bounding boxes before sampling the background. Missing tracks leave lighting unsupported.
 
 Cool floor reflections can stretch a blue cube's apparent height. For an individually segmented box under directional light, the tracker tries two chroma thresholds at 34% and 44% of the 99th percentile. Both must retain at least 80% of the pixels, fit a box and agree on each of its four edges within three pixels. Otherwise the standard tracker runs.
 
 All 48 two-second clips passed at 24 fps across six red and blue pair arrangements, two key directions, warm and cool casts and two resolutions (256×144 and 320×192). Reversing the requested direction failed in 48 of 48 cases. Swapping the cast also failed in 48 of 48. A composite with opposite lighting on the two subjects passed shape and cast checks but matched zero frames for either shared direction. These measurements cover visible lighting cues on simple geometry. They cannot establish physical realism.
 
+### Lighting during independent moves and orbits
+
+The verifier tracks sphere finishes in prompt order during both simultaneous travel and timed handoffs. It checks lighting even during the stationary portion of each track. Both shapes must remain visible. A requested shadow measurement stays unsupported if either floor sample is obstructed or clipped.
+
+At 256×144 and 320×192, 24 two-second studio clips passed with warm hard or cool soft light from either side. These included simultaneous moves by two spheres, two spheres following successive paths and a cube moving alongside a sphere. In 16 additional orbits, direction and cast passed, but shadow width was unavailable in part of the orbit. All 16 reports correctly remained unsupported. At 1280×720 we used the Bright Ember registry alias and omitted the shadow requirement on orbits. All 20 HD clips passed. Reversing the requested light direction failed the direction check on all 60 files. The sweep used 24 fps and seed 42.
+
 ### Paired shadows
 
-For placement and following, the verifier measures a floor strip beside each subject using the [shape-specific shadow thresholds](#hard-and-soft-studio-shadows). Both widths must match in the same frames, covering at least 80% of each window. The `shadow_softness` report gives the two median width ratios in prompt order. A strip that crosses the other subject's bounding box, extends outside the frame or loses its track leaves the check unsupported. Nearby shadows can still blend.
+For these pairs, the verifier measures a floor strip beside each subject using the [shape-specific shadow thresholds](#hard-and-soft-studio-shadows). Both widths must match in the same frames, covering at least 80% of each window. The `shadow_softness` report gives the two median width ratios in prompt order. A strip that crosses the other subject's bounding box, extends outside the frame or loses its track leaves the check unsupported. Nearby shadows can still blend.
 
 A blue cube following a red ball under cool light from the left at 1280×720 measured 0.1553 and 0.1984 for hard shadows, then 0.2572 and 0.3269 for soft. Both weakest windows matched 24 of 24 frames. Combining a hard shadow on one side with a soft shadow on the other in a separate split-screen test matched zero frames for either request.
 

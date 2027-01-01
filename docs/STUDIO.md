@@ -47,7 +47,9 @@ For one non-bouncing cube or box, specify the horizontal span of its full silhou
 
 ## Lighting two subjects
 
-Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement and following prompts the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. For [paired shadows](OUTPUT_VERIFICATION.md#paired-shadows), try “A blue cube follows a red ball to the right with centers 40% apart. Cool hard light from the left. Fixed camera.” Change hard to soft to broaden both shadows. Keep enough space beside each subject to measure the floor.
+Try “A blue cube follows a red ball to the right with centers 40% apart. Warm light from the left. Fixed camera.” The studio uses a shared key light. For placement, following, independent moves, paths and non-mirror orbits the [decoded checks](OUTPUT_VERIFICATION.md#lighting-on-two-subjects) measure direction on each shape and cast on the surrounding scenery. For [paired shadows](OUTPUT_VERIFICATION.md#paired-shadows), try “A blue cube follows a red ball to the right with centers 40% apart. Cool hard light from the left. Fixed camera.” Change hard to soft to broaden both shadows. Keep enough space beside each subject to measure the floor.
+
+Try “A glossy red ball moves right while a matte blue ball moves left. Warm hard light from the left. Fixed camera.” For a timed handoff, try “A matte red ball moves from (20%, 25%) to (80%, 25%), then at 0.75 seconds a glossy blue ball moves from (80%, 70%) to (20%, 70%). Cool soft light from the right. Fixed camera.” During an orbit one subject can obscure the other’s floor sample. Light direction and cast remain measurable when shadow width is unavailable.
 
 ## Finishes on two subjects
 

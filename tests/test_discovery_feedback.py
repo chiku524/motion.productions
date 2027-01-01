@@ -409,6 +409,33 @@ def test_orbit_finish_probe(monkeypatch, mirror):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("group,action", [
+    ("tracks", "moves right while a matte blue ball moves left"),
+    ("paths", "moves from (20%, 25%) to (80%, 25%), then at 0.75 seconds "
+     "a matte blue ball moves from (80%, 70%) to (20%, 70%)"),
+    ("orbit", "orbits a matte blue ball twice clockwise"),
+])
+def test_motion_pair_lighting_probe(monkeypatch, group, action):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    light = "warm" if group == "orbit" else "warm hard"
+    prompt = f"A glossy red ball {action}. {light} light from the left. Fixed camera."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
+    for reason in ("light_side", "finish_1"):
+        feedback.capture(prompt, plan, {"status": "fail", "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == group and fields["studio"]
+    assert fields["finishes"] == {"finish_1": "glossy", "finish_2": "matte"}
+    assert fields["lighting"]["light_cast"] == "warm" and fields["lighting"]["light_side"] == "left"
+    if group != "orbit":
+        assert fields["lighting"]["shadow_softness"] == "hard"
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

@@ -129,7 +129,7 @@ def _group_target(wants, failed, duration, *, studio=False):
     finishes = {k: wants[k] for k in ("finish_1", "finish_2") if k in wants} if studio else {}
     required = required | finishes.keys()
     lighting = {}
-    if studio and kind in ("placement", "following") and "light_side" in wants:
+    if studio and kind in ("placement", "following", "tracks", "paths", "orbit") and "light_side" in wants:
         lighting = {k: wants[k] for k in ("light_side", "light_cast", "shadow_softness") if k in wants}
         required = required | lighting.keys()
     if kind in ("placement", "following") and ("diameter" in wants or "box_width" in wants):
@@ -823,9 +823,17 @@ def _probe_prompt(fields):
     if fields.get("pan"):
         scene = "city" if fields["landscape"] == "skyline" else "mountain"
         backdrop = f" in a {scene} setting. Camera pans {fields['pan']}"
+    appearance = ""
+    if "lighting" in fields:
+        light = fields["lighting"]
+        cast = light["light_cast"] + " " if "light_cast" in light else ""
+        softness = light["shadow_softness"] + " " if "shadow_softness" in light else ""
+        appearance = f" {cast}{softness}light from the {light['light_side']}."
+    if "dimensions" in fields or appearance or finishes:
+        appearance += " Fixed camera."
     if kind == "orbit":
         prompt = f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{radius}"
-        return prompt + backdrop + (". Fixed camera." if finishes else ".")
+        return prompt + backdrop + "." + appearance
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])
@@ -835,7 +843,7 @@ def _probe_prompt(fields):
         if "frame" in fields:
             link += f" at {fields['frame'] / 24:.8f} seconds"
         prompt = f"A {first} {left} {a}, {link} a {second} {right} {b}"
-        return prompt + backdrop + "."
+        return prompt + backdrop + "." + appearance
     if kind in ("placement", "following"):
         direction = f" to the {fields['heading']}" if "heading" in fields else ""
         if fields.get("heading") in ("up", "down"):
@@ -848,14 +856,7 @@ def _probe_prompt(fields):
             sizes = fields["dimensions"]
             brief += (f" Diameter {100*sizes['diameter']:.4f}% of frame width."
                       f" Width {100*sizes['box_width']:.4f}% of frame width.")
-        if "lighting" in fields:
-            light = fields["lighting"]
-            cast = light["light_cast"] + " " if "light_cast" in light else ""
-            softness = light["shadow_softness"] + " " if "shadow_softness" in light else ""
-            brief += f" {cast}{softness}light from the {light['light_side']}."
-        if "dimensions" in fields or "lighting" in fields or finishes:
-            brief += " Fixed camera."
-        return brief
+        return brief + appearance
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
         time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
@@ -971,9 +972,9 @@ def _probe_hit(fields, result):
         required = required | {"fixed_background"}
     if "finishes" in fields:
         required = required | fields["finishes"].keys() | {"fixed_background"}
+    if "lighting" in fields:
+        required = required | fields["lighting"].keys() | {"fixed_background"}
     if kind in ("placement", "following"):
-        if "lighting" in fields:
-            required = required | fields["lighting"].keys() | {"fixed_background"}
         for key, value in fields.get("dimensions", {}).items():
             expected = checks.get(key, {}).get("expected")
             if not isinstance(expected, (float, int)) or round(expected, 6) != value:
