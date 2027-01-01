@@ -3512,6 +3512,16 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("duration_limit", None, duration, MAX_SECONDS)
         return finish()
     wants, unsupported = _requirements(prompt, bindings)
+    # Keep the measured request separate from observed values. A passed
+    # lighting check alone doesn't say which light or subject was tested.
+    controls = {k: wants[k] for k in ("finish", "finish_1", "finish_2", "light_side", "light_cast", "shadow_softness")
+                if k in wants}
+    if controls:
+        colors = next((wants[k] for k in ("placement", "following", "orbit", "tracks", "paths") if k in wants),
+                      [wants["rgb"]] if "rgb" in wants else [])
+        boxes = wants.get("pair_boxes", [bool(wants.get("box"))])
+        report["appearanceRequest"] = {"controls": controls, "colors": [list(c) for c in colors],
+                                       "boxes": list(boxes)}
     for reason in unsupported:
         check(reason, None)
     try:

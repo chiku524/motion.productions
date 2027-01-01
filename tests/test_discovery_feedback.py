@@ -432,12 +432,19 @@ def test_orbit_finish_probe(monkeypatch, mirror):
     assert fields["group"] == ("mirror_orbit" if mirror else "orbit")
     expected = {"finish_1": "glossy"} if mirror else {"finish_1": "glossy", "finish_2": "matte"}
     assert fields["finishes"] == expected and fields["studio"] and fields["radius"] == .27
-    keys = feedback._GROUP_CHECKS[fields["group"]] | {"fixed_background", "orbit_distance"} | expected.keys()
-    checks = {key: {"status": "pass", "expected": .27} for key in keys}
-    assert feedback._probe_hit(fields, {"status": "pass", "checks": checks})
-    for missing in expected:
-        partial = {k: v for k, v in checks.items() if k != missing}
-        assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
+    original = feedback._probe_hit
+
+    def check_controls(fields, result):
+        assert result["appearanceRequest"]["controls"] == expected
+        for missing in expected:
+            partial = {k: v for k, v in result["checks"].items() if k != missing}
+            assert not original(fields, dict(result, checks=partial))
+        assert not original(dict(fields, finishes=dict(expected, finish_1="matte")), result)
+        assert not original(dict(fields, boxes=[True, False]), result)
+        assert not original(dict(fields, colors=["green", *fields["colors"][1:]]), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_controls)
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"
 
@@ -1074,7 +1081,7 @@ def test_light_probe_requires_studio_and_direction(monkeypatch):
     feedback.capture(prompt, plan, {"status": "fail", "checks": {"light_side": {"status": "fail"}}})
     row, = feedback.priorities()
     fields = json.loads(row["target"])
-    assert fields == {"light_side": "left", "colors": ["green"]}
+    assert fields == {"light_side": "left", "colors": ["green"], "travel": "right", "studio": True}
     checks = {k: {"status": "pass"} for k in ("ball_hue_shape", "fixed_background")}
     assert not feedback._probe_hit(fields, {"status": "pass", "checks": checks})
     feedback.balanced_probe(8)
@@ -1103,6 +1110,40 @@ def test_finish_probe_keeps_light_and_discards_alias(monkeypatch, light, shape):
     feedback.balanced_probe(8)
     assert feedback.priorities()[0]["outcome"] == "hit"
     assert feedback.delivery_outcomes()[0]["awaiting"] == 1
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("failed", ["direction", "box_hue_shape", "finish", "light_side", "light_cast"])
+def test_moving_studio_retry_needs_same_appearance_and_motion(monkeypatch, failed):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "A polished Private Ember cube moves right. Warm light from the left. Fixed camera."
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+    plan = compile_scene_plan(prompt, 2, config=cfg)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {failed: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    fields = json.loads(row["target"])
+    assert fields == dict(studio=True, box=True, colors=["#f03012"], finish="polished",
+                          light_side="left", light_cast="warm", travel="right")
+    original = feedback._probe_hit
+
+    def check_controls(fields, result):
+        assert "Private" not in json.dumps(result["appearanceRequest"])
+        assert not original(fields, dict(result, appearanceRequest=None))
+        assert not original(fields, dict(result, frames=47))
+        assert not original(fields, dict(result, fps=25))
+        assert not original({k: v for k, v in fields.items() if k != "travel"}, result)
+        for key, value in dict(travel="left", finish="matte", light_side="right", light_cast="cool",
+                               colors=["red"], box=False).items():
+            assert not original({**fields, key: value}, result)
+        assert not original(fields, dict(result, checks=dict(result["checks"], direction={})))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_controls)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
 
 
 def test_mirror_probe_skips_fallback_and_rough_surface():

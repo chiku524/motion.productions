@@ -472,8 +472,15 @@ def _targets(prompt, plan, report):
     shape = "box_hue_shape" if wants.get("box") else "ball_hue_shape"
     sized = (size in wants and "rgb" in wants and not wants.get("pan")
              and failed.intersection({size, shape, "direction"} | set(surface)))
-    if sized:
-        fields = {"colors": [_probe_color(wants["rgb"])], size: round(wants[size], 6)}
+    # Reproduce straight travel and studio appearance together. A static
+    # retry cannot reveal a lost highlight during motion.
+    moving_surface = (studio and surface and "direction" in wants and "rgb" in wants
+                      and not {"pan", "bounce", "path"}.intersection(wants)
+                      and failed.intersection({shape, "direction"} | set(surface)))
+    if sized or moving_surface:
+        fields = {"colors": [_probe_color(wants["rgb"])]}
+        if sized:
+            fields[size] = round(wants[size], 6)
         if wants.get("box"):
             fields["box"] = True
         if studio:
@@ -491,8 +498,8 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
-    elif sized and "direction" in wants:
-        pass  # The size probe already includes travel.
+    elif (sized or moving_surface) and "direction" in wants:
+        pass  # The combined probe already includes travel.
     elif "waypoints" in failed and "path" in wants and "rgb" in wants and not wants.get("pan"):
         fields = _probe_route(wants, plan.duration, 0., plan.duration)
         if fields:
@@ -972,6 +979,15 @@ def _probe_hit(fields, result):
         return (all(checks.get(k, {}).get("status") == "pass" for k in required | switches.keys())
                 and all(checks[k].get("expected", {}).get("frame") == cut for k, cut in switches.items()))
     surface = _SURFACE_CHECKS.intersection(fields)
+    controls = {**{k: fields[k] for k in surface}, **fields.get("lighting", {}), **fields.get("finishes", {})}
+    if controls:
+        request = result.get("appearanceRequest") or {}
+        count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
+        boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
+        if (result.get("fps") != 24 or result.get("frames") != 48
+                or request.get("controls") != controls or request.get("boxes") != boxes
+                or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
+            return False
     measure = "box_width" if fields.get("box") else "diameter"
     if surface or measure in fields:
         if measure in fields:
@@ -979,10 +995,10 @@ def _probe_hit(fields, result):
             if not isinstance(expected, (int, float)) or round(expected, 6) != fields[measure]:
                 return False
             surface.add(measure)
-            if "travel" in fields:
-                if checks.get("direction", {}).get("expected") != fields["travel"]:
-                    return False
-                surface.add("direction")
+        if checks.get("direction", {}).get("expected") != fields.get("travel"):
+            return False
+        if "travel" in fields:
+            surface.add("direction")
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         return all(checks.get(k, {}).get("status") == "pass"
                    for k in surface | {shape, "fixed_background"})

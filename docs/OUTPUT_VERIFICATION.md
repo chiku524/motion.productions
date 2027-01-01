@@ -8,6 +8,8 @@ The Video AI lab shows checks with each procedural download. Open the measuremen
 
 A failure takes precedence over unsupported checks. Any unsupported check prevents a pass, including unrecognized prompt content. A verifier exception returns an error report. Missing video or audio is a failure, even for a silent request. Long clips over 60 seconds are unsupported. Reports include no raw prompt text.
 
+When the brief requests a supported finish or lighting control, the Python report includes `appearanceRequest`. It records the requested controls, ordered RGB triples and a boolean per subject indicating a box. A mirror orbit lists only the colored mover in the palette. Its white mirror still has a shape entry. These are the inputs to the checks. The measured evidence stays in `checks`. [Balanced retries](DISCOVERY_FEEDBACK.md#moving-studio-retries) compare the request with their queued target before crediting a pass.
+
 ## Alternate media tracks
 
 The Python renderer delivers one video stream and one audio stream. Verification checks their counts during the existing ffprobe timing passes. Multiple video tracks leave `video_streams` unsupported and stop visual scoring. Multiple soundtracks leave `audio_streams` unsupported and stop sound scoring. The report records the observed count and the expected count of one. An earlier failed check still takes precedence. A single audio stream can contain multiple channels.
