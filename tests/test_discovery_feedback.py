@@ -384,6 +384,31 @@ def test_paired_finish_probe(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("mirror", [False, True])
+def test_orbit_finish_probe(monkeypatch, mirror):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    center = "mirror white ball" if mirror else "matte blue ball"
+    prompt = f"A glossy red ball orbits a {center} twice clockwise with a radius of 27%. Fixed camera."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=42)
+    feedback.capture(prompt, plan, {"status": "fail", "checks": {"finish_1": {"status": "fail"}}})
+    row, = feedback.priorities()
+    fields = json.loads(row["target"])
+    assert fields["group"] == ("mirror_orbit" if mirror else "orbit")
+    expected = {"finish_1": "glossy"} if mirror else {"finish_1": "glossy", "finish_2": "matte"}
+    assert fields["finishes"] == expected and fields["studio"] and fields["radius"] == .27
+    keys = feedback._GROUP_CHECKS[fields["group"]] | {"fixed_background", "orbit_distance"} | expected.keys()
+    checks = {key: {"status": "pass", "expected": .27} for key in keys}
+    assert feedback._probe_hit(fields, {"status": "pass", "checks": checks})
+    for missing in expected:
+        partial = {k: v for k, v in checks.items() if k != missing}
+        assert not feedback._probe_hit(fields, {"status": "pass", "checks": partial})
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
 def test_limited_retries_and_concurrent_reservations(monkeypatch):
     now = 10000000
     monkeypatch.setattr(feedback.time, "time", lambda: now)

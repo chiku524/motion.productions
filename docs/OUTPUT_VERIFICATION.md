@@ -625,6 +625,12 @@ For placement and following, `finish_1` and `finish_2` refer to the first and se
 
 All 48 two-second H.264 clips passed at 24 fps. We combined six arrangements of red and blue spheres or sphere and box pairs with warm and cool lighting from each side at 256×144 and 320×192. Swapping matte and glossy on the same files failed all 80 requested finish checks. In separate placement and following tests with Bright Ember, changing one finish failed only that subject's check even with the registry bindings reversed.
 
+### Orbit finishes
+
+For a studio orbit, `finish_1` measures the moving sphere and `finish_2` measures a colored center sphere when requested. A missing silhouette leaves its finish unsupported. A mirror white center uses the separate moving reflection check. The same highlight and shading criteria apply throughout the orbit. These checks distinguish broad appearance classes. They cannot recover an exact roughness or distinguish glossy from polished.
+
+All 36 two-second studio clips passed at 24 fps and seed 42. The sweep used two turns at radii of 20%, 27% and 36%, with the moving and center spheres alternating matte and glossy or a mirror white center paired with either finish. At 256×144 and 320×192 the outer sphere was red and traveled clockwise. At 1280×720 it used the Bright Ember registry alias and traveled counterclockwise. Swapping one requested finish at a time on the same files failed all 54 altered finish checks.
+
 ## Orbital motion
 
 Track both distinct hues and requested silhouettes in every decoded frame. Measure the angle of the moving subject around the stationary subject using coordinates normalized by frame width and height. Unwrap the angles to count turns and check the requested direction. Allow one frame of travel plus 0.04 turns for the unsampled endpoint. Reject substantial reversals, jumps of 0.2 turns or more per frame, center drift over 3.5%, a radius below 10% or radius variation above 5%. The verifier needs at least eight frames per turn. It cannot establish gravity, a physical 3D orbit or the depth of the path.

@@ -55,6 +55,8 @@ Try “A glossy Bright Ember ball follows a matte blue ball with centers 40% apa
 
 The [decoded finish checks](OUTPUT_VERIFICATION.md#finishes-in-pairs) evaluate each requested sphere independently. A box can share the scene, but its finish remains unverified.
 
+Try “A glossy red ball orbits a matte blue ball twice clockwise with a radius of 27%. Fixed camera.” The [orbit finish checks](OUTPUT_VERIFICATION.md#orbit-finishes) follow the moving sphere and its center separately. Replace “matte blue ball” with “mirror white ball” to check the outer sphere's finish together with the moving reflection.
+
 ## Shadow softness
 
 Try “A Bright Ember cube moves right. Hard warm light from the left. Fixed camera.” Swap “Hard” for “Soft” to broaden the shadow and the specular highlight. The color and softness words can appear in either order. The preview records `lightSize` as 0.15 for hard light or 0.54 for soft light. The [independent shadow check](OUTPUT_VERIFICATION.md#hard-and-soft-studio-shadows) measures the encoded floor shadow.

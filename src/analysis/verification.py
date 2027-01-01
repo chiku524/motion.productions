@@ -383,8 +383,8 @@ def _requirements(prompt, bindings):
     placement = take(rf"{first_surface} (?:is )?(?:to the )?(?P<position>left of|right of|above|below) {second_surface}"
                      r"(?: with cent(?:er|re)s (?P<gap>\d+(?:\.\d+)?)\s*% apart)?")
     rotation_word = r"(?:counter[- ]?|anti[- ]?)?clockwise"
-    target = rf"{article}(?P<mirror>mirror )?{subject}"
-    orbit = take(rf"{first} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
+    target = rf"{article}(?:(?P<mirror>mirror )|(?P<finish2>{surface}) )?{subject}"
+    orbit = take(rf"{first_surface} orbits (?:(?P<rotation>{rotation_word}) )?(?:around )?{target}")
     if sum(bool(m) for m in (collision, pair, crossing, following, placement, orbit, face_pass, wants.get("beats"))) > 1:
         unsupported.append("multiple_interactions")
         wants.pop("tracks", None)
@@ -432,13 +432,6 @@ def _requirements(prompt, bindings):
             else:
                 wants.update(placement=colors, position=placement["position"])
             wants["pair_boxes"] = _pair_boxes(match)
-            for i, angular in enumerate(wants["pair_boxes"], 1):
-                key = f"finish_{i}"
-                if match[f"finish{i}"]:
-                    if angular:
-                        unsupported.append(key)
-                    else:
-                        wants[key] = match[f"finish{i}"]
             if match["gap"]:
                 wants["separation"] = float(match["gap"])/100
     elif crossing:
@@ -463,6 +456,15 @@ def _requirements(prompt, bindings):
         if not _distinct_hues(wants["collision"]):
             unsupported.append("indistinct_subjects")
             del wants["collision"]
+    if any(k in wants for k in ("placement", "following", "orbit")):
+        match = following or placement or orbit
+        for i, angular in enumerate(wants["pair_boxes"], 1):
+            key = f"finish_{i}"
+            if match[f"finish{i}"]:
+                if angular:
+                    unsupported.append(key)
+                else:
+                    wants[key] = match[f"finish{i}"]
     single = re.search(route, text)
     if single:
         text = text[:single.start()] + " " + text[single.end():]
@@ -2159,6 +2161,10 @@ def _video(path, wants):
                         last_disk = disk
                     pair.append(disk)
                 pair_boxes = [p[2] for p in pair if p]
+                # Keep prompt indices even if one silhouette is missing.
+                for i, point in enumerate(pair, 1):
+                    if f"finish_{i}" in measurements:
+                        measurements[f"finish_{i}"].append(_surface_sample(frame, point[2]) if point else None)
                 if wants.get("face_pass"):
                     if not frames:
                         face = neutral_face(frame, pair[0])
@@ -2189,9 +2195,7 @@ def _video(path, wants):
                             (_box_light_contrast if angular else _light_contrast)(frame, bounds)
                             for angular, bounds in zip(shapes, pair_boxes)
                         ])
-                    for i, (is_box, bounds) in enumerate(zip(shapes, pair_boxes), 1):
-                        if f"finish_{i}" in measurements:
-                            measurements[f"finish_{i}"].append(_surface_sample(frame, bounds))
+                    for is_box, bounds in zip(shapes, pair_boxes):
                         if is_box and "box_width" in measurements:
                             measurements["box_width"].append(bounds[2]/frame.shape[1])
                         if not is_box and "diameter" in measurements:
@@ -3417,9 +3421,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("box_hue_shape" if wants.get("box") else "ball_hue_shape", visible, len(centers), frames)
     if wants.get("placement") or wants.get("following"):
         _check_lighting(measurements, wants, len(paired) == frames, fps, frames, check)
-        for key in ("finish_1", "finish_2"):
-            if key in wants:
-                _check_finish(measurements[key], wants[key], fps, frames, check, key)
+    for key in ("finish_1", "finish_2"):
+        if key in wants:
+            _check_finish(measurements[key], wants[key], fps, frames, check, key)
     if "box_width" in wants or "diameter" in wants:
         if wants.get("placement") or wants.get("following"):
             visible = len(paired) == frames

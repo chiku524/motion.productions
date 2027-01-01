@@ -320,6 +320,28 @@ def test_paired_finishes_follow_prompt_order(config, tmp_path, relation):
         assert checks[f"finish_{3-i}"]["status"] == "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs muxer")
+@pytest.mark.parametrize("center", ["matte blue ball", "mirror white ball", "blue cube"])
+def test_orbit_checks_finish_independently_of_motion(config, tmp_path, center):
+    config["registry_mappings"] = [dict(domain="color", key="ember", name="Bright Ember", r=240, g=48, b=18)]
+    prompt = (f"A glossy Bright Ember ball orbits a {center} twice counterclockwise "
+              "with a radius of 27%. Fixed camera.")
+    generator = ProceduralVideoGenerator(config=config)
+    plan = generator.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=generator, config=config, seed=42, output_path=tmp_path / "orbit.mp4")
+    assert generator.last_verification["status"] == "pass", generator.last_verification
+    swaps = [("glossy", "matte")]
+    if center.startswith("matte"):
+        swaps.append(("matte", "glossy"))
+    for index, (word, replacement) in enumerate(swaps, 1):
+        checks = verify_output(path, prompt.replace(word, replacement), 2, bindings=plan.bindings[::-1])["checks"]
+        assert {k for k, v in checks.items() if v["status"] != "pass"} == {f"finish_{index}"}
+        assert checks[f"finish_{index}"]["status"] == "fail"
+        assert checks["orbit_distance"]["status"] == checks["orbit_turns"]["status"] == "pass"
+        if center.startswith("mirror"):
+            assert checks["moving_reflection"]["status"] == "pass"
+
+
 def test_finish_in_color_label_does_not_change_material(config):
     config["registry_mappings"] = [dict(domain="color", key="ember", name="Matte Ember", r=240, g=48, b=18)]
     plan = compile_scene_plan("A Matte Ember ball.", 2, config=config, seed=42)
@@ -328,10 +350,11 @@ def test_finish_in_color_label_does_not_change_material(config):
     assert not any(b["key"] == "material" for b in plan.bindings)
 
 
-def test_box_finish_in_a_pair_is_unsupported():
+@pytest.mark.parametrize("relation", ["left of", "orbits"])
+def test_box_finish_in_a_pair_is_unsupported(relation):
     from src.analysis.verification import _requirements
 
-    wants, unsupported = _requirements("A matte red cube left of a polished blue ball.", [])
+    wants, unsupported = _requirements(f"A matte red cube {relation} a polished blue ball.", [])
     assert "finish_1" in unsupported and "finish_1" not in wants
     assert wants["finish_2"] == "polished"
 

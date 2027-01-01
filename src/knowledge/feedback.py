@@ -788,6 +788,10 @@ def _probe_prompt(fields):
     if kind == "face_pass":
         return f"A {colors[0]} ball passes in front of a mirror white cube. Fixed camera."
     radius = f" with a radius of {100*fields['radius']:.4f}%" if "radius" in fields else ""
+    finishes = fields.get("finishes", {})
+    if finishes:
+        colors = [(finishes.get(f"finish_{i}", "") + " " + color).strip()
+                  for i, color in enumerate(colors, 1)]
     if kind == "mirror_orbit":
         return (f"A {colors[0]} {shapes[0]} orbits a mirror white ball "
                 f"{fields['turns']} times {fields['rotation']}{radius}. Fixed camera.")
@@ -821,7 +825,7 @@ def _probe_prompt(fields):
         backdrop = f" in a {scene} setting. Camera pans {fields['pan']}"
     if kind == "orbit":
         prompt = f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{radius}"
-        return prompt + backdrop + "."
+        return prompt + backdrop + (". Fixed camera." if finishes else ".")
     if kind in ("tracks", "paths"):
         if kind == "paths":
             a, b = map(_route_prompt, fields["routes"])
@@ -838,9 +842,6 @@ def _probe_prompt(fields):
             direction = " " + fields["heading"]
         relation = fields.get("position", "follows")
         spacing = f" with centers {100*fields['separation']:.4f}% apart" if "separation" in fields else ""
-        finishes = fields.get("finishes", {})
-        first = (finishes.get("finish_1", "") + " " + first).strip()
-        second = (finishes.get("finish_2", "") + " " + second).strip()
         brief = f"A {first} {left} {relation} a {second} {right}{direction}{spacing}"
         brief += backdrop + "."
         if "dimensions" in fields:
@@ -968,9 +969,9 @@ def _probe_hit(fields, result):
         required = required | {"orbit_distance"}
     if kind in _STUDIO_PROBES:
         required = required | {"fixed_background"}
+    if "finishes" in fields:
+        required = required | fields["finishes"].keys() | {"fixed_background"}
     if kind in ("placement", "following"):
-        if "finishes" in fields:
-            required = required | fields["finishes"].keys() | {"fixed_background"}
         if "lighting" in fields:
             required = required | fields["lighting"].keys() | {"fixed_background"}
         for key, value in fields.get("dimensions", {}).items():
