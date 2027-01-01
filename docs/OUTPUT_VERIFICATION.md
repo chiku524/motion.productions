@@ -301,6 +301,14 @@ We encoded 64 independent two-second H.264 clips at 256×144 and 24 fps. A blue 
 
 At offset 24 we tested each shape and orientation with three separate changes. Removing the subject or changing its shape on frame 20 gave 47 detections. Adding a second ball gave zero. All 24 altered clips failed. The seven missed clean clips retained 45–47 detections. Their uncertain runs reached the first or last frame, leaving no independent measurement on both sides. The [clip boundary checks](#grid-tracking-at-clip-boundaries) below address these seven cases. Other slopes, perspective on tilted grids and longer occlusions remain open.
 
+#### Rotated grids through fifths
+
+The verifier now checks both signs of 1/4, 3/4, 1/5, 2/5, 3/5 and 4/5. At these slopes the number of pixels on successive parallel lines can vary near corners. The detector keeps the contiguous region around the image center with enough evidence. It joins fragments of the same stripe across gaps narrower than one pixel along the dominant axis. When a clean interior favors one shape but needs confirmation, a conflicting compression fringe cannot establish the opposite shape on its own.
+
+Independent H.264 fixtures rotated a 52-pixel square grid with seven-pixel blue stripes behind a matching blue disk or square traveling right. Each two-second clip contained 48 frames at 256×144. Before adding these directions, all 24 unshifted clips yielded zero detections. Afterward, 22 of 24 unshifted clips and 21 of 24 clips shifted by 19 pixels passed every frame. All 48 wrong-shape prompts yielded zero detections. At a slope of 4/5 and a shift of 19 pixels, removing or swapping the first ball left 47 detections. Adding another ball left zero.
+
+Four squares at slopes of ±1/4 or 2/5 lost one or two detections. A shifted ball at 2/5 lost five. These cases still fail verification. Compression can also affect frames after an edit. Swapping the first ball without the shift at 4/5 left only 36 detections. Arbitrary angles, wider stripes and larger occlusions remain open.
+
 #### Confirming brief runs on shifted grids
 
 For a single ball or box on a diagonal or tilted grid, the second pass can flag a provisional detection if the requested shape scores at least 95% and beats the competing shape by at least two percentage points. This requires a unique candidate and a measured center and size in every frame. The verifier keeps up to four consecutive provisional detections between two standalone detections. It checks each measured center against straight travel between those observations and compares dimensions with the starting size. Each axis allows two sampled pixels or 8% of the corresponding dimension, whichever is larger. A missing frame breaks the run. The verifier uses measured positions for travel and lists confirmed zero-based indices in `gridFrames`.

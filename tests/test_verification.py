@@ -57,7 +57,7 @@ def test_weakest_window_matches_direct_scan():
 
 def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=False, mute=False, crossing=None,
            contrast=None, box=False, partner=False, texture=False, grid_width=12, grid_shift=0, swap_at=None,
-           missing_at=None, perspective=.4, lateral=0.):
+           missing_at=None, perspective=.4, lateral=0., angle=0.):
     frames = []
     vertical = texture in ("vertical_cross", "vertical_grid", "vertical_diamond", "vertical_perspective")
     y, x = np.indices((144, 256))
@@ -68,6 +68,11 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             # Independent patches of the subject's exact hue on a textured field.
             if texture == "bands":
                 frame[((y >= 70) & (y < 74)) | ((x >= 104) & (x < 108))] = (12, 12, 225)
+            elif texture == "rotated":
+                co, si = np.cos(angle), np.sin(angle)
+                u, v = co*x + si*y, co*y - si*x
+                grid = ((u+grid_shift) % 52 < grid_width) | ((v+grid_shift) % 52 < grid_width)
+                frame[grid] = (12, 12, 225)
             elif texture in ("tilt", "reverse_tilt", "shallow", "reverse_shallow", "oblique", "reverse_oblique"):
                 v = 143-y if texture.startswith("reverse_") else y
                 a, b, period = {"tilt": (1, 2, 112), "shallow": (1, 3, 160),
@@ -100,7 +105,7 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
             else:
                 frame[(y % 18 < 5) & (x % 16 < 5) & ((y < 50) | (y > 92))] = (12, 12, 225)
             dx, dy = x - (48 + 3*i), y - 72
-            radius = 24 if texture in ("cross", "vertical_cross", "grid", "vertical_grid",
+            radius = 24 if texture in ("rotated", "cross", "vertical_cross", "grid", "vertical_grid",
                                        "diamond", "vertical_diamond", "tilt", "reverse_tilt", "shallow",
                                        "reverse_shallow", "oblique", "reverse_oblique",
                                        "perspective", "vertical_perspective") else 15
@@ -774,7 +779,32 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
             assert 20 in result["gridFrames"]
 
 
-@pytest.mark.parametrize("a,b", [(1, 1), (1, 2), (1, 3), (2, 3)])
+@pytest.mark.parametrize("a,b,shift,box", [
+    (1, 4, 0, False), (-3, 4, 19, True), (1, 5, 0, True),
+    (-2, 5, 0, False), (3, 5, 19, True), (4, 5, 0, False),
+])
+def test_rotated_grid_shape(tmp_path, a, b, shift, box):
+    path = encode(tmp_path / "rotated.mp4", texture="rotated", angle=np.arctan(a/b),
+                  grid_width=7, grid_shift=shift, box=box)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    result = verify_output(path, prompt, 2)
+    assert result["status"] == "pass", result
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["status"] == "fail"
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("edit,count", [({"missing_at": 0}, 47), ({"swap_at": 0}, 47), ({"partner": True}, 0)])
+def test_rotated_grid_cannot_supply_a_ball(tmp_path, edit, count):
+    path = encode(tmp_path / "edited.mp4", texture="rotated", angle=np.arctan(4/5), grid_width=7,
+                  grid_shift=19, **edit)
+    result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["ball_hue_shape"]["observed"] == count
+
+
+@pytest.mark.parametrize("a,b", [(1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (3, 4), (1, 5), (2, 5), (3, 5), (4, 5)])
 def test_grid_line_lengths_match_pixel_counts(a, b):
     from src.analysis.verification import _line_lengths
 

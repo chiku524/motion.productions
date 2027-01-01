@@ -908,9 +908,17 @@ def _perspective_grid(frame, x, y, box, candidates):
     return _visible_shape(visible, x, y, box, candidates, perspective=True)
 
 
+# Coprime directions keep each projected line on the integer lattice.
+# The two signs of the 45 degree grid describe the same pair of axes.
+_GRID_SLOPES = ((1, 1),) + tuple(
+    (a, sign*b) for b in range(2, 6) for a in range(1, b)
+    if np.gcd(a, b) == 1 for sign in (1, -1)
+)
+
+
 def _diagonal_grid(frame, x, y, box, candidates=None):
     """Test perpendicular grids at several inclinations and their mirrors."""
-    for a, slope in ((1, 1), (1, 2), (1, -2), (1, 3), (1, -3), (2, 3), (2, -3)):
+    for a, slope in _GRID_SLOPES:
         point = _angled_bands(frame, x, y, box, a, slope, candidates)
         if point:
             return point
@@ -942,11 +950,24 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         if a > 1:
             # Lengths can alternate at the cutoff. Drop isolated corner lines.
             reliable[1:-1] &= reliable[:-2] | reliable[2:]
+        if k >= 4:
+            # Around each corner the number of lattice points can alternate
+            # across the cutoff. Keep only the contiguous interior.
+            middle = len(lengths)//2
+            reliable[:middle] = np.logical_and.accumulate(reliable[:middle][::-1])[::-1]
+            reliable[middle:] = np.logical_and.accumulate(reliable[middle:])
         if not reliable.any():
             return None
         counts = np.bincount(coords, minlength=len(lengths))
         lines = reliable & (counts >= .8*lengths)
-        if k == 3:
+        if k >= 4:
+            # Multiple lattice lines fit inside one pixel. Join fragments
+            # separated by less than a pixel on the dominant axis.
+            for step in range(2, k+1):
+                pair = lines[:-step] & lines[step:]
+                for offset in range(1, step):
+                    lines[offset:offset-step] |= pair
+        elif k == 3:
             # At these angles chroma subsampling can split a band near
             # its edge. Bridge just one missing line between strong ones.
             lines[1:-1] |= reliable[1:-1] & lines[:-2] & lines[2:]
@@ -969,10 +990,15 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         return first[a*xx+k*yy] & second[k*xx+a*(h-1-yy)]
 
     visible = exposed(2*k+1)
-    point = _visible_shape(visible, x, y, box)
+    # With densely spaced projected lines the fringe can turn a curved
+    # contour into a false straight edge. Keep a strong but ambiguous fit
+    # from the clean interior for temporal confirmation in either direction.
+    initial = [] if k >= 4 else None
+    point = _visible_shape(visible, x, y, box, initial)
     if point or visible[y, x].sum() < 100:
         return point
-    if _visible_shape(visible, x, y, not box):
+    opposite = [] if k >= 4 else None
+    if _visible_shape(visible, x, y, not box, opposite) or opposite:
         return None
 
     # A broad stripe can leave too little arc to distinguish the shapes.
@@ -987,14 +1013,20 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         # On the 3:2 grid a single line of clearance can turn chroma
         # spill into a false straight edge. Keep at least two lines clear.
         margins = ((2 if a == 2 else 1, .9), (3, .9), (5, .9))
-    provisional = []
+    if k >= 4:
+        margins = ((k, .9), (k//2, .9), (2*k-1, .9))
+    provisional = initial or []
     for margin, cutoff in margins:
         near = exposed(margin)
         near[y, x] &= strength >= cutoff*median
         near |= visible
         point = _visible_shape(near, x, y, box, provisional)
-        if point or _visible_shape(near, x, y, not box):
+        if point:
             return point
+        if _visible_shape(near, x, y, not box):
+            if initial:
+                break
+            return None
     if candidates is not None:
         # Multiple measurements of the same stripes count as one candidate.
         candidates.extend(provisional[:1])
