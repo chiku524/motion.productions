@@ -1972,6 +1972,64 @@ def test_concurrent_group_probe_preserves_participants(monkeypatch, third):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("fps,prompt,reason", [
+    (12, "A red ball passes behind a blue cube from bottom to top at 1.5s.", "crossing_timing"),
+    (30, "A red ball hits a green ball at 1s, which hits a blue ball at 2.8s with impact sounds.", "contact_timing"),
+    (21, "A red ball follows a blue cube to the left with centers 30% apart.", "follow_spacing"),
+    (42, "A red ball above a blue cube with centers 40% apart.", "position_spacing"),
+    (30, "A red ball orbits a green cube once clockwise in space. Camera pans left.", "camera_pan"),
+    (60, "A blue cube moves from (20%, 25%) via (45%, 35%) at 0.5s to (80%, 25%), "
+         "then at 1.5 seconds a red ball moves from (80%, 70%) via (45%, 82%) at 3s to (20%, 70%).", "waypoints_2"),
+    (30, 'A red ball named "Private", a green cube named "Second" and a blue ball named "Third". '
+         '"Third" moves right while "Private" moves left, then at 1s "Second" slides right '
+         'while "Private" moves right.', "concurrent_travel"),
+])
+def test_group_retries_preserve_delivery_clock(monkeypatch, fps, prompt, reason):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    plan = SimpleNamespace(bindings=[], warnings=[], duration=4, spec=SimpleNamespace(render_engine="procedural"))
+    feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": {reason: {"status": "fail"}}})
+    row, = feedback.priorities()
+    target = json.loads(row["target"])
+    assert target["fps"] == fps and "private" not in row["target"].lower()
+    if reason == "contact_timing":
+        assert target["contacts"] == [15, 42]
+    if reason == "crossing_timing":
+        assert target["crossingFrame"] == 9
+    if reason == "waypoints_2":
+        assert target["frame"] == 45 and [r["viaFrames"] for r in target["routes"]] == [[15], [90]]
+    original = feedback._probe_hit
+
+    def verify(fields, report):
+        assert original(fields, report)
+        assert not original(fields, dict(report, fps=24, frames=48))
+        assert not original(fields, dict(report, frames=2*fps-1))
+        for key in ("video_frames", "audio_duration"):
+            checks = {k: v for k, v in report["checks"].items() if k != key}
+            assert not original(fields, dict(report, checks=checks))
+        if "beats" in fields:
+            assert fields["cuts"] == [15]
+            assert "private" not in json.dumps(report["beatRequest"]).lower()
+            for key in ("colors", "boxes", "beats", "windows", "cuts"):
+                assert not original(dict(fields, **{key: []}), report)
+            assert not original(dict(fields, beats=fields["beats"][::-1]), report)
+            assert not original(fields, dict(report, beatRequest=None))
+        return True
+
+    monkeypatch.setattr(feedback, "_probe_hit", verify)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+def test_group_retries_separate_rates_and_skip_short_crossings():
+    prompt = "A red ball passes behind a blue cube at 1s."
+    plan = SimpleNamespace(bindings=[], warnings=[], duration=4, spec=SimpleNamespace(render_engine="procedural"))
+    for rate in (11, 12, 24, 29.97, 30, 60, 120):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": rate, "checks": {"occlusion": {"status": "fail"}}})
+    targets = [json.loads(row["target"]) for row in feedback.priorities()]
+    assert {t.get("fps", 24): t["crossingFrame"] for t in targets} == {24: 12, 30: 15, 60: 30}
+
+
 def test_group_probe_skips_unmeasurable_windows_and_unrelated_failures():
     record("A red ball moves left, then at 0.01 seconds a blue ball moves right.", "motion_timing")
     record("A blue ball passes behind a navy ball.", "occlusion")

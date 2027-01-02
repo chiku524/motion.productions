@@ -3968,7 +3968,12 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
     if measured_rate is None:
         return finish()
-    if "tracks" in wants and "beats" not in wants:
+    if "tracks" in wants and "beats" in wants:
+        report["beatRequest"] = {
+            "colors": [list(color) for color in wants["tracks"]], "boxes": list(wants["pair_boxes"]),
+            "beats": [list(beat) for beat in wants["beats"]], "windows": list(wants["windows"]),
+        }
+    elif "tracks" in wants:
         report["trackRequest"] = {
             "colors": [list(color) for color in wants["tracks"]], "boxes": list(wants["pair_boxes"]),
             "directions": wants["directions"], "parallel": wants["parallel"],

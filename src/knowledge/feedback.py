@@ -164,8 +164,9 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
     ocean = wants.get("ocean") and (moves or kind in ("paths", "following", "orbit", "placement"))
     if ocean:
         required = required | {"ocean", "fixed_background"}
-    if (moves or ocean) and not fps:
+    if not fps:
         return None
+    length = 2 * fps
     if moves:
         if wants.get("weather"):
             required = required | {"falling_" + wants["weather"]}
@@ -176,7 +177,7 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
     if ocean:
         fields.update(landscape="ocean", fixed=True, studio=bool(studio))
-    if (moves or ocean) and fps != 24:
+    if fps != 24:
         fields["fps"] = fps
     if moves:
         if wants.get("weather"):
@@ -203,9 +204,9 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
         if duration <= 0:
             return None
         times = _beat_times(wants, duration)
-        if any((b-a)*48/duration < 3 for a, b in zip(times, times[1:])):
+        if any((b-a)*length/duration < 3 for a, b in zip(times, times[1:])):
             return None
-        fields.update(beats=wants["beats"], cuts=[round(t*48/duration) for t in times[1:-1]])
+        fields.update(beats=wants["beats"], cuts=[round(t*length/duration) for t in times[1:-1]])
         if len(times)-1 < len(wants["beats"]):
             fields["windows"] = wants["windows"]
     elif kind in ("tracks", "paths"):
@@ -221,7 +222,6 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             fields["directions"] = wants["directions"]
         if wants["boundary"] is not None:
             # Preserve the fraction of the shot at the retry's frame rate.
-            length = 2 * fields.get("fps", 24)
             frame = length * wants["boundary"] / duration if duration > 0 else 0
             if not 3 <= frame <= length-3:
                 return None
@@ -234,7 +234,6 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             fields["startDegrees"] = wants["orbit_start"]
         if "orbit_window" in wants:
             start, end = wants["orbit_window"]
-            length = 2 * fields.get("fps", 24)
             if not 0 <= start < end <= duration or (end-start)*length/duration + 1e-8 < 8*wants["turns"]:
                 return None
             fields["orbitSeconds"] = [round(2*t/duration, 10) for t in (start, end)]
@@ -265,8 +264,8 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             when = wants["crossing_time"]
             if not 0 < when < duration:
                 return None
-            frame = round(48*(when/duration))
-            if not 8 <= frame <= 40:
+            frame = round(length*(when/duration))
+            if not 8 <= frame <= length-8:
                 return None
             fields["crossingFrame"] = frame
     elif kind == "collision":
@@ -277,9 +276,9 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             values = wants["contact_times"]
             if any(t is not None and not 0 < t < duration for t in values):
                 return None
-            contacts = [round(48*(t/duration)) if t is not None else None for t in values]
+            contacts = [round(length*(t/duration)) if t is not None else None for t in values]
             last, frame = 0, 0
-            for index, anchor in enumerate([*contacts, 48], 1):
+            for index, anchor in enumerate([*contacts, length], 1):
                 if anchor is not None:
                     if anchor-frame < 3*(index-last):
                         return None
@@ -947,6 +946,7 @@ def _probe_prompt(fields):
         shape = "box" if fields.get("box") else "ball"
         return f"A {fields['colors'][0]} {shape} {_route_prompt(fields)}"
     kind = fields.get("group")
+    fps = fields.get("fps", 24)
     colors = fields["colors"]
     shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
     if kind == "face_pass":
@@ -975,7 +975,7 @@ def _probe_prompt(fields):
             if i and windows[i] == windows[i-1]:
                 actions.append(" while ")
             elif i:
-                actions.append(f", then at {fields['cuts'][windows[i]-1]/24:.8f} seconds ")
+                actions.append(f", then at {fields['cuts'][windows[i]-1]/fps:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
     if kind == "collision":
@@ -985,7 +985,7 @@ def _probe_prompt(fields):
         for i, color in enumerate(colors[1:]):
             prompt += (", which then" if i else "") + f" hits a {color} ball"
             if contacts[i] is not None:
-                prompt += f" at {contacts[i]/24:.8f} seconds"
+                prompt += f" at {contacts[i]/fps:.8f} seconds"
         return prompt + (sound if fields["impact"] else "") + "."
     first, second = colors
     left, right = shapes
@@ -1032,7 +1032,7 @@ def _probe_prompt(fields):
         return brief + appearance
     if kind == "crossing":
         relation = "behind" if fields["front"] == 1 else "in front of"
-        time = f" at {fields['crossingFrame']/24:.8f} seconds" if "crossingFrame" in fields else ""
+        time = f" at {fields['crossingFrame']/fps:.8f} seconds" if "crossingFrame" in fields else ""
         route = f" from {fields['crossingRoute']}" if "crossingRoute" in fields else ""
         return f"A {first} {left} passes {relation} a {second} {right}{route}{time}."
     raise ValueError("Unknown group probe")
@@ -1081,6 +1081,12 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if fields.get("group"):
+        fps = fields.get("fps", 24)
+        if (not isinstance(fps, int) or fps not in _AUDIO_RATES
+                or result.get("fps") != fps or result.get("frames") != 2*fps
+                or any(checks.get(k, {}).get("status") != "pass" for k in ("video_frames", "audio_duration"))):
+            return False
     ocean_group = fields.get("landscape") == "ocean"
     if "oceanRequest" in result or fields.get("ocean") or ocean_group:
         request = result.get("oceanRequest") or {}
@@ -1224,7 +1230,7 @@ def _probe_hit(fields, result):
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        timed = ocean_group or any(k in fields for k in ("weather", "starfield", "ocean")) or fields.get("group") == "tracks"
+        timed = fields.get("group") or any(k in fields for k in ("weather", "starfield", "ocean"))
         fps = fields.get("fps", 24) if timed else 24
         if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
@@ -1298,6 +1304,15 @@ def _probe_hit(fields, result):
         if kind == "orbit" and (checks.get("orbit_turns", {}).get("expected") != fields["turns"]
                                 or checks.get("orbit_direction", {}).get("expected") != fields["rotation"]):
             return False
+    if kind == "tracks" and "beats" in fields:
+        request = result.get("beatRequest") or {}
+        timing = checks.get("motion_timing", {}).get("expected")
+        if (not isinstance(timing, dict) or timing.get("handoffFrames") != fields["cuts"]
+                or request.get("beats") != fields["beats"]
+                or request.get("windows") != fields.get("windows", list(range(len(fields["beats"]))))
+                or request.get("boxes") != fields.get("boxes", [False]*len(fields["colors"]))
+                or [_probe_color(c) for c in request.get("colors", [])] != fields["colors"]):
+            return False
     if kind == "tracks" and "beats" not in fields:
         fps = fields.get("fps", 24)
         request = result.get("trackRequest") or {}
@@ -1360,13 +1375,11 @@ def _probe_hit(fields, result):
             return False
         required = required | {"crossing_direction"}
     if kind == "crossing" and "crossingFrame" in fields:
-        if (result.get("fps") != 24 or result.get("frames") != 48
-                or checks.get("crossing_timing", {}).get("expected") != fields["crossingFrame"]):
+        if checks.get("crossing_timing", {}).get("expected") != fields["crossingFrame"]:
             return False
         required = required | {"crossing_timing"}
     if kind == "collision" and "contacts" in fields:
-        if (result.get("fps") != 24 or result.get("frames") != 48
-                or checks.get("contact_timing", {}).get("expected") != fields["contacts"]):
+        if checks.get("contact_timing", {}).get("expected") != fields["contacts"]:
             return False
         required = required | {"contact_timing"}
     if kind == "collision" and not fields["impact"]:

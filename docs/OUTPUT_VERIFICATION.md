@@ -581,6 +581,8 @@ All 12 six-actor H.264/AAC clips at 24 fps passed in procedural and studio modes
 
 ## Two-subject timing
 
+For named action sequences, `beatRequest` records the prompt's ordered RGB values, box flags, actor indices, directions and simultaneous action windows. It omits subject names. The [balanced worker](DISCOVERY_FEEDBACK.md#group-probes) matches these fields and the requested handoff frames in `motion_timing` against its queue entry. This identifies which sequence was tested. The decoded centers still supply the evidence for visibility, travel and timing.
+
 For two separately colored balls or boxes with explicit horizontal or vertical travel, the verifier locates each subject in every frame using its hue and silhouette. It requires at least 10% of the relevant dimension in the requested direction and permits up to 2.5% backward drift. Grayscale and distinct colors with overlapping hue ranges such as navy and blue are unsupported. An [identical color on two distinct shapes](#one-color-and-two-shapes) can be checked by geometry. For larger groups use the named sequence below.
 
 Each directional actor also uses the [single subject step limit](#single-subject-travel), with the average step based on that actor's requested movement interval. A jump above the limit fails the actor's direction check and contributes no shared advance. This applies when the other actor follows a percentage path too. The report records the limits, largest steps, backward excursions and frame numbers under `pairTravel`, keyed by actor number in prompt order.
