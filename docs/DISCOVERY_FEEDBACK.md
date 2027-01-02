@@ -45,6 +45,12 @@ A failed `ocean` check schedules a semantic retry of the primitive ocean setting
 
 Local 12 fps studio and 60 fps procedural retries passed. Both rejected a changed target rate and reports missing any required check. For [one foreground subject](STUDIO.md#ocean-foreground), the retry keeps the resolved color, shape, optional size and direction, supported studio controls and measured rate. The worker compares `oceanRequest` with the target and requires the decoded sky, water and subject checks together. All 100 moving-subject reports in the [water sweep](OUTPUT_VERIFICATION.md#water-behind-a-subject) matched their retry targets. A separate 12 fps studio replay rejected missing checks, mismatched controls and a target reduced to an empty ocean. Recovery on a later desktop delivery with the original wording remains unmeasured.
 
+### Paired ocean retries
+
+A failed wave, sky, subject or supported appearance check can schedule a single retry with both subjects. The worker keeps the measured rate, engine selection, ordered colors and shapes, scene relationship, timing and supported studio controls. It checks `oceanRequest`, the corresponding motion evidence, the fixed sky and moving water. Timed route points and handoffs use frame numbers in the two-second slot. A waypoint at 0.75 seconds in a two-second 60 fps clip therefore lands on frame 45.
+
+An initial 24 fps assumption prevented 24 of the 54 [paired ocean trials](OUTPUT_VERIFICATION.md#water-behind-two-subjects) from matching their targets. After retaining the rate, all 54 local retry renders passed. All 216 comparisons changing the colors, shape order, landscape or rate were rejected. These are local probe results. Recovery on later desktop deliveries remains unmeasured.
+
 ## Starfield probes
 
 A failed starfield check asks the interpret worker to resolve the literal space setting. The balanced worker tests persistent stars and a stable background in a decoded fixed-camera clip. For a single colored ball or cube, stationary or traveling in one direction, the retry keeps the resolved foreground color, shape, optional size, direction, studio appearance controls and frame rate. The verifier records the requested setting, RGB, shape and direction in `starfieldRequest`. The worker checks that identity alongside the decoded measurements. More complex movement without a directed camera can still produce a separate “Space. Fixed camera.” probe.

@@ -719,7 +719,7 @@ def compile_scene_plan(
         if (spec.setting == "ocean" and spec.creation_mode == "blended" and spec.camera_motion == "static"
                 and not spec.text_overlay and (spec.scene_layers or spec.shape_overlay == "none")):
             layers = spec.scene_layers or []
-            if not layers or (len(layers) == 1 and layers[0]["kind"] in ("rect", "circle")):
+            if len(layers) <= 2 and all(layer["kind"] in ("rect", "circle") for layer in layers):
                 spec.instance["ocean_view"] = True
         if edit and spec.creation_mode == "solid":
             spec.render_engine = "procedural"

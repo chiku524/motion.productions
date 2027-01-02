@@ -2538,7 +2538,7 @@ def _video(path, wants):
                 if not frames or not (wants.get("camera") or wants.get("pan")):
                     previous_marks = marks
             if wants.get("ocean") and min(frame.shape[:2]) >= 90:
-                view = water_view(frame, box)
+                view = water_view(frame, [box] if box else pair_boxes)
                 if frames:
                     setting_pairs.append(wave_motion(last_water, view))
                     if wants.get("camera"):
@@ -3746,19 +3746,19 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                 if k in wants}
     backdrop = next((k for k in ("weather", "starfield", "ocean") if wants.get(k)), None)
     if backdrop:
-        key = backdrop + "Request"
         setting = wants.get("weather", "ocean" if backdrop == "ocean" else "space")
-        report[key] = {"setting": setting, "rgb": wants.get("rgb"),
-                       "box": bool(wants.get("box")), "direction": wants.get("direction")}
-    if wants.get("starfield") and wants.get("pan"):
-        sky = report["starfieldRequest"]
-        sky["pan"] = wants["pan"]
-        if wants.get("tracking"):
-            sky["tracking"] = True
-        for kind in ("tracks", "paths", "following", "orbit"):
-            if kind in wants:
-                sky.update(group=kind, colors=[list(c) for c in wants[kind]], boxes=wants["pair_boxes"])
-                break
+        request = {"setting": setting, "rgb": wants.get("rgb"),
+                   "box": bool(wants.get("box")), "direction": wants.get("direction")}
+        if backdrop == "ocean" or (backdrop == "starfield" and wants.get("pan")):
+            if wants.get("pan"):
+                request["pan"] = wants["pan"]
+            if wants.get("tracking"):
+                request["tracking"] = True
+            for kind in ("tracks", "paths", "following", "orbit", "placement"):
+                if kind in wants:
+                    request.update(group=kind, colors=[list(c) for c in wants[kind]], boxes=wants["pair_boxes"])
+                    break
+        report[backdrop + "Request"] = request
     if "bounce" in wants and wants.get("ball") and "rgb" in wants:
         report["bounceRequest"] = {
             "rgb": wants["rgb"], "count": wants["bounce"], "direction": wants.get("direction"),

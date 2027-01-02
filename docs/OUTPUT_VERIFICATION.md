@@ -180,6 +180,12 @@ For a single tracked ball or box, exclude its measured bounds and a three-sample
 
 At 256×144, 48 two-second H.264/AAC clips passed across both engines, two shapes, four directions and 12, 24 and 60 fps. Four additional upward moves passed at 1280×720 and 24 fps. A separate 48-clip studio sweep added a 22% size, a right key light and matte or glossy finishes. Initially four vertical moves missed the sphere diameter. Adding diffuse daylight from below brought all 48 within the existing tolerances. All 100 clips failed an opposite-direction rescore. These sweeps used seed 8, an alias resolving to #f03012 and semantic or interpretation aliases for the ocean. A synthetic moving obstruction over frozen ripples failed the motion test while leaving sky drift at zero.
 
+### Water behind two subjects
+
+The verifier masks both measured silhouettes using their bounding boxes plus a three-sample margin. It applies the existing visible-area thresholds to the union. Only water visible in both adjacent frames contributes to motion. The sky comparison uses common pixels between the first and current views. Moving two colored patches across a synthetic frozen ocean failed the wave check with zero measured sky drift. The verifier rejected a pair whose combined width left less than 60% visible on a row.
+
+All 54 two-second trials at 256×144 passed. They covered 12, 24 and 60 fps, simultaneous moves, a timed handoff, following, an orbit, placement and paired percentage paths. Both engines rendered the six scenes and the studio repeated them with a glossy ball, matte cube and right key light. The six lit studio scenes also passed at 1280×720 and 24 fps. All 60 failed a snow rescore. The sample used seed 8, one registry color resolving to #f03012, a green cube, and semantic or interpretation aliases for ocean. Large occlusions and other color combinations remain less tested.
+
 ## Directed landscape pans
 
 Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.

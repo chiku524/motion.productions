@@ -2162,6 +2162,37 @@ def test_ocean_foreground_and_waves(tmp_path, engine, shape, motion, appearance,
     assert wrong["checks"]["falling_snow"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,action,kind,fps", [
+    ("procedural", "moves right while a green cube moves left", "tracks", 12),
+    ("photoreal", "moves up, then at 0.75 seconds a green cube moves down", "tracks", 24),
+    ("photoreal", "orbits a green cube once clockwise", "orbit", 60),
+    ("procedural", "follows a green cube left", "following", 24),
+])
+def test_ocean_pair_keeps_waves_and_both_actors(tmp_path, engine, action, kind, fps):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [
+               dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+               dict(domain="semantic", target="setting", key="private", name="Private Vale", value="ocean")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = f"A Private Ember ball {action} in the Private Vale. Fixed camera."
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.spec.instance["ocean_view"] and len(plan.spec.scene_layers) == 2
+    if engine == "photoreal":
+        assert plan.preview()["studio"]["ocean"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "pair.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["oceanRequest"]["group"] == kind
+    assert report["oceanRequest"]["boxes"] == [False, True]
+    for key in ("two_subjects", "fixed_background", "ocean"):
+        assert report["checks"][key]["status"] == "pass"
+    wrong = verify_output(path, prompt.replace("Private Vale", "snow"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_snow"]["status"] == "fail"
+
+
 def test_moving_foreground_cannot_supply_wave_motion():
     from src.analysis.ocean import sky_drift, water_view, wave_motion
 
@@ -2173,12 +2204,15 @@ def test_moving_foreground_cannot_supply_wave_motion():
     views = []
     for left in (70, 82):
         frame = still.copy()
-        frame[26:92, left:left+66] = [245, 35, 18]
-        views.append(water_view(frame, (left, 26, 66, 66)))
+        boxes = [(left, 26, 40, 40), (235-left, 47, 42, 42)]
+        for (x, y, w, h), color in zip(boxes, ([245, 35, 18], [20, 246, 25])):
+            frame[y:y+h, x:x+w] = color
+        views.append(water_view(frame, boxes))
     assert all(v is not None for v in views)
     assert not wave_motion(*views)
     assert sky_drift(*views) == 0
-    assert water_view(still, (0, 20, 140, 70)) is None
+    assert water_view(still, [(0, 20, 140, 70)]) is None
+    assert water_view(still, [(10, 20, 50, 70), (120, 30, 50, 60)]) is None
 
 
 def test_ocean_setting_preserves_requested_foreground():

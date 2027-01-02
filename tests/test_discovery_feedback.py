@@ -1422,6 +1422,51 @@ def test_ocean_foreground_probe_rejects_partial_evidence(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("action,kind,fps", [
+    ("moves up, then at 0.75 seconds a matte green cube moves down", "tracks", 12),
+    ("orbits a matte green cube once clockwise", "orbit", 60),
+    ("is left of a matte green cube", "placement", 12),
+    ("moves from (20%, 30%) via (42%, 30%) at 0.75 seconds to (80%, 30%) "
+     "while a matte green cube moves from (80%, 70%) to (20%, 70%)", "paths", 60),
+])
+def test_ocean_pair_replays_exact_actors_and_rate(monkeypatch, action, kind, fps):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    config = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+        dict(domain="interpretation", key="private", target="setting", name="Private Vale", value="ocean")]}
+    prompt = f"A glossy Private Ember ball {action} in the Private Vale. Light from the right. Fixed camera."
+    plan = compile_scene_plan(prompt, 2, config=config, seed=8)
+    for failure in ("ocean", "two_subjects", "finish_2"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": {failure: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    target = json.loads(row["target"])
+    assert target["group"] == kind and target["studio"] and target["fixed"]
+    assert target["landscape"] == "ocean" and target["fps"] == fps
+    assert target["colors"] == ["#f03012", "green"] and "private" not in row["target"].lower()
+    if kind == "paths":
+        assert target["routes"][0]["viaFrames"] == [45]
+    original = feedback._probe_hit
+
+    def check_retry(fields, result):
+        for key in ("ocean", "two_subjects", "fixed_background", "finish_2", "light_side", "video_frames"):
+            checks = {k: v for k, v in result["checks"].items() if k != key}
+            assert not original(fields, dict(result, checks=checks))
+        changes = dict(colors=["blue", "green"], boxes=[True, False], landscape="skyline", fps=24)
+        if kind == "orbit":
+            changes.update(turns=2, rotation="counterclockwise")
+        for key, value in changes.items():
+            assert not original({**fields, key: value}, result)
+        assert not original(dict(ocean=True, fps=fps, studio=True), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A red ball moves right in a mountain setting. Camera pans left.", "direction")

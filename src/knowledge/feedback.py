@@ -94,7 +94,7 @@ def _probe_color(rgb):
     return names.get(tuple(rgb)) or "#%02x%02x%02x" % tuple(map(round, rgb))
 
 
-def _probe_route(route, duration, start, end):
+def _probe_route(route, duration, start, end, fps=24):
     from ..analysis.verification import _requested_times
 
     if "direction" in route and "path" not in route:
@@ -102,7 +102,7 @@ def _probe_route(route, duration, start, end):
     times = _requested_times(route, end, start)
     if times is None or duration <= 0:
         return None
-    frames = [round(48 * float(t) / duration) for t in times]
+    frames = [round(2 * fps * float(t) / duration) for t in times]
     minimum = 6 if route.get("curve") else 3
     if any(b - a < minimum for a, b in zip(frames, frames[1:])):
         return None
@@ -161,9 +161,12 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
         setting = next(key for key in ("skyline", "mountain_range", "starfield") if wants.get(key))
         required = required | {"camera_pan", setting}
     moves = kind == "tracks" and "beats" not in wants
+    ocean = wants.get("ocean") and (moves or kind in ("paths", "following", "orbit", "placement"))
+    if ocean:
+        required = required | {"ocean", "fixed_background"}
+    if (moves or ocean) and not fps:
+        return None
     if moves:
-        if not fps:
-            return None
         if wants.get("weather"):
             required = required | {"falling_" + wants["weather"]}
         if wants.get("camera"):
@@ -171,9 +174,11 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
     if not failed & required:
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
+    if ocean:
+        fields.update(landscape="ocean", fixed=True, studio=bool(studio))
+    if (moves or ocean) and fps != 24:
+        fields["fps"] = fps
     if moves:
-        if fps != 24:
-            fields["fps"] = fps
         if wants.get("weather"):
             fields["weather"] = wants["weather"]
         if studio:
@@ -208,7 +213,7 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
         if kind == "paths":
             from ..analysis.verification import _path_intervals
 
-            fields["routes"] = [_probe_route(r, duration, start, end)
+            fields["routes"] = [_probe_route(r, duration, start, end, fields.get("fps", 24))
                                 for r, (start, end) in zip(wants["routes"], _path_intervals(wants, duration))]
             if not all(fields["routes"]):
                 return None
@@ -229,7 +234,8 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             fields["startDegrees"] = wants["orbit_start"]
         if "orbit_window" in wants:
             start, end = wants["orbit_window"]
-            if not 0 <= start < end <= duration or (end-start)*48/duration + 1e-8 < 8*wants["turns"]:
+            length = 2 * fields.get("fps", 24)
+            if not 0 <= start < end <= duration or (end-start)*length/duration + 1e-8 < 8*wants["turns"]:
                 return None
             fields["orbitSeconds"] = [round(2*t/duration, 10) for t in (start, end)]
         if studio and any(k in fields for k in ("radius", "startDegrees", "orbitSeconds")):
@@ -810,12 +816,12 @@ def semantic_result(probe, prompt, instruction):
         finish("semantic", probe[1], getattr(instruction, field, None) == value)
 
 
-def _route_prompt(fields):
+def _route_prompt(fields, fps=24):
     if "direction" in fields and "path" not in fields:
         return "moves " + fields["direction"]
     points = [f"({x}%, {y}%)" for x, y in fields["path"]]
     for i, frame in enumerate(fields.get("viaFrames", []), 1):
-        points[i] += f" at {frame / 24:.8f} seconds"
+        points[i] += f" at {frame / fps:.8f} seconds"
     verb = "curves" if fields.get("curve") else "moves"
     return verb + " from " + " via ".join(points[:-1]) + " to " + points[-1]
 
@@ -983,6 +989,8 @@ def _probe_prompt(fields):
     first, second = colors
     left, right = shapes
     backdrop = f" in the {fields['weather']}" if "weather" in fields else ""
+    if fields.get("landscape") == "ocean":
+        backdrop = " in the ocean"
     if fields.get("pan"):
         scene = {"skyline": "a city setting", "mountain_range": "a mountain setting",
                  "starfield": "space"}[fields["landscape"]]
@@ -1000,7 +1008,7 @@ def _probe_prompt(fields):
         return prompt + backdrop + "." + appearance
     if kind in ("tracks", "paths"):
         if kind == "paths":
-            a, b = map(_route_prompt, fields["routes"])
+            a, b = (_route_prompt(route, fields.get("fps", 24)) for route in fields["routes"])
         else:
             a, b = ("moves " + d for d in fields["directions"])
         link = "while" if fields["parallel"] else "then"
@@ -1072,10 +1080,19 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
-    if "oceanRequest" in result or fields.get("ocean"):
+    ocean_group = fields.get("landscape") == "ocean"
+    if "oceanRequest" in result or fields.get("ocean") or ocean_group:
         request = result.get("oceanRequest") or {}
-        if (not fields.get("ocean") or request.get("setting") != "ocean"
-                or (request.get("rgb") is not None) != bool(fields.get("colors"))):
+        if request.get("setting") != "ocean" or request.get("group") != fields.get("group"):
+            return False
+        if ocean_group:
+            fps = fields.get("fps", 24)
+            if (not fields.get("group") or result.get("fps") != fps or result.get("frames") != 2*fps
+                    or request.get("boxes") != fields.get("boxes", [False, False])
+                    or [_probe_color(c) for c in request.get("colors", [])] != fields["colors"]):
+                return False
+        elif (not fields.get("ocean") or fields.get("group")
+              or (request.get("rgb") is not None) != bool(fields.get("colors"))):
             return False
     if fields.get("ocean") and not fields.get("colors"):
         fps = fields["fps"]
@@ -1188,7 +1205,8 @@ def _probe_hit(fields, result):
         request = result.get("routeRequest") or {}
         routes = fields.get("routes", [{k: fields[k] for k in ("path", "curve", "viaFrames") if k in fields}])
         boxes = fields.get("boxes", [bool(fields.get("box"))]*len(routes))
-        if (result.get("frames") != 48 or result.get("fps") != 24 or request.get("routes") != routes
+        fps = fields.get("fps", 24)
+        if (result.get("frames") != 2*fps or result.get("fps") != fps or request.get("routes") != routes
                 or request.get("parallel") != fields.get("parallel") or request.get("frame") != fields.get("frame")
                 or request.get("boxes") != boxes
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
@@ -1199,13 +1217,13 @@ def _probe_hit(fields, result):
     controls = {**{k: fields[k] for k in surface}, **fields.get("lighting", {}), **fields.get("finishes", {})}
     if "count" in fields:
         return _bounce_hit(fields, result, controls)
-    if space_group and (result.get("appearanceRequest") or {}).get("controls", {}) != controls:
+    if (space_group or ocean_group) and (result.get("appearanceRequest") or {}).get("controls", {}) != controls:
         return False
     if controls:
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        timed = any(k in fields for k in ("weather", "starfield", "ocean")) or fields.get("group") == "tracks"
+        timed = ocean_group or any(k in fields for k in ("weather", "starfield", "ocean")) or fields.get("group") == "tracks"
         fps = fields.get("fps", 24) if timed else 24
         if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
@@ -1274,6 +1292,11 @@ def _probe_hit(fields, result):
     if kind is None:
         return False
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
+    if ocean_group:
+        required = required | {"ocean", "fixed_background", "video_frames", "audio_duration"}
+        if kind == "orbit" and (checks.get("orbit_turns", {}).get("expected") != fields["turns"]
+                                or checks.get("orbit_direction", {}).get("expected") != fields["rotation"]):
+            return False
     if kind == "tracks" and "beats" not in fields:
         fps = fields.get("fps", 24)
         request = result.get("trackRequest") or {}

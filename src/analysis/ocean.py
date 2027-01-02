@@ -2,17 +2,16 @@
 import numpy as np
 
 
-def water_view(frame, box=None):
-    """Locate the horizon and isolate texture outside the decoded subject."""
+def water_view(frame, boxes=()):
+    """Locate the horizon and isolate texture outside all decoded subjects."""
     h, w = frame.shape[:2]
     light = frame.mean(axis=2, dtype=np.float32)
     visible = np.ones((h, w), dtype=bool)
-    if box:
-        x, y, width, height = box
+    for x, y, width, height in boxes:
         # Exclude a narrow fringe of antialiasing and codec bleed.
         visible[max(0, y-3):y+height+3, max(0, x-3):x+width+3] = False
-        if visible.sum(axis=1).min() < .6*w:
-            return None
+    if visible.sum(axis=1).min() < .6*w:
+        return None
     shared = visible[1:] & visible[:-1]
     # A wave crest can be brighter than the horizon. Locate the first
     # broad downward edge below smooth sky.
