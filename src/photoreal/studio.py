@@ -331,6 +331,8 @@ def render_studio(spec, t, width, height, seed):
     if pan:
         from ..procedural.renderer import directed_pan_at
         pan_x, _ = directed_pan_at(pan, t)
+    if space and spec.instance.get("track_subject"):
+        pan_x = sample_layer_at(spec.scene_layers[0], t)["x"] - .5
     frame = (_starfield(width, height, seed, pan_x) if space else
              _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
     objects = []

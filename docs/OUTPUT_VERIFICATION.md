@@ -246,6 +246,14 @@ The verifier compensates for measured camera motion when checking world-space mo
 
 With seed 8, 72 of 72 two-second clips at 256×144 passed. The sweep covered both renderers, both directions, 12, 24 and 60 fps, and six scenes covering an empty sky, a moving ball, a cube on a screen path, following, an orbit and simultaneous moves. Six leftward studio clips at 1280×720 and 24 fps also passed. All 78 failed the opposite camera direction. At 24 fps the balanced matcher accepted all 30 matching reports and rejected all 30 changed camera directions.
 
+### Horizontal camera tracking
+
+For “A red ball moves right in space. Tracking camera.” the verifier must see the subject within 3.5% of horizontal center in every frame and detect continuous camera travel to the right. It measures the stars outside the subject bounds. After at least 9% of frame width in measured travel, the current constellation becomes the new reference and subsequent displacements accumulate from that point. This keeps enough stars in view across long moves. The direction check adds the measured camera displacement to the subject’s screen displacement. Missing subject or camera measurements prevent a pass.
+
+In 48 two-second H.264/AAC clips at 256×144, the registry color resolved to #f03012 and a semantic or interpretation alias selected space. The sweep used both renderers, spheres and cubes, left and right travel, “Tracking camera” and “Follow the ball/cube” at 12, 24 and 60 fps with seed 8. All passed, along with four rightward clips at 1280×720 and 24 fps. All 52 failed when rescored in the opposite direction. An ordinary camera pan with a moving subject passed the pan check and failed tracking in both regression examples.
+
+A centered stationary object over a scrolling background can provide the same visual evidence. The check cannot establish physical camera movement. Errors can accumulate across reference changes, and a single large jump can leave too few matching stars.
+
 In a two-second 512×288 render with the local interpretation alias Deep Orbit, all 47 comparisons passed. The red ball appeared in all 48 frames and moved right by 67.7% of the frame width. A 720p outer space clip passed all 23 comparisons. All 33 local non-space clips scored zero when rescored for stars. Independent H.264 fixtures rejected a blank sky, lights confined to one corner, randomized flicker and a missing second half.
 
 ## Lit city skyline

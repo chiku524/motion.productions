@@ -339,6 +339,7 @@ def _requirements(prompt, bindings):
                 wants["mountain_range"] = True
             else:
                 wants["weather"] = settings[setting[1]]
+    tracking = take(r"tracking camera|follow the (ball|sphere|cube|box)") if wants.get("starfield") else None
     pan = take(r"(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)")
     if pan:
         if wants.get("camera") or not (wants.get("skyline") or wants.get("mountain_range") or wants.get("starfield")):
@@ -576,6 +577,14 @@ def _requirements(prompt, bindings):
         if finish:
             wants["finish"] = finish[0]
     subject = "ball" in wants or "box" in wants
+    if tracking:
+        target = tracking[1]
+        if (not subject or "rgb" not in wants or wants.get("direction") not in ("left", "right")
+                or (target and (target in ("box", "cube")) != bool(wants.get("box")))
+                or pan or "camera" in wants or "bounce" in wants or "path" in wants):
+            unsupported.append("camera_tracking")
+        else:
+            wants.update(tracking=True, pan=wants["direction"])
     if "rgb" in wants and not subject and "solid" not in wants:
         unsupported.append("color_target")
     if not subject and any(k in wants for k in ("direction", "bounce", "path")):
@@ -2314,6 +2323,7 @@ def _video(path, wants):
     previous = None
     last_disk = None
     previous_marks, setting_pairs = None, []
+    anchor_offset = 0.
     first_particles = current_particles = None
     ridge_history = deque()
     try:
@@ -2507,8 +2517,13 @@ def _video(path, wants):
                 marks = star_centers(native, boxes=[box] if box else pair_boxes, sample_step=step)
                 if frames and wants.get("pan"):
                     offset = star_pan_offset(previous_marks, marks)
-                    drift.append(offset)
+                    drift.append(None if offset is None else anchor_offset + offset)
                     setting_pairs.append(offset is not None)
+                    # A tracking shot can cross most of the frame. Re-anchor
+                    # while enough stars are still visible in both views.
+                    if wants.get("tracking") and offset is not None and abs(offset) >= .09:
+                        anchor_offset += offset
+                        previous_marks = marks
                 elif frames:
                     setting_pairs.append(persistent_stars(previous_marks, marks))
                 if not frames or not (wants.get("camera") or wants.get("pan")):
@@ -3718,6 +3733,8 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     if wants.get("starfield") and wants.get("pan"):
         sky = report["starfieldRequest"]
         sky["pan"] = wants["pan"]
+        if wants.get("tracking"):
+            sky["tracking"] = True
         for kind in ("tracks", "paths", "following", "orbit"):
             if kind in wants:
                 sky.update(group=kind, colors=[list(c) for c in wants[kind]], boxes=wants["pair_boxes"])
@@ -3833,6 +3850,14 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             check("camera_pan", None)
         else:
             check_pan(drift, wants["pan"], check)
+        if wants.get("tracking"):
+            if checks["camera_pan"]["status"] == "unsupported":
+                check("camera_tracking", None)
+            else:
+                error = np.abs(np.asarray(centers)[:, 0] - .5)
+                check("camera_tracking", checks["camera_pan"]["status"] == "pass" and error.max() <= .035,
+                      {"maxOffset": round(float(error.max()), 4), "worstFrame": int(error.argmax())},
+                      "subject within 3.5% of horizontal center throughout camera travel")
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames

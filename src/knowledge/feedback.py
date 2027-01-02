@@ -475,7 +475,7 @@ def _targets(prompt, plan, report):
             continue  # Both subjects and the camera share one group probe.
         pan_checks = {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}
         if key == "starfield":
-            pan_checks.add(size)
+            pan_checks.update({size, "camera_tracking"})
             if studio:
                 pan_checks.update(surface)
         if key in failed or (pan and failed & pan_checks):
@@ -483,6 +483,8 @@ def _targets(prompt, plan, report):
             if pan:
                 fields["pan"] = pan
                 if key == "starfield":
+                    if wants.get("tracking"):
+                        fields["tracking"] = True
                     if fps and fps != 24 and "path" not in wants:
                         fields["fps"] = fps
                     if studio:
@@ -907,7 +909,9 @@ def _probe_prompt(fields):
         if space_subject:
             setting = " in space"
         camera = " Fixed camera." if not setting or fields.get("studio") or space_subject else ""
-        if fields.get("pan"):
+        if fields.get("tracking"):
+            camera = " Tracking camera."
+        elif fields.get("pan"):
             camera = f" Camera pans {fields['pan']}."
         return f"A {finish}{fields['colors'][0]} {shape}{move}{setting}.{size}{light}{camera}"
     if fields.get("starfield"):
@@ -1064,6 +1068,10 @@ def _probe_hit(fields, result):
         sky = result.get("starfieldRequest") or {}
         if (not (space_group or fields.get("starfield")) or sky.get("setting") != "space"
                 or sky.get("pan") != fields.get("pan")):
+            return False
+        if sky.get("tracking") != fields.get("tracking"):
+            return False
+        if fields.get("tracking") and checks.get("camera_tracking", {}).get("status") != "pass":
             return False
         if sky.get("group") != fields.get("group"):
             return False

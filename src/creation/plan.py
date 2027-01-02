@@ -114,6 +114,7 @@ def _sound_sequence(prompt):
     return cues, starts, left.start() if left else cues[0].start(), "stereo" if left else "sequence", sides
 
 
+_TRACK_CAMERA = re.compile(r"\b(?:tracking camera|follow the (ball|sphere|cube|box))\b", re.I)
 _PAN = re.compile(r"\b(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)\b", re.I)
 _SIZE = re.compile(r"\b(diameter|width)\s+(?:of\s+)?(-?\d+(?:\.\d+)?)\s*%\s+of\s+(?:the\s+)?frame width\b", re.I)
 _COLOR_EDIT = re.compile(
@@ -557,6 +558,10 @@ def compile_scene_plan(
     plan = ScenePlan(prompt, duration, seed, instruction, spec, script, warnings=warnings, resolutions=matches)
     if mode == "production":
         from .composition import compose, vertical_pair_fits
+        tracking = _TRACK_CAMERA.search(motion_prompt) if spec.setting == "space" else None
+        if tracking:
+            start, end = tracking.span()
+            motion_prompt = motion_prompt[:start] + " " * (end-start) + motion_prompt[end:]
         group = compose(plan, motion_prompt)
         if group:
             from ..cinematography import ShotSpec
@@ -592,6 +597,21 @@ def compile_scene_plan(
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
         pans = list(_PAN.finditer(motion_prompt))
+        if tracking:
+            actions = spec.instance.get("actions") or []
+            layers = spec.scene_layers or []
+            target = (tracking[1] or "").lower()
+            kind = "rect" if target in ("box", "cube") else "circle"
+            if (fixed or pans or len(_TRACK_CAMERA.findall(prompt)) > 1 or len(layers) != 1
+                    or (target and layers[0]["kind"] != kind) or len(actions) != 1
+                    or actions[0]["verb"] != "move" or actions[0]["direction"] not in ("left", "right")):
+                plan.warnings.append("Use one tracking camera with one horizontal move in space.")
+            else:
+                spec.camera_motion = instruction.camera_motion = "tracking"
+                spec.camera_steadiness = "locked"
+                spec.instance["track_subject"] = True
+                plan.bindings.append({"domain": "camera", "key": "tracking", "source": "instruction",
+                                      "locked": True, "span": list(tracking.span())})
         if pans:
             actions = spec.instance.get("actions") or []
             layers = spec.scene_layers or []

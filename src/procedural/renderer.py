@@ -1325,6 +1325,7 @@ def render_frame(
     shot_zoom, pan_range, handheld = get_shot_params(shot_type)
     zoom, pan_x, pan_y, rotate = get_camera_params(camera_motion, t_motion)
     zoom = zoom * shot_zoom
+    subject = None
     if camera_motion == "tracking":
         from ..creation.scene_graph import sample_layer_at
         subject = primary_subject(scene_layers)
@@ -1349,6 +1350,8 @@ def render_frame(
         pan_x += shake
         pan_y += np.sin(t_motion * 17.3) * handheld * 0.02
     directed_pan = instance.get("directed_pan")
+    if instance.get("track_subject"):
+        zoom, pan_y, rotate = 1., 0., 0.
     if directed_pan:
         pan_x, speed = directed_pan_at(directed_pan, t_abs)
         zoom, pan_y, rotate = 1., 0., 0.
@@ -1632,6 +1635,9 @@ def render_frame(
             from .film import apply_film_look, estimate_depth_map
             # Camera pan delta for smear (finite difference)
             _z2, px2, py2, _r2 = get_camera_params(camera_motion, t_motion + 0.04)
+            if instance.get("track_subject") and subject is not None:
+                future = sample_layer_at(subject, t_abs + .04, smoothness=smoothness)
+                px2, py2 = tracking_pan_x(float(future["x"])), pan_y
             if directed_pan:
                 px2 = pan_x + speed * .04
                 py2 = pan_y

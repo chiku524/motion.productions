@@ -2039,6 +2039,59 @@ def test_decoded_starfield_pan(tmp_path, engine, subject, side):
     assert verify_output(path, "Space. Fixed camera.", 2)["status"] != "pass"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,shape,side,camera,fps", [
+    ("procedural", "cube", "left", "Follow the cube.", 12),
+    ("photoreal", "ball", "right", "Tracking camera.", 60),
+])
+def test_tracking_in_space_needs_camera_and_subject(tmp_path, engine, shape, side, camera, fps):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [
+               dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+               dict(domain="semantic", target="setting", key="private", name="Private Vale", value="space")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    brief = f"A Private Ember {shape} moves {side} in the Private Vale. "
+    prompt = brief + camera
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert not plan.warnings
+    assert plan.spec.instance["track_subject"]
+    assert any(b["domain"] == "camera" and b["key"] == "tracking" for b in plan.bindings)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "track.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["camera_tracking"]["observed"]["maxOffset"] <= .035
+    direction = report["checks"]["direction"]["observed"]
+    assert abs(direction["screen"]) < .02 and abs(direction["relativeToScene"]) > .6
+    opposite = "left" if side == "right" else "right"
+    wrong = verify_output(path, prompt.replace(side, opposite), 2, bindings=plan.bindings)
+    assert wrong["checks"]["camera_tracking"]["status"] == "fail"
+    assert wrong["checks"]["direction"]["status"] == "fail"
+    gen = ProceduralVideoGenerator(config=cfg)
+    pan = generate_full_video(brief + f"Camera pans {side}.", 2, generator=gen, config=cfg,
+                              seed=8, output_path=tmp_path / "pan.mp4")
+    untracked = verify_output(pan, prompt, 2, bindings=plan.bindings)
+    assert untracked["checks"]["camera_pan"]["status"] == "pass"
+    assert untracked["checks"]["camera_tracking"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("brief", [
+    "A red ball moves left in space. Follow the cube.",
+    "A red ball moves up in space. Tracking camera.",
+    "A red ball moves right in space. Tracking camera. Fixed camera.",
+    "A red ball moves right in space. Tracking camera. Camera pans right.",
+])
+def test_unsupported_space_tracking_is_explicit(brief):
+    from src.analysis.verification import _requirements
+    from src.creation.plan import compile_scene_plan
+
+    plan = compile_scene_plan(brief, 2, config={}, seed=8)
+    assert plan.warnings and not plan.spec.instance.get("track_subject")
+    wants, issues = _requirements(brief, plan.bindings)
+    assert "camera_tracking" in issues and not wants.get("tracking")
+
+
 def test_starfield_pan_rejects_ambiguous_or_local_motion():
     from src.analysis.starfield import star_pan_offset
 

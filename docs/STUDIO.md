@@ -29,6 +29,12 @@ Try “A red ball orbits a green cube once clockwise in space. Camera pans right
 
 The [decoded pan check](OUTPUT_VERIFICATION.md#starfield-pans) measures apparent translation. The sky has a single depth and no parallax, and a pan does not rotate the studio lights. A camera pan and a fixed camera in the same brief conflict.
 
+### Tracking a subject in space
+
+Try “A red cube moves left in space. Follow the cube.” or “A glossy red ball moves right in space. Tracking camera.” For a single horizontal move the camera follows the sampled subject position. The sphere or box stays centered as the field of stars crosses the frame. The procedural renderer uses the same subject motion to determine camera smear. Both engines support registry colors and setting aliases.
+
+The [tracking check](OUTPUT_VERIFICATION.md#horizontal-camera-tracking) requires both subject centering and independent camera travel. Use a single camera instruction. Vertical tracking, switching subjects and tracking along a percentage path remain unsupported.
+
 ## Rain and snow
 
 > A glossy red cube moves right in the snow. Warm light from the right. Fixed camera.
