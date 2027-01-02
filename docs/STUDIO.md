@@ -17,6 +17,14 @@ The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface 
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
+## Daylight ocean
+
+Try “Ocean waves. Fixed camera.” or “The sea.” A semantic or interpretation alias bound to the ocean setting also works. The studio preview shows `studio.ocean`. The procedural and studio engines share the same CPU surface for blended shots with a static camera and no foreground actors or text.
+
+The renderer projects rays onto a plane 1.6 metres below the eye. Twelve seeded wave components evolve at speeds determined by their wavelengths using deep-water gravity-wave dispersion. Their slopes control a Fresnel approximation and the broken reflection of the sun. Short waves fade toward the horizon. The [decoded water check](OUTPUT_VERIFICATION.md#daylight-ocean) measures the sky and the moving surface separately.
+
+This is a daylight setting with a flat geometric horizon. The shading approximates wave slopes without displacing the mesh. It has no breaking foam, shoreline, underwater view, object buoyancy or reflected foreground geometry. Requests with actors remain on the existing scene path.
+
 ## Starfield
 
 Try “A glossy yellow ball moves down in space. Diameter 26% of frame width. Light from the right. Fixed camera.” The plan can also resolve a named color and a semantic or interpretation alias for space. A supported studio preview shows `studio.starfield` set to true. For straight vertical moves, the planner uses the output aspect ratio and requested size to keep the silhouette inside the frame. It warns when there is less than 30% of frame height available for travel.

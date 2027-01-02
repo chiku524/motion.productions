@@ -2109,6 +2109,73 @@ def test_unsupported_space_tracking_is_explicit(brief):
     assert "camera_tracking" in issues and not wants.get("tracking")
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,domain,fps", [
+    ("procedural", "semantic", 12), ("photoreal", "interpretation", 60),
+])
+def test_registry_ocean_delivery(tmp_path, engine, domain, fps):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [dict(domain=domain, target="setting", key="private",
+                                      name="Private Vale", value="ocean")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = "Private Vale. Fixed camera."
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.spec.instance["ocean_view"] and not plan.warnings
+    if engine == "photoreal":
+        assert plan.preview()["studio"]["ocean"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "sea.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification
+    assert gen.last_verification["checks"]["ocean"]["status"] == "pass"
+    assert verify_output(path, "Sea waves. Fixed camera.", 2)["status"] == "pass"
+    assert verify_output(path, "Mountain range.", 2)["status"] == "fail"
+
+
+def test_ocean_setting_preserves_requested_foreground():
+    from src.creation.plan import compile_scene_plan
+    from src.procedural.ocean import ocean_view
+
+    for prompt in ("Ocean.", "The sea.", "Ocean waves. Fixed camera."):
+        plan = compile_scene_plan(prompt, 2, seed=8)
+        assert plan.spec.instance["ocean_view"] and not plan.spec.scene_layers
+    actor = compile_scene_plan("A red ball moves right in the ocean.", 2, seed=8)
+    assert actor.spec.scene_layers and not actor.spec.instance.get("ocean_view")
+    first = ocean_view(256, 144, 8, 0)
+    assert np.array_equal(first, ocean_view(256, 144, 8, 0))
+    assert not np.array_equal(first, ocean_view(256, 144, 42, 0))
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("fault", ["none", "frozen", "interruption", "flicker", "flat", "sky_drift"])
+def test_ocean_requires_coherent_surface_motion_and_stable_sky(tmp_path, fault):
+    # Independent synthetic wave field and sky, with no renderer inputs.
+    y, x = np.mgrid[:144, :256]
+    frames = []
+    rng = np.random.default_rng(524)
+    for i in range(48):
+        time = 0 if fault == "frozen" else 18 if fault == "interruption" and 18 <= i < 30 else i
+        sun = 70 + (2*i if fault == "sky_drift" else 0)
+        sky = 175 + 50*np.exp(-((x-sun)/30)**2)
+        phase = rng.uniform(0, 2*np.pi) if fault == "flicker" else time*.25
+        ripple = 22*np.sin(.15*x + .9*y + phase)
+        if fault == "flat":
+            ripple = np.full_like(ripple, 12*np.sin(phase))
+        frame = np.where((y < 54)[..., None], sky[..., None] + [0, 10, 25],
+                         ripple[..., None] + [35, 100, 145])
+        frames.append(frame.astype(np.uint8))
+    path = tmp_path / "sea.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                    "-s", "256x144", "-framerate", "24", "-i", "-", "-f", "lavfi", "-i",
+                    "anullsrc=r=44100:cl=mono", "-t", "2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", str(path)], input=np.asarray(frames).tobytes(), check=True)
+    report = verify_output(path, "Ocean. Fixed camera.", 2)
+    assert report["checks"]["ocean"]["status"] == ("pass" if fault in ("none", "sky_drift") else "fail"), report
+    if fault == "sky_drift":
+        assert report["checks"]["fixed_background"]["status"] == "fail"
+    assert report["status"] == ("pass" if fault == "none" else "fail")
+
+
 def test_starfield_pan_rejects_ambiguous_or_local_motion():
     from src.analysis.starfield import star_pan_offset
 

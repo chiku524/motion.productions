@@ -39,6 +39,12 @@ In 48 local two-second trials with simulated direction and precipitation failure
 
 An offline check scored a rain clip against the snow alias Winter Veil. The lowest one-second window scored zero. Both local probes passed and both follow-ups stayed pending until a matching snow clip scored 100%. That one delivery closed both follow-ups. The private alias was absent from the synthetic prompts.
 
+## Ocean probes
+
+A failed `ocean` check schedules a semantic retry of the primitive ocean setting. For an empty view the balanced worker replays “Ocean. Fixed camera.” after a surface or sky stability failure. It keeps the measured delivery rate and studio selection. The two-second probe needs matching frame rate and frame count, audio duration, a stable sky and moving water. The original alias stays out of the queue.
+
+Local 12 fps studio and 60 fps procedural retries passed. Both rejected a changed target rate and reports missing any required check. These probes cover the [daylight setting](STUDIO.md#daylight-ocean) alone. Recovery on a later desktop delivery with the original wording remains unmeasured.
+
 ## Starfield probes
 
 A failed starfield check asks the interpret worker to resolve the literal space setting. The balanced worker tests persistent stars and a stable background in a decoded fixed-camera clip. For a single colored ball or cube, stationary or traveling in one direction, the retry keeps the resolved foreground color, shape, optional size, direction, studio appearance controls and frame rate. The verifier records the requested setting, RGB, shape and direction in `starfieldRequest`. The worker checks that identity alongside the decoded measurements. More complex movement without a directed camera can still produce a separate “Space. Fixed camera.” probe.

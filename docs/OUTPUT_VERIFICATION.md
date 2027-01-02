@@ -164,6 +164,16 @@ A nearly level rebound at 60 fps originally put the deepest sample one frame lat
 
 All 48 local two-second 256×144 H.264/AAC clips passed. The sweep combined studio and procedural rendering, a private color of RGB (240, 48, 18), left and right travel and 12, 24, 30 and 60 fps. Contacts were requested at 0.75 seconds, at 0.5 and 1.5 seconds, or at 0.375, 1 and 1.625 seconds. The largest audio offset was 0.8 frames. Moving the first requested contact three frames later failed timing on all 48 files. The evidence covers these arcs and cannot establish exact subframe timing.
 
+## Daylight ocean
+
+For “Ocean waves. Fixed camera.” the verifier measures the decoded image on the existing tracking grid. Both dimensions must reach 90 samples. It finds a broad downward brightness edge between 22% and 56% of picture height, with smooth bright sky above and darker blue water below. On both sides of the surface, ripples must vary more rapidly across rows than along them.
+
+After subtracting the median brightness of each row, the verifier requires coherent changes between adjacent frames in all three horizontal sections. At least 80% of comparisons must pass in every roughly one-second window, with at least six frames overall. The fixed camera check compares the measured horizon row and textured sky against the first view. It allows mean sky brightness drift up to five levels. Missing sky texture leaves that check unsupported. These cues can also appear in synthetic patterns and other bodies of water. They cannot establish geographic location, depth or physical wave height.
+
+The initial detector sometimes mistook a bright crest for the horizon. Selecting the first broad edge and reducing glare at grazing angles restored the stable sky. At 256×144, 18 two-second H.264/AAC clips passed across both engines, seeds 8, 42 and 222, and 12, 24 and 60 fps. Another 48 studio trials covered seeds 0–23 at 12 and 60 fps. Eight 1280×720 clips covered both engines and seeds 8 and 42 at 12 and 24 fps. All trials used semantic or interpretation aliases and failed a mountain rescore.
+
+Independent synthetic clips rejected frozen water, a half-second freeze crossing a window boundary, random phase flicker and uniform pulsing. Moving the sky while retaining coherent waves passed the ocean check and failed the fixed camera check.
+
 ## Directed landscape pans
 
 Try “City. Camera pans right.” or “A red ball moves right in a mountain setting. Camera pans left.” The planner locks the pan direction for a single blended shot. Each of up to two subjects can follow a percentage path or move in a specified direction. The procedural camera covers 14% of the frame width over the shot. A photoreal request falls back to enhanced procedural rendering. Conflicting directions or unsupported scenes produce planning warnings.

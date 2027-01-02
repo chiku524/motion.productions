@@ -499,6 +499,10 @@ def compile_scene_plan(
             visual = geometry_prompt(visual, [m["text"] for m in matches if m["domain"] == "color" and m["confidence"]])
         visual = visual.strip(" .,!;") or prompt
     parsed = _parser_text(visual, matches) if matches else visual
+    # A bare wave brief describes the surface itself. Leave requests for
+    # individual actors (boats, fish, etc.) with the scene parser.
+    if mode == "production" and re.fullmatch(r"(?:the )?(?:ocean|sea) waves", parsed.strip(" .,!"), re.I):
+        parsed = "ocean"
     instruction = interpret_user_prompt(parsed, default_duration=duration,
                                         linguistic_registry=linguistic, knowledge=knowledge)
     if mode == "production":
@@ -707,6 +711,9 @@ def compile_scene_plan(
                                           "locked": True, "span": list(size.span())})
         _direct_audio(plan)
         _language_bindings(plan)
+        if (spec.setting == "ocean" and spec.creation_mode == "blended" and spec.camera_motion == "static"
+                and not spec.scene_layers and not spec.text_overlay and spec.shape_overlay == "none"):
+            spec.instance["ocean_view"] = True
         if edit and spec.creation_mode == "solid":
             spec.render_engine = "procedural"
         if spec.render_engine in ("photoreal", "realistic"):

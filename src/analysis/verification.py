@@ -23,6 +23,7 @@ from ..knowledge.keyspace import (
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
+from .ocean import sky_drift, water_view, wave_motion
 from .starfield import persistent_stars, star_centers, star_pan_offset
 from .weather import falling, particles
 from .video_timing import inspect_video
@@ -309,13 +310,14 @@ def _requirements(prompt, bindings):
     if take(r"no motion|no movement|motionless|still|static"):
         wants["still"] = True
     settings = {"rain": "rain", "snow": "snow", "space": "space", "outer space": "space", "starfield": "space"}
+    settings.update(dict.fromkeys(("ocean", "sea", "ocean waves", "sea waves"), "ocean"))
     settings.update({"city": "city", "city skyline": "city"})
     settings.update(dict.fromkeys(("mountain", "mountains", "mountain range"), "mountain"))
     conflicts = set()
     for binding in bindings:
         if binding.get("domain") in ("semantic", "interpretation") and binding.get("target") == "setting":
             label = binding.get("text", "").lower()
-            if label and binding.get("value") in ("rain", "snow", "space", "city", "mountain"):
+            if label and binding.get("value") in ("rain", "snow", "space", "city", "mountain", "ocean"):
                 if settings.setdefault(label, binding["value"]) != binding["value"]:
                     conflicts.add(label)
     choices = "|".join(map(re.escape, sorted(settings, key=len, reverse=True)))
@@ -331,6 +333,8 @@ def _requirements(prompt, bindings):
                 unsupported.append("multiple_settings")
             elif setting[1] in conflicts:
                 unsupported.append("ambiguous_setting")
+            elif settings[setting[1]] == "ocean":
+                wants["ocean"] = True
             elif settings[setting[1]] == "space":
                 wants["starfield"] = True
             elif settings[setting[1]] == "city":
@@ -2324,6 +2328,7 @@ def _video(path, wants):
     last_disk = None
     previous_marks, setting_pairs = None, []
     anchor_offset = 0.
+    first_water = last_water = None
     first_particles = current_particles = None
     ridge_history = deque()
     try:
@@ -2532,12 +2537,21 @@ def _video(path, wants):
                     setting_pairs.append(persistent_stars(previous_marks, marks))
                 if not frames or not (wants.get("camera") or wants.get("pan")):
                     previous_marks = marks
+            if wants.get("ocean") and min(frame.shape[:2]) >= 90:
+                view = water_view(frame)
+                if frames:
+                    setting_pairs.append(wave_motion(last_water, view))
+                    if wants.get("camera"):
+                        drift.append(sky_drift(first_water, view))
+                else:
+                    first_water = view
+                last_water = view
             if track:
                 observations.append((point, candidate))
             if previous is None:
                 first, first_box, first_pair = frame, box, pair_boxes
             else:
-                if wants.get("camera"):
+                if wants.get("camera") and not wants.get("ocean"):
                     boxes = (first_box, box, *first_pair, *pair_boxes)
                     excluded = first_particles | current_particles if first_particles is not None else None
                     drift.append(_background(frame, first, boxes, measurements, frames, excluded))
@@ -3799,6 +3813,13 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             check(key, hits/size >= .8, observed, evidence + " in >= 80% of each window")
         else:
             check(key, None)
+    if wants.get("ocean"):
+        if len(setting_pairs) < max(5, round(frames/fps)):
+            check("ocean", None)
+        else:
+            start, hits, size = _weakest_window(setting_pairs, fps, frames)
+            check("ocean", hits >= .8*size, {"startFrame": start, "matches": hits, "frames": size},
+                  "daylight horizon and moving ripples in >= 80% of comparisons per window")
     if wants.get("weather") or wants.get("starfield"):
         stars = wants.get("starfield")
         key = "starfield" if stars else "falling_" + wants["weather"]

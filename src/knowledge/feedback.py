@@ -459,6 +459,11 @@ def _targets(prompt, plan, report):
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
     size = "box_width" if wants.get("box") else "diameter"
+    if wants.get("ocean") and failed & {"ocean", "fixed_background"}:
+        if "ocean" in failed:
+            yield "semantic", json.dumps(["setting", "ocean"])
+        if fps and not {"rgb", "tracks", "paths", "orbit", "following", "placement"}.intersection(wants):
+            yield "balanced", json.dumps({"ocean": True, "fps": fps, "studio": bool(studio)}, sort_keys=True)
     complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
                       "collision", "crossing", "orbit"}
     simple = not complex_motion.intersection(wants)
@@ -914,6 +919,8 @@ def _probe_prompt(fields):
         elif fields.get("pan"):
             camera = f" Camera pans {fields['pan']}."
         return f"A {finish}{fields['colors'][0]} {shape}{move}{setting}.{size}{light}{camera}"
+    if fields.get("ocean"):
+        return "Ocean. Fixed camera."
     if fields.get("starfield"):
         return f"Space. Camera pans {fields['pan']}." if fields.get("pan") else "Space. Fixed camera."
     if fields.get("skyline") or fields.get("mountain_range"):
@@ -1063,6 +1070,11 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if fields.get("ocean"):
+        fps = fields["fps"]
+        return (result.get("fps") == fps and result.get("frames") == 2*fps
+                and all(checks.get(key, {}).get("status") == "pass"
+                        for key in ("video_frames", "audio_duration", "ocean", "fixed_background")))
     space_group = fields.get("landscape") == "starfield"
     if "starfieldRequest" in result or ((space_group or fields.get("starfield")) and fields.get("pan")):
         sky = result.get("starfieldRequest") or {}
@@ -1381,7 +1393,7 @@ def balanced_probe(cycle):
             result = generator.last_verification or {}
             hit = _probe_hit(fields, result)
             finish("balanced", target, hit)
-            motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range")
+            motion = next((k for k in ("path", "travel", "starfield", "skyline", "mountain_range", "ocean")
                            if k in fields), "bounce")
             measure = "box_width" if fields.get("box") else "diameter"
             kind = (pairing or ("color_sequence" if "colorSequence" in fields else fields.get("edit")) or fields.get("group") or fields.get("weather")

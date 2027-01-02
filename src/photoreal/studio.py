@@ -44,6 +44,9 @@ def prepare(plan):
     """Choose this backend only when all foreground geometry is representable."""
     spec = plan.spec
     layers = spec.scene_layers or []
+    if spec.instance.get("ocean_view"):
+        spec.instance["studio"] = {"backend": "analytic-studio.v1", "ocean": True, "surfaces": {}}
+        return True
     if spec.setting and spec.setting not in ("rain", "snow", "space"):
         return False
     if spec.creation_mode != "blended" or spec.text_overlay:
@@ -323,6 +326,9 @@ def _starfield(width, height, seed, pan_x=0., pan_y=0.):
 
 def render_studio(spec, t, width, height, seed):
     recipe = spec.instance["studio"]
+    if recipe.get("ocean"):
+        from ..procedural.ocean import ocean_view
+        return ocean_view(width, height, seed, t)
     side = 1 if recipe["keySide"] == "right" else -1
     warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
     space = recipe.get("starfield")

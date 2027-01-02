@@ -1368,8 +1368,12 @@ def render_frame(
     space = setting == "space" and creation_mode == "blended"
     city = setting == "city" and creation_mode == "blended"
     mountain = setting == "mountain" and creation_mode == "blended"
-    landscape = space or city or mountain
-    if mountain:
+    ocean = instance.get("ocean_view")
+    landscape = space or city or mountain or ocean
+    if ocean:
+        from .ocean import ocean_view
+        background = ocean_view(width, height, seed, t_abs)
+    elif mountain:
         background = _mountain_background(xx, yy, seed)
     elif city:
         background = _city_background(xx, yy, seed)

@@ -1364,6 +1364,34 @@ def test_starfield_tracking_probe_requires_subject_lock(monkeypatch, side):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("engine,fps", [("photoreal", 12), ("procedural", 60)])
+def test_ocean_retry_preserves_rate_and_checks_sky(monkeypatch, engine, fps):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = "Private Vale. Fixed camera."
+    config = {"render": {"engine": engine}, "registry_mappings": [
+        dict(domain="semantic", key="private", target="setting", name="Private Vale", value="ocean")]}
+    plan = compile_scene_plan(prompt, 2, config=config, seed=8)
+    feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": {"ocean": {"status": "fail"}}})
+    rows = {row["role"]: row for row in feedback.priorities()}
+    assert json.loads(rows["semantic"]["target"]) == ["setting", "ocean"]
+    assert json.loads(rows["balanced"]["target"]) == dict(ocean=True, studio=engine == "photoreal", fps=fps)
+    original = feedback._probe_hit
+
+    def check_retry(fields, result):
+        for key in ("ocean", "video_frames", "audio_duration", "fixed_background"):
+            checks = {k: v for k, v in result["checks"].items() if k != key}
+            assert not original(fields, dict(result, checks=checks))
+        assert not original(dict(fields, fps=24), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A red ball moves right in a mountain setting. Camera pans left.", "direction")
