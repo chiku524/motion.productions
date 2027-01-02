@@ -27,7 +27,7 @@ def water_view(frame, boxes=()):
     if crowded.size:
         # Multiple actors can cover a strip below the horizon. Use only
         # the continuous lower water surface visible beneath the strip.
-        if len(boxes) != 3 or crowded[0] <= line or h-crowded[-1]-1 < max(24, (h-start)/2):
+        if not 3 <= len(boxes) <= 6 or crowded[0] <= line or h-crowded[-1]-1 < max(24, (h-start)/2):
             return None
         start = max(start, int(crowded[-1])+1)
     water = light[start:]

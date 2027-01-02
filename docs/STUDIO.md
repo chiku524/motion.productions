@@ -19,7 +19,7 @@ The camera uses orthographic projection. View rays intersect analytic spheres an
 
 ## Daylight ocean
 
-Try “Ocean waves. Fixed camera.” or “The sea.” A semantic or interpretation alias bound to the ocean setting also works. The studio preview shows `studio.ocean`. The procedural and studio engines share the same CPU surface for blended shots with a static camera, no text and up to two supported foreground shapes or a [three-ball collision chain](COMPOSITION.md#three-ball-collisions).
+Try “Ocean waves. Fixed camera.” or “The sea.” A semantic or interpretation alias bound to the ocean setting also works. The studio preview shows `studio.ocean`. The procedural and studio engines share the same CPU surface for blended shots with a static camera, no text and up to two supported foreground shapes or a [straight collision chain of three to six balls](COMPOSITION.md#longer-chains-and-named-participants).
 
 The renderer projects rays onto a plane 1.6 metres below the eye. Twelve seeded wave components evolve at speeds determined by their wavelengths using deep-water gravity-wave dispersion. Their slopes control a Fresnel approximation and the broken reflection of the sun. Short waves fade toward the horizon. The [decoded water check](OUTPUT_VERIFICATION.md#daylight-ocean) measures the sky and the moving surface separately.
 
@@ -37,7 +37,7 @@ Try “A glossy red ball moves up, then at 0.75 seconds a matte green cube moves
 
 The [paired water check](OUTPUT_VERIFICATION.md#water-behind-two-subjects) needs enough open sky and water around both subjects. Large objects can obscure them. Movement and lighting are evaluated separately from the waves. The subjects remain in front of the surface without wakes or water contact.
 
-For a three-ball transfer, the studio uses the same daylight surface and analytic sphere shading. The balls travel across the foreground without splashes or reflections in the water. Longer chains and arbitrary groups of three objects remain outside this ocean mode.
+For a straight transfer between three to six balls, the studio uses the same daylight surface and analytic sphere shading. The balls travel across the foreground without splashes or reflections in the water. Other groups of three or more objects remain outside this ocean mode.
 
 ## Starfield
 

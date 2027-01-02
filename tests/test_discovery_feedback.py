@@ -2105,21 +2105,26 @@ def test_interaction_retry_matches_actors_sound_and_setting(monkeypatch, action,
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("engine", ["procedural", "photoreal"])
-def test_ocean_transfer_probe_requires_three_actors(monkeypatch, engine):
+@pytest.mark.parametrize("count", [3, 6])
+def test_ocean_transfer_probe_requires_all_actors(monkeypatch, engine, count):
     from src.creation.plan import compile_scene_plan
 
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
-    prompt = ("A red ball hits a green ball at 0.5s, which hits a blue ball at 1.4s "
-              "with impact sounds in the ocean. Fixed camera.")
+    colors = ["red", "green", "blue", "yellow", "cyan", "magenta"][:count]
+    times = [.5, 1.4] if count == 3 else [.333, .667, 1, 1.333, 1.667]
+    hits = ", which ".join(f"hits a {color} ball at {t}s" for color, t in zip(colors[1:], times))
+    prompt = f"A red ball {hits} with impact sounds in the ocean. Fixed camera."
     plan = compile_scene_plan(prompt, 2, config={"render": {"engine": engine}}, seed=8)
     feedback.capture(prompt, plan, {"status": "fail", "fps": 24, "checks": {"ocean": {"status": "fail"}}})
     original = feedback._probe_hit
 
     def verify(fields, report):
-        assert fields["colors"] == ["red", "green", "blue"] and fields["contacts"] == [12, 34]
+        assert fields["colors"] == colors and fields["contacts"] == [round(t*24) for t in times]
         assert original(fields, report)
-        assert not original(fields, dict(report, oceanRequest=dict(report["oceanRequest"], boxes=[False]*2)))
-        for key in ("ocean", "fixed_background", "impact_sync", "contact_timing", "three_subjects"):
+        short = dict(report["oceanRequest"], boxes=[False]*(count-1))
+        assert not original(fields, dict(report, oceanRequest=short))
+        visibility = "three_subjects" if count == 3 else "group_visibility"
+        for key in ("ocean", "fixed_background", "impact_sync", "contact_timing", visibility):
             assert not original(fields, dict(report, checks=dict(report["checks"], **{key: {}})))
         return True
 

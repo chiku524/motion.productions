@@ -2346,10 +2346,11 @@ def test_ocean_pair_keeps_waves_and_both_actors(tmp_path, engine, action, kind, 
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
-@pytest.mark.parametrize("engine,setting,fps", [
-    ("procedural", "ocean", 12), ("photoreal", "ocean", 60), ("procedural", "snow", 24),
+@pytest.mark.parametrize("engine,setting,fps,count", [
+    ("procedural", "ocean", 12, 3), ("photoreal", "ocean", 60, 3), ("procedural", "snow", 24, 3),
+    ("procedural", "ocean", 24, 4), ("photoreal", "ocean", 12, 5), ("photoreal", "ocean", 24, 6),
 ])
-def test_three_ball_setting_keeps_both_contacts(tmp_path, engine, setting, fps):
+def test_chain_setting_keeps_all_contacts(tmp_path, engine, setting, fps, count):
     cfg = {"generation_mode": "production", "feedback_probe": True,
            "render": {"engine": engine, "upgrade_resolution": False},
            "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
@@ -2357,22 +2358,44 @@ def test_three_ball_setting_keeps_both_contacts(tmp_path, engine, setting, fps):
                dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
                dict(domain="interpretation", target="setting", key="private", name="Private Vale", value=setting)]}
     gen = ProceduralVideoGenerator(config=cfg)
-    prompt = ("A Private Ember ball hits a green ball at 0.5s, which hits a blue ball at 1.4s "
-              "with impact sounds in the Private Vale. Fixed camera.")
+    hits = ["green ball at 0.5s", "blue ball at 1.4s"] if count == 3 else [
+        f"{color} ball at {2*i/count:.4f}s"
+        for i, color in enumerate(["green", "blue", "yellow", "cyan", "magenta"][:count-1], 1)
+    ]
+    chain = ", which ".join(f"hits a {hit}" for hit in hits)
+    prompt = f"A Private Ember ball {chain} with impact sounds in the Private Vale. Fixed camera."
     plan = gen.prepare(prompt, 2, seed=8)
-    assert not plan.warnings and len(plan.spec.scene_layers) == 3
+    assert not plan.warnings and len(plan.spec.scene_layers) == count
     if engine == "photoreal":
         assert plan.preview()["studio"]["ocean"]
     path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "three.mp4")
     report = gen.last_verification
     assert report["status"] == "pass", report
     key = "ocean" if setting == "ocean" else "falling_snow"
-    for check in (key, "three_subjects", "fixed_background", "motion_transfer", "impact_sync", "contact_timing"):
+    visibility = "three_subjects" if count == 3 else "group_visibility"
+    for check in (key, visibility, "fixed_background", "motion_transfer", "impact_sync", "contact_timing"):
         assert report["checks"][check]["status"] == "pass"
-    wrong = verify_output(path, prompt.replace("0.5s", "0.25s"), 2, bindings=plan.bindings)
+    if count == 4:
+        wrong = verify_output(path, prompt.replace("yellow", "cyan"), 2, bindings=plan.bindings)
+        assert wrong["checks"][visibility]["status"] == "fail"
+    wrong = verify_output(path, prompt.replace(hits[0], "green ball at 0.15s"), 2, bindings=plan.bindings)
     assert wrong["checks"]["contact_timing"]["status"] == "fail"
     wrong = verify_output(path, prompt.replace("Private Vale", "rain"), 2, bindings=plan.bindings)
     assert wrong["checks"]["falling_rain"]["status"] == "fail"
+
+
+def test_water_hue_requires_a_disk_with_a_filled_center():
+    from src.analysis.verification import _contrast_disk
+
+    y, x = np.mgrid[:144, :256]
+    radius = np.hypot(x-128, y-80)
+    for mask, valid in [(radius <= 10, True), ((radius >= 6) & (radius <= 10), False),
+                        ((abs(x-128) <= 9) & (abs(y-80) <= 9), False)]:
+        frame = np.empty((144, 256, 3), dtype=np.int16)
+        frame[:] = [30, 95, 115]
+        frame[mask] = [20, 200, 205]
+        point = _contrast_disk(frame, (x.ravel(), y.ravel()))
+        assert (point is not None) == valid
 
 
 def test_moving_foreground_cannot_supply_wave_motion():
@@ -2399,6 +2422,10 @@ def test_moving_foreground_cannot_supply_wave_motion():
     assert lower is not None and len(lower[3]) < len(views[0][3])
     assert not wave_motion(views[0], lower)
     assert sky_drift(views[0], lower) == 0
+    chain = [(x, 68, 18, 18) for x in range(15, 235, 40)]
+    band = water_view(still, chain)
+    assert band is not None and not wave_motion(views[0], band)
+    assert water_view(still, chain + [(235, 68, 18, 18)]) is None
     for y in (35, 90):
         assert water_view(still, [(x, y, w, h) for x, _, w, h in trio]) is None
     assert water_view(still, [(0, 20, 140, 70)]) is None

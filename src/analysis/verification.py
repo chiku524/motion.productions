@@ -721,6 +721,37 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None, lit
             (left, top, width, height))
 
 
+def _contrast_disk(frame, pixels):
+    """Separate a saturated disk from water of similar hue or a bleeding rim."""
+    x, y = pixels
+    strength = np.ptp(frame[y, x], axis=1)
+    peak = strength.max()
+    if len(x) > frame.shape[0]*frame.shape[1]*.05:
+        floor = np.percentile(strength, 90)
+        if peak < 1.4*floor:
+            return None
+        levels = [floor + f*(peak-floor) for f in (.1, .15, .2, .25, .3, .35, .4)]
+    else:
+        levels = [.5*peak, .55*peak, .6*peak]
+    for level in levels:
+        keep = strength >= level
+        if keep.sum() < 64:
+            break
+        point = _patch(frame, (x[keep], y[keep]))
+        if not point:
+            continue
+        # Chroma subsampling can square off a tiny disk's inner contour.
+        # Require a filled, concentric core at a second, higher threshold.
+        left, top, width, height = point[2]
+        inner = strength >= level + .25*(peak-level)
+        u = x[inner] - left - (width-1)/2
+        v = y[inner] - top - (height-1)/2
+        if (len(u) >= .4*width*height and abs(u.mean()) <= .12*width and abs(v.mean()) <= .12*height
+                and np.count_nonzero((abs(u) <= width/4) & (abs(v) <= height/4)) >= .18*width*height):
+            return point
+    return None
+
+
 def _contact_disk(frame, pixels, neighbors):
     """Recover a clipped hue rim only beside another detected ball."""
     x, y = pixels
@@ -2579,6 +2610,11 @@ def _video(path, wants):
                             pair[i] = _lit_box(frame, mask)
                         if pair[i] is None:
                             pair[i] = locate(frame, mask, box=shapes[i])
+                        if (pair[i] is None and wants.get("collision") and wants.get("ocean")
+                                and len(mask[0]) >= 64):
+                            pair[i] = _contrast_disk(frame, mask)
+                            if pair[i] and len(mask[0]) <= frame.shape[0]*frame.shape[1]*.05:
+                                retries.add((frames, i))
                         if pair[i] is None and wants.get("collision") and len(mask[0]) > frame.shape[0]*frame.shape[1]*.1:
                             # A cool backdrop can share a disk's hue. Require
                             # an independently visible high-chroma silhouette.

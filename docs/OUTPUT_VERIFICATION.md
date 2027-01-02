@@ -680,6 +680,14 @@ A cool snow background can also match a blue ball's hue. When the ordinary colli
 
 All 54 two-second H.264/AAC renders at 256×144 passed across rain, snow and ocean, both engines, 12, 24 and 60 fps and seeds 8, 42 and 101. The first ball used a registry alias for RGB (240, 48, 18). The setting used interpretation or semantic aliases. All 54 failed after moving the requested first contact from 0.5 to 0.25 seconds and all 54 failed a changed setting. For the 18 ocean clips and two additional ocean clips at 1280×720 and 24 fps, replacing the requested blue ball with yellow failed three-subject visibility in all 20 cases. Both 720p clips passed the original request and failed the changed timing and setting.
 
+### Water behind longer chains
+
+The same lower-band rule applies to four through six detected balls. When an ocean collision disk shares a hue with the surface, the verifier searches above the 90th percentile of matching pixel chroma. It requires a compact disk with a filled, centered core at a higher threshold. For a small mask with a distorted rim it checks the stronger interior against the adjacent decoded frames. Synthetic square and hollow patches failed, and changing the mask over a stationary surface did not count as wave motion.
+
+In a second sweep using the same aliases, seeds, rates, engines and duration, 53 of 54 ocean clips at 256×144 passed. The six-ball procedural clip at 12 fps with seed 42 showed a 16-pixel red core at the first contact and a 22-pixel silhouette one frame later. That exceeded the allowed width change, leaving only 23 of 24 frames verified. Both six-ball clips at 1280×720 and 24 fps with seed 8 passed.
+
+All 55 passing clips failed three changed requests each. These moved the first contact to 0.15 seconds, substituted rain, or changed the participants. For four balls the last change replaced yellow with cyan to test whether the water could supply a missing ball. For five and six it exchanged blue and green to test the order of motion transfer.
+
 ### Contact evidence
 
 For a [three-ball chain](COMPOSITION.md#three-ball-collisions), the verifier identifies three distinct hues in prompt order. It requires all three balls in every frame and at least nine frames. For each neighboring pair it finds the minimum horizontal separation along the initial direction of travel. Median decoded radii keep a one-pixel change in the outline from shifting the estimated contact frame. Both surface gaps must be within 2.5% of the frame width of zero and the vertical spread of all centers must stay within 5% of frame height.

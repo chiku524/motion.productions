@@ -267,7 +267,7 @@ The quoted references determine impact order. Introduce each ball once, then ref
 
 > A red ball hits a green ball, which hits a blue ball, which hits a yellow ball, which hits a cyan ball, which hits a magenta ball with impact sounds. Fixed camera.
 
-Chains can have three to six balls. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
+Chains can have three to six balls. To use the [daylight ocean](STUDIO.md#daylight-ocean) in either engine, add “in the ocean” before the first period of the example above. Without timestamps each ball moves for an equal share of the clip. For four or more balls the radius shrinks to 20% of frame width divided by the ball count, leaving room for all the transfers. Distinct names preserve identity in the plan. The verifier still needs [separable hues](OUTPUT_VERIFICATION.md#longer-collision-chains) in the decoded footage.
 
 ## Timing an orbit
 
