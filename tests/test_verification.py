@@ -1110,6 +1110,20 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
             assert 20 in result["gridFrames"]
 
 
+@pytest.mark.parametrize("degrees,shift,box", [
+    (.5, 19, False), (-.5, 19, True), (.5, 0, True), (-.5, 0, False),
+    (1, 0, True), (-1, 19, True), (1.5, 19, False), (-1.5, 0, False),
+])
+def test_nearly_horizontal_grid(tmp_path, degrees, shift, box):
+    path = encode(tmp_path / "shallow.mp4", texture="rotated", angle=np.deg2rad(degrees),
+                  grid_width=7, grid_shift=shift, box=box)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    assert verify_output(path, prompt, 2)["status"] == "pass"
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
 @pytest.mark.parametrize("a,b,shift,box", [
     (1, 4, 0, False), (-3, 4, 19, True), (1, 5, 0, True),
     (-2, 5, 0, False), (3, 5, 19, True), (4, 5, 0, False),
@@ -1129,8 +1143,9 @@ def test_rotated_grid_shape(tmp_path, a, b, shift, box):
 
 
 @pytest.mark.parametrize("edit,count", [({"missing_at": 0}, 47), ({"swap_at": 0}, 47), ({"partner": True}, 0)])
-def test_rotated_grid_cannot_supply_a_ball(tmp_path, edit, count):
-    path = encode(tmp_path / "edited.mp4", texture="rotated", angle=np.arctan(4/5), grid_width=7,
+@pytest.mark.parametrize("angle", [np.arctan(4/5), np.deg2rad(.5), np.deg2rad(-1.5)])
+def test_rotated_grid_cannot_supply_a_ball(tmp_path, edit, count, angle):
+    path = encode(tmp_path / "edited.mp4", texture="rotated", angle=angle, grid_width=7,
                   grid_shift=19, **edit)
     result = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
     assert result["status"] == "fail"

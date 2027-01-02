@@ -489,13 +489,19 @@ Repeating both sweeps produced 96 of 96 complete tracks and zero detections acro
 
 #### Measuring grid angles from pixels
 
-When earlier grid checks leave no measurement or candidate, the verifier estimates orientation from vertical changes in the decoded hue mask. It searches in two-degree steps, then refines the strongest concentration of projected edges in steps of one eighth of a degree. This works without a requested slope. Near-horizontal estimates within two degrees of zero are excluded.
+When earlier grid checks leave no measurement or candidate, the verifier estimates orientation from vertical changes in the decoded hue mask. It searches in two-degree steps, then refines the strongest concentration of projected edges in steps of one eighth of a degree. This works without a requested slope. For small inclinations, [near-horizontal checks](#near-horizontal-grids) use additional edge evidence.
 
 Each of the two perpendicular projections must show two to eight separated bands covering more than 6% and at most 25% of the reliable lines. A line needs 80% matching pixels, with single-line gaps bridged between qualifying neighbors. The verifier excludes short corner lines, compares disk and rectangle fits outside the grid, then checks stronger pixels near stripe edges if necessary. Ambiguous measurements still need [nearby clear frames](#confirming-brief-runs-on-shifted-grids).
 
 In a 32-clip baseline at ±7°, ±17°, ±29° and ±42°, the previous checks detected zero subjects. Estimating the angle produced 30 complete tracks. Adding ±13.3°, ±23.7° and ±36.8° gave 53 complete tracks out of 56 and 2,675 detections out of 2,688 frames. The fixtures used 256×144 H.264, 24 fps, 48 frames, seven-pixel stripes spaced 52 pixels apart, offsets of 0 and 19 pixels, and a ball or box moving right. All 56 wrong-shape requests yielded zero detections. At offset 19, all 84 edits failed verification as expected when we removed or changed the subject at frame 26 or added a second subject.
 
 At +7° with offset 19 and −7° with offset 0, a box lost six frames each. At +13.3° with offset 19 a box lost one frame. These examples test fixed perpendicular grids. Shallow angles can hide both sides of a box, and perspective can change the angle across the frame.
+
+#### Near-horizontal grids
+
+Half-pixel transitions now round consistently so alternating rows cannot merge into a spurious peak at zero degrees. When the initial estimate is less than 0.375° from horizontal, the verifier compares rising and falling hue transitions with transitions of the same sign three quarters of a frame width away. A nonzero rise needs support from rows at least 16 pixels apart and more than three times the support of its mirror. The final projected angle must be at least 0.25° from horizontal with a rise of at least 1.5 sampled pixels across the frame. Both perpendicular families still need to pass the band checks.
+
+The same fixtures at ±0.5°, ±1° and ±1.5° previously yielded zero detections. The new check recovered 1,127 of 1,152 frames. All 12 ball tracks and six of 12 box tracks passed. The other boxes retained 42–46 detections, with losses at negative angles for offset zero and positive angles for offset 19. All 24 wrong-shape requests produced zero detections. At offset 19 all 36 edits failed verification. Removing or swapping the subject at frame 26 left 42–47 detections. Adding a second ball left zero. Three of the corresponding clean tracks also failed, so those edits do not establish sensitivity on their own.
 
 #### Confirming brief runs on shifted grids
 

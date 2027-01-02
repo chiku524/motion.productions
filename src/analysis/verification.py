@@ -1210,12 +1210,33 @@ def _projected_grid(frame, x, y, box, candidates):
     def concentration(angle):
         radians = np.deg2rad(angle)
         a, b = np.cos(radians), np.sin(radians)
-        counts = np.bincount(np.rint(a*v-b*u).astype(int)+offset)
+        # Half-pixel transitions at zero degrees must not alternate
+        # between even bins and merge adjacent rows into a false peak.
+        counts = np.bincount(np.floor(a*v-b*u+.5).astype(int)+offset)
         return counts @ counts
 
     coarse = max(range(-45, 46, 2), key=concentration)
     angle = max(coarse + np.arange(-1.5, 1.51, .125), key=concentration)
-    if abs(angle) < 2:
+    if abs(angle) < .375:
+        # A nearly horizontal edge may occupy just two rows. Estimate
+        # its signed rise across three quarters of the frame from like transitions.
+        changes = np.diff(mask.astype(np.int8), axis=0)
+        run = 3*w//4
+        limit = max(1, round(run*np.tan(np.deg2rad(1))))
+        left = changes[limit:-limit, :-run]
+        scores = []
+        for rise in range(-limit, limit+1):
+            right = changes[limit+rise:len(changes)-limit+rise, run:]
+            counts = np.count_nonzero((left != 0) & (left == right), axis=1)
+            matches = np.flatnonzero(counts >= 4)
+            scores.append(counts[matches].sum() if rise and len(matches) and np.ptp(matches) >= 16 else 0)
+        best = int(np.argmax(scores))
+        # Chroma subsampling can leave some edges level. Require several
+        # rows supporting a common direction over its mirror image.
+        if scores[best] < (w-run)/2 or scores[best] <= 3*scores[-1-best]:
+            return None
+        angle = np.rad2deg(np.arctan((best-limit)/run))
+    if abs(angle) < .25 or abs(np.tan(np.deg2rad(angle)))*(w-1) < 1.5:
         return None
     a, b = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
     yy, xx = np.ogrid[:h, :w]
