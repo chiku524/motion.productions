@@ -2043,6 +2043,8 @@ def test_decoded_starfield_pan(tmp_path, engine, subject, side):
 @pytest.mark.parametrize("engine,shape,side,camera,fps", [
     ("procedural", "cube", "left", "Follow the cube.", 12),
     ("photoreal", "ball", "right", "Tracking camera.", 60),
+    ("procedural", "ball", "down", "Tracking camera.", 24),
+    ("photoreal", "cube", "up", "Follow the cube.", 12),
 ])
 def test_tracking_in_space_needs_camera_and_subject(tmp_path, engine, shape, side, camera, fps):
     cfg = {"generation_mode": "production", "feedback_probe": True,
@@ -2063,11 +2065,26 @@ def test_tracking_in_space_needs_camera_and_subject(tmp_path, engine, shape, sid
     assert report["status"] == "pass", report
     assert report["checks"]["camera_tracking"]["observed"]["maxOffset"] <= .035
     direction = report["checks"]["direction"]["observed"]
-    assert abs(direction["screen"]) < .02 and abs(direction["relativeToScene"]) > .6
-    opposite = "left" if side == "right" else "right"
+    vertical = side in ("up", "down")
+    assert abs(direction["screen"]) < .02 and abs(direction["relativeToScene"]) > (.55 if vertical else .6)
+    dimension = "height" if vertical else "width"
+    assert dimension in report["checks"]["camera_pan"]["expected"]
+    opposite = {"left": "right", "right": "left", "up": "down", "down": "up"}[side]
     wrong = verify_output(path, prompt.replace(side, opposite), 2, bindings=plan.bindings)
     assert wrong["checks"]["camera_tracking"]["status"] == "fail"
     assert wrong["checks"]["direction"]["status"] == "fail"
+    # Translate the decoded picture across the travel axis, preserving
+    # apparent camera motion but taking the subject out of center.
+    shifted = tmp_path / "shifted.mp4"
+    filters = "crop=240:144:0:0,pad=256:144:16:0" if vertical else "crop=256:134:0:0,pad=256:144:0:10"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-vf", filters,
+                    "-c:v", "libx264", "-crf", "12", "-c:a", "copy", str(shifted)], check=True)
+    offset = verify_output(shifted, prompt, 2, bindings=plan.bindings)
+    assert offset["checks"]["camera_pan"]["status"] == "pass"
+    assert offset["checks"]["direction"]["status"] == "pass"
+    assert offset["checks"]["camera_tracking"]["status"] == "fail"
+    if vertical:
+        return
     gen = ProceduralVideoGenerator(config=cfg)
     pan = generate_full_video(brief + f"Camera pans {side}.", 2, generator=gen, config=cfg,
                               seed=8, output_path=tmp_path / "pan.mp4")
@@ -2078,7 +2095,7 @@ def test_tracking_in_space_needs_camera_and_subject(tmp_path, engine, shape, sid
 
 @pytest.mark.parametrize("brief", [
     "A red ball moves left in space. Follow the cube.",
-    "A red ball moves up in space. Tracking camera.",
+    "A red ball moves up in space. Tracking camera. Fixed camera.",
     "A red ball moves right in space. Tracking camera. Fixed camera.",
     "A red ball moves right in space. Tracking camera. Camera pans right.",
 ])

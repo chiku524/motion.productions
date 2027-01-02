@@ -310,12 +310,12 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin, *,
 
 
 @lru_cache(maxsize=1)
-def _starfield(width, height, seed, pan_x=0.):
+def _starfield(width, height, seed, pan_x=0., pan_y=0.):
     """Convert the shared display palette to radiance before shading."""
     from ..procedural.renderer import _space_background
 
     x, y = np.meshgrid(np.linspace(0, 1, width, dtype=np.float32), np.linspace(0, 1, height, dtype=np.float32))
-    sky = _space_background(x + pan_x, y, seed, 1., pan_x, 0., 0.)
+    sky = _space_background(x + pan_x, y + pan_y, seed, 1., pan_x, pan_y, 0.)
     level = (sky / 255)**2.2
     # Invert the studio display transform to avoid compressing stars twice.
     return level / (1 - .42*level)
@@ -327,23 +327,24 @@ def render_studio(spec, t, width, height, seed):
     warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
     space = recipe.get("starfield")
     pan = spec.instance.get("directed_pan") if space else None
-    pan_x = 0.
+    pan_x = pan_y = 0.
     if pan:
         from ..procedural.renderer import directed_pan_at
         pan_x, _ = directed_pan_at(pan, t)
-    if space and spec.instance.get("track_subject"):
-        pan_x = sample_layer_at(spec.scene_layers[0], t)["x"] - .5
-    frame = (_starfield(width, height, seed, pan_x) if space else
-             _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
-    objects = []
     shift = 0
     if spec.camera_motion == "tracking":
-        shift = .5 - sample_layer_at(spec.scene_layers[0], t)["x"]
+        subject = sample_layer_at(spec.scene_layers[0], t)
+        shift = .5 - subject["x"]
+        if space and spec.instance.get("track_subject"):
+            pan_x, pan_y = -shift, subject["y"] - .5
+    frame = (_starfield(width, height, seed, pan_x, pan_y) if space else
+             _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
+    objects = []
     for layer in sorted(spec.scene_layers or [], key=lambda item: item.get("z", 1)):
         pose = sample_layer_at(layer, t)
         if pan:
             shift = 0 if pan["screen_path"] or layer.get("screen_path") else -pan_x
-        x, y = (pose["x"] + shift) * width, pose["y"] * height
+        x, y = (pose["x"] + shift) * width, (pose["y"] - pan_y) * height
         radius = layer["width_radius"] * width if layer.get("width_radius") else min(width, height) * .14
         radius *= pose["scale"]
         color = np.array(layer["color"], np.float32) / 255

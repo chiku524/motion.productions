@@ -248,11 +248,17 @@ With seed 8, 72 of 72 two-second clips at 256×144 passed. The sweep covered bot
 
 ### Horizontal camera tracking
 
-For “A red ball moves right in space. Tracking camera.” the verifier must see the subject within 3.5% of horizontal center in every frame and detect continuous camera travel to the right. It measures the stars outside the subject bounds. After at least 9% of frame width in measured travel, the current constellation becomes the new reference and subsequent displacements accumulate from that point. This keeps enough stars in view across long moves. The direction check adds the measured camera displacement to the subject’s screen displacement. Missing subject or camera measurements prevent a pass.
+For “A red ball moves right in space. Tracking camera.” the verifier must see the subject within 3.5% of center on both axes in every frame and detect continuous camera travel to the right. It measures the stars outside the subject bounds. After at least 9% of frame width in measured travel, the current constellation becomes the new reference and subsequent displacements accumulate from that point. This keeps enough stars in view across long moves. The direction check adds the measured camera displacement to the subject’s screen displacement. Missing subject or camera measurements prevent a pass.
 
 In 48 two-second H.264/AAC clips at 256×144, the registry color resolved to #f03012 and a semantic or interpretation alias selected space. The sweep used both renderers, spheres and cubes, left and right travel, “Tracking camera” and “Follow the ball/cube” at 12, 24 and 60 fps with seed 8. All passed, along with four rightward clips at 1280×720 and 24 fps. All 52 failed when rescored in the opposite direction. An ordinary camera pan with a moving subject passed the pan check and failed tracking in both regression examples.
 
 A centered stationary object over a scrolling background can provide the same visual evidence. The check cannot establish physical camera movement. Errors can accumulate across reference changes, and a single large jump can leave too few matching stars.
+
+### Vertical camera tracking
+
+For “A red cube moves down in space. Tracking camera.” the verifier measures vertical star displacement in frame heights. It uses the same progress, reversal and step limits as horizontal tracking, with a new reference after 9% of frame height. The camera displacement contributes only to subject movement on the same axis. The center test uses both coordinates in every frame. Drifting sideways while following a rising ball now fails tracking even if the measured vertical travel is correct.
+
+With the same seed, aliases, shapes, renderers and rates as the horizontal sweep, all 48 upward and downward clips at 256×144 and four upward clips at 1280×720 passed. The 48 smaller horizontal clips also passed the stricter center check. All 100 failed an opposite-direction rescore. Four H.264 edits shifted the entire picture perpendicular to travel by 16 pixels horizontally or 10 pixels vertically. Each preserved the camera movement and subject direction checks and failed centering. These tests cover single straight moves with a constant scale.
 
 In a two-second 512×288 render with the local interpretation alias Deep Orbit, all 47 comparisons passed. The red ball appeared in all 48 frames and moved right by 67.7% of the frame width. A 720p outer space clip passed all 23 comparisons. All 33 local non-space clips scored zero when rescored for stars. Independent H.264 fixtures rejected a blank sky, lights confined to one corner, randomized flicker and a missing second half.
 

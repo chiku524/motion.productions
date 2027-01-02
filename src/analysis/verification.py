@@ -579,7 +579,7 @@ def _requirements(prompt, bindings):
     subject = "ball" in wants or "box" in wants
     if tracking:
         target = tracking[1]
-        if (not subject or "rgb" not in wants or wants.get("direction") not in ("left", "right")
+        if (not subject or "rgb" not in wants or wants.get("direction") not in _TRAVEL
                 or (target and (target in ("box", "cube")) != bool(wants.get("box")))
                 or pan or "camera" in wants or "bounce" in wants or "path" in wants):
             unsupported.append("camera_tracking")
@@ -1873,7 +1873,7 @@ def _single_travel(centers, drift, wants, report, check):
         return
     positions = np.array([point[axis] for point in centers], dtype=float)
     screen = positions[-1] - positions[0]
-    if "pan" in wants and axis == 0:
+    if "pan" in wants and axis == _TRAVEL[wants["pan"]][0]:
         positions[1:] += drift
     progress = sign * (positions - positions[0])
     observed = round(float(screen), 3)
@@ -2515,6 +2515,10 @@ def _video(path, wants):
                 previous_marks = marks
             elif wants.get("starfield") and min(h, w) >= 120:
                 marks = star_centers(native, boxes=[box] if box else pair_boxes, sample_step=step)
+                # Vote along the travel axis so the inferred shift is
+                # measured in frame heights for vertical tracking.
+                if marks is not None and wants.get("pan") in ("up", "down"):
+                    marks = marks.T
                 if frames and wants.get("pan"):
                     offset = star_pan_offset(previous_marks, marks)
                     drift.append(None if offset is None else anchor_offset + offset)
@@ -3854,10 +3858,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
             if checks["camera_pan"]["status"] == "unsupported":
                 check("camera_tracking", None)
             else:
-                error = np.abs(np.asarray(centers)[:, 0] - .5)
+                error = np.abs(np.asarray(centers) - .5).max(axis=1)
                 check("camera_tracking", checks["camera_pan"]["status"] == "pass" and error.max() <= .035,
                       {"maxOffset": round(float(error.max()), 4), "worstFrame": int(error.argmax())},
-                      "subject within 3.5% of horizontal center throughout camera travel")
+                      "subject within 3.5% of center on both axes throughout camera travel")
     if wants.get("camera"):
         # A missed actor leaves foreground motion in the background mask.
         single_missing = (wants.get("box") or wants.get("ball")) and len(centers) != frames

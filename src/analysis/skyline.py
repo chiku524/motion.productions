@@ -81,7 +81,8 @@ def check_pan(offsets, direction, check):
     if len(offsets) < 5 or None in offsets:
         check("camera_pan", None)
         return
-    distances = np.r_[0., offsets] * (1 if direction == "right" else -1)
+    dimension = "height" if direction in ("up", "down") else "width"
+    distances = np.r_[0., offsets] * (1 if direction in ("right", "down") else -1)
     thirds = distances[np.rint(np.linspace(0, len(offsets), 4)).astype(int)]
     backwards = np.max(np.maximum.accumulate(distances) - distances)
     step = np.max(np.diff(distances))
@@ -89,7 +90,7 @@ def check_pan(offsets, direction, check):
           and step <= max(.025, 3 * distances[-1] / len(offsets)))
     check("camera_pan", ok, {"progress": np.round(thirds, 3).tolist(), "backtrack": round(float(backwards), 3),
                              "largestStep": round(float(step), 3)},
-          f"pan {direction} at least 8% of frame width with progress in every third")
+          f"pan {direction} at least 8% of frame {dimension} with progress in every third")
 
 
 def mountain_range(frame):

@@ -604,8 +604,8 @@ def compile_scene_plan(
             kind = "rect" if target in ("box", "cube") else "circle"
             if (fixed or pans or len(_TRACK_CAMERA.findall(prompt)) > 1 or len(layers) != 1
                     or (target and layers[0]["kind"] != kind) or len(actions) != 1
-                    or actions[0]["verb"] != "move" or actions[0]["direction"] not in ("left", "right")):
-                plan.warnings.append("Use one tracking camera with one horizontal move in space.")
+                    or actions[0]["verb"] != "move" or actions[0]["direction"] not in ("left", "right", "up", "down")):
+                plan.warnings.append("Use one tracking camera with one straight move in space.")
             else:
                 spec.camera_motion = instruction.camera_motion = "tracking"
                 spec.camera_steadiness = "locked"
