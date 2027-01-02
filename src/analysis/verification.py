@@ -2893,6 +2893,15 @@ def _crossing(paired, front, check, boxes, *, timed=False, route=None):
             if not mover:
                 break
             distance = mover[axis]-stationary[axis]
+            target = paired[n][0][1]
+            if target and .90 <= rear[n] < .95:
+                # Weather can briefly reduce the rear hue before the
+                # silhouettes meet. Keep measured centers only while
+                # their decoded bounds still have a clear gap.
+                a, b = sorted((mover[2], target[2]), key=lambda rect: rect[axis])
+                if b[axis] - (a[axis] + a[axis+2]) >= 2:
+                    points.append((n, distance))
+                    continue
             if rear[n] < .95:
                 # On the short axis a box can cover most of the approach.
                 # A foreground mover remains visible during overlap. Use its
@@ -3921,9 +3930,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                 request["pan"] = wants["pan"]
             if wants.get("tracking"):
                 request["tracking"] = True
-            for kind in ("tracks", "paths", "following", "orbit", "placement"):
+            for kind in ("tracks", "paths", "following", "orbit", "placement", "crossing", "collision"):
                 if kind in wants:
-                    request.update(group=kind, colors=[list(c) for c in wants[kind]], boxes=wants["pair_boxes"])
+                    request.update(group=kind, colors=[list(c) for c in wants[kind]],
+                                   boxes=wants.get("pair_boxes", [False]*len(wants[kind])))
                     break
         report[backdrop + "Request"] = request
     if "bounce" in wants and wants.get("ball") and "rgb" in wants:
@@ -3973,6 +3983,23 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
     if measured_rate is None:
         return finish()
+    for kind in ("crossing", "collision"):
+        if kind in wants:
+            colors = wants[kind]
+            request = {"group": kind, "colors": [list(c) for c in colors],
+                       "boxes": list(wants.get("pair_boxes", [False]*len(colors))),
+                       "fixed": bool(wants.get("camera")), "weather": wants.get("weather"),
+                       "ocean": bool(wants.get("ocean")), "silence": bool(wants.get("silence"))}
+            if kind == "crossing":
+                request.update(front=wants["front"], crossingRoute=wants.get("crossing_route"))
+                if "crossing_time" in wants:
+                    request["crossingFrame"] = round(wants["crossing_time"]*fps, 4)
+            else:
+                request.update(impact=bool(wants.get("impacts") or wants.get("quieter")),
+                               quieter=bool(wants.get("quieter")))
+                if "contact_times" in wants:
+                    request["contacts"] = [round(t*fps) if t is not None else None for t in wants["contact_times"]]
+            report["interactionRequest"] = request
     if "tracks" in wants and "beats" in wants:
         report["beatRequest"] = {
             "colors": [list(color) for color in wants["tracks"]], "boxes": list(wants["pair_boxes"]),

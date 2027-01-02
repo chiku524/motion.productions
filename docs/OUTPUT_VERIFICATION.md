@@ -941,13 +941,19 @@ We tested all four directions, both depth orders, four ball and cube combination
 
 ### Timing a pass
 
-A small ball can be fully hidden behind a box for several frames. The first frame of maximum cover can therefore precede center alignment. For a [timed crossing](COMPOSITION.md#timed-crossings), the verifier fits position along the travel axis against frame number separately from each clip endpoint toward the overlap. It stops at a missing mover or when rear visibility drops below 95%. For a vertical pass with the mover in front, it can keep measuring the mover during overlap while at least 90% of its endpoint area remains visible and its center stays at least 4% of frame height from the target. Each side needs three samples, nonzero speed and a maximum residual of 1.5% of the travel dimension. A missing fit leaves timing unsupported.
+A small ball can be fully hidden behind a box for several frames. The first frame of maximum cover can therefore precede center alignment. For a [timed crossing](COMPOSITION.md#timed-crossings), the verifier fits position along the travel axis against frame number separately from each clip endpoint toward the overlap. It stops at a missing mover. When rear visibility falls below 95%, a sample can still qualify if at least 90% remains visible and the two measured bounds are separated by at least two sampled pixels along the travel axis. This keeps small hue losses from rain or compression from cutting the fit short before contact. Otherwise the fit stops, with one exception for vertical passes. For a vertical pass with the mover in front, it can keep measuring the mover during overlap while at least 90% of its endpoint area remains visible and its center stays at least 4% of frame height from the target. Each side needs three samples, nonzero speed and a maximum residual of 1.5% of the travel dimension. A missing fit leaves timing unsupported.
 
 The `crossing_timing` check requires both fitted alignments within one frame of the requested time and sufficient rear cover within that same tolerance. The measurement uses the decoded stationary center and hue footprints. It cannot establish the exact path while the mover is hidden.
 
 In two-second 320×192 clips we tested both depth orders and both assignments of ball and cube across procedural and studio renders. Passes at 0.75 seconds covered 12, 24, 30 and 60 fps. Passes at 1.25 seconds covered 24 and 60 fps. All 48 passed and all 48 failed after exchanging the requested times. A 1280×720 studio clip at 24 fps with Bright Ember behind Deep Ocean Blue reached full cover at frame 17. The fitted alignments were 18.01 and 18.00 against frame 18.
 
 A 720p studio render at 24 fps showed complete cover at frame 24 of 48. The front hue retained at least 98.7% of its endpoint area. This check assumes similar sizes, separated hues, a nearly stationary target and enough frames to observe gradual cover. Clips under 12 frames are unsupported. The test cannot establish physical depth or handle arbitrary camera movement.
+
+In a 60 fps studio rain clip a brief reduction in rear hue left only four points in the exit fit. This placed alignment at frame 50.29 for a frame 45 request. Checking separation recovered an estimate of 45.38. The entrance estimate was 45.21. Both had to meet the existing one-frame tolerance.
+
+### Interaction request evidence
+
+The Python report includes `interactionRequest` for crossings and collisions. It records the requested interaction, ordered RGB values, box flags, fixed camera, precipitation, ocean and silence constraints. A crossing includes the front actor index and any route and alignment frame. A collision includes impact and decreasing-energy flags and any scheduled contacts. Frame indices use the decoded presentation clock. [Balanced retries](DISCOVERY_FEEDBACK.md#interaction-probes) use these values for attribution. The actual alignment estimates, contact frames, visibility and audio onsets still come from the delivered file.
 
 ## Mirror box pass
 

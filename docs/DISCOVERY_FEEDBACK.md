@@ -287,6 +287,14 @@ Local retries for a 20% red cube and a 16% blue ball with centers 30% apart pass
 
 When a delivery misses subject visibility, motion, order or spacing for a [following pair](COMPOSITION.md#following-a-subject), the balanced worker retains the colors and shapes in follower-first order. It keeps an explicit heading and center spacing when supplied. A hit requires both subjects throughout the clip and all three following checks. For upward and downward following it accepts 32% to 48% of frame height and retains the studio engine when used. Local 256×144 probes at 24 fps passed for a red ball following a blue cube leftward at 30% spacing, upward at 36% spacing and an undirected two-ball request.
 
+### Interaction probes
+
+Crossing and collision retries keep the interaction and its rain, snow or ocean setting together. A failed setting check can trigger the same retry as failed motion or timing. The semantic survey can still revisit a failed setting independently. The balanced worker checks the [interaction request](OUTPUT_VERIFICATION.md#interaction-request-evidence) against the queued actors and constraints before crediting a pass. Explicit silence requires the silence check. Progressively quieter collisions require decreasing energy as well as synchronized impacts.
+
+All 54 local two-second retries passed at 256×144 across procedural and studio rendering, rain, snow and ocean, and 12, 24 and 60 fps. These covered a ball passing behind a cube, a ball passing in front of another ball and a two-ball collision with an audible impact. All 54 failed the relevant timing check when rescored against earlier times. Removing the interaction request, reversing colors, changing shapes, dropping the fixed camera or changing depth order or impact intent each prevented credit in all 54 cases.
+
+These measurements cover two actors. Exploratory three-ball clips with registry aliases at 24 fps still lost contact evidence in procedural snow and failed ocean background checks. The studio fell back to procedural grading for the three-ball ocean scene. These failures remain open. Desktop recovery has not been measured.
+
 ### Timed crossing probes
 
 The balanced worker retains depth order, shape flags, colors and the relative crossing time. For a four-second request at 1.25 seconds it tests frame 15 of a two-second, 24 fps clip. The worker skips schedules leaving fewer than eight frames on either side. A hit requires the normal depth checks and a passing [timing measurement](OUTPUT_VERIFICATION.md#timing-a-pass) for the intended frame at that rate.

@@ -161,13 +161,21 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
         setting = next(key for key in ("skyline", "mountain_range", "starfield") if wants.get(key))
         required = required | {"camera_pan", setting}
     moves = kind == "tracks" and "beats" not in wants
-    ocean = wants.get("ocean") and (moves or kind in ("paths", "following", "orbit", "placement"))
+    interaction = kind in ("collision", "crossing")
+    if interaction:
+        if wants.get("silence"):
+            if wants.get("impacts") or wants.get("quieter"):
+                return None
+            required = required | {"silence"}
+        if kind == "collision" and wants.get("quieter"):
+            required = required | {"decreasing_energy"}
+    ocean = wants.get("ocean") and (moves or interaction or kind in ("paths", "following", "orbit", "placement"))
     if ocean:
         required = required | {"ocean", "fixed_background"}
     if not fps:
         return None
     length = 2 * fps
-    if moves:
+    if moves or interaction:
         if wants.get("weather"):
             required = required | {"falling_" + wants["weather"]}
         if wants.get("camera"):
@@ -179,13 +187,15 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
         fields.update(landscape="ocean", fixed=True, studio=bool(studio))
     if fps != 24:
         fields["fps"] = fps
-    if moves:
+    if moves or interaction:
         if wants.get("weather"):
             fields["weather"] = wants["weather"]
         if studio:
             fields["studio"] = True
         if wants.get("camera") and not (lighting or finishes):
             fields["fixed"] = True
+    if interaction and wants.get("silence"):
+        fields["silence"] = True
     if dimensions:
         fields.update(dimensions=dimensions, studio=bool(studio))
     if finishes:
@@ -256,8 +266,6 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             fields["separation"] = round(wants["separation"], 6)
     elif kind == "crossing":
         fields["front"] = wants["front"]
-        if studio:
-            fields["studio"] = True
         if "crossing_route" in wants:
             fields["crossingRoute"] = wants["crossing_route"]
         if "crossing_time" in wants:
@@ -270,6 +278,8 @@ def _group_target(wants, failed, duration, *, studio=False, fps=24):
             fields["crossingFrame"] = frame
     elif kind == "collision":
         fields["impact"] = bool(wants.get("impacts") or wants.get("quieter"))
+        if wants.get("quieter"):
+            fields["quieter"] = True
         if "contact_times" in wants:
             if duration <= 0:
                 return None
@@ -467,7 +477,7 @@ def _targets(prompt, plan, report):
     if wants.get("ocean") and failed & {"ocean", "fixed_background"}:
         if "ocean" in failed:
             yield "semantic", json.dumps(["setting", "ocean"])
-        if fps and not {"rgb", "tracks", "paths", "orbit", "following", "placement"}.intersection(wants):
+        if fps and not {"rgb", "tracks", "paths", "orbit", "following", "placement", "collision", "crossing"}.intersection(wants):
             yield "balanced", json.dumps({"ocean": True, "fps": fps, "studio": bool(studio)}, sort_keys=True)
     single_path = "path" in wants and "rgb" in wants
     complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
@@ -521,7 +531,8 @@ def _targets(prompt, plan, report):
     if studio:
         contextual.update(surface)
     paired_moves = "tracks" in wants and "beats" not in wants
-    if ((weather or backdrop) and fps and not paired_moves and not single_path and "bounce" not in wants
+    if ((weather or backdrop) and fps and not paired_moves and not single_path
+            and not {"bounce", "crossing", "collision"}.intersection(wants)
             and (weather_miss or backdrop in failed or shape in failed or (single_setting and failed & contextual))):
         fields = {backdrop: True} if backdrop else {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
@@ -987,20 +998,24 @@ def _probe_prompt(fields):
                 actions.append(f", then at {fields['cuts'][windows[i]-1]/fps:.8f} seconds ")
             actions.append(f'"{names[actor]}" moves {direction}')
         return intro + "".join(actions) + "."
+    backdrop = f" in the {fields['weather']}" if "weather" in fields else ""
+    if fields.get("landscape") == "ocean":
+        backdrop = " in the ocean"
+    silent = " No sound." if fields.get("silence") else ""
     if kind == "collision":
         sound = " with impact sounds" if len(colors) > 2 else " with an impact sound"
+        if fields.get("quieter"):
+            sound = " with progressively quieter impact sounds"
         contacts = fields.get("contacts", [None]*(len(colors)-1))
         prompt = f"A {colors[0]} ball"
         for i, color in enumerate(colors[1:]):
             prompt += (", which then" if i else "") + f" hits a {color} ball"
             if contacts[i] is not None:
                 prompt += f" at {contacts[i]/fps:.8f} seconds"
-        return prompt + (sound if fields["impact"] else "") + "."
+        camera = " Fixed camera." if fields.get("fixed") else ""
+        return prompt + (sound if fields["impact"] else "") + backdrop + "." + camera + silent
     first, second = colors
     left, right = shapes
-    backdrop = f" in the {fields['weather']}" if "weather" in fields else ""
-    if fields.get("landscape") == "ocean":
-        backdrop = " in the ocean"
     if fields.get("pan"):
         scene = {"skyline": "a city setting", "mountain_range": "a mountain setting",
                  "starfield": "space"}[fields["landscape"]]
@@ -1043,7 +1058,7 @@ def _probe_prompt(fields):
         relation = "behind" if fields["front"] == 1 else "in front of"
         time = f" at {fields['crossingFrame']/fps:.8f} seconds" if "crossingFrame" in fields else ""
         route = f" from {fields['crossingRoute']}" if "crossingRoute" in fields else ""
-        return f"A {first} {left} passes {relation} a {second} {right}{route}{time}."
+        return f"A {first} {left} passes {relation} a {second} {right}{route}{time}{backdrop}.{appearance}{silent}"
     raise ValueError("Unknown group probe")
 
 
@@ -1104,7 +1119,7 @@ def _probe_hit(fields, result):
         if ocean_group:
             fps = fields.get("fps", 24)
             if (not fields.get("group") or result.get("fps") != fps or result.get("frames") != 2*fps
-                    or request.get("boxes") != fields.get("boxes", [False, False])
+                    or request.get("boxes") != fields.get("boxes", [False]*len(fields["colors"]))
                     or [_probe_color(c) for c in request.get("colors", [])] != fields["colors"]):
                 return False
         elif (not fields.get("ocean") or fields.get("group")
@@ -1386,6 +1401,19 @@ def _probe_hit(fields, result):
             expected = checks.get(spacing, {}).get("expected")
             if not isinstance(expected, (float, int)) or round(expected, 6) != fields["separation"]:
                 return False
+    if kind in ("crossing", "collision"):
+        request = result.get("interactionRequest") or {}
+        if (request.get("group") != kind or request.get("boxes") != fields.get("boxes", [False]*len(fields["colors"]))
+                or [_probe_color(c) for c in request.get("colors", [])] != fields["colors"]
+                or request.get("ocean") != ocean_group or request.get("weather") != fields.get("weather")
+                or any(request.get(k) != fields.get(k) for k in ("front", "crossingRoute", "crossingFrame", "contacts"))
+                or any(request.get(k, False) != fields.get(k, False) for k in ("impact", "quieter", "silence", "fixed"))):
+            return False
+        if fields.get("weather"):
+            required = required | {"falling_" + fields["weather"]}
+        for key, name in (("fixed", "fixed_background"), ("silence", "silence"), ("quieter", "decreasing_energy")):
+            if fields.get(key):
+                required = required | {name}
     if kind == "crossing" and "crossingRoute" in fields:
         if checks.get("crossing_direction", {}).get("expected") != fields["crossingRoute"]:
             return False

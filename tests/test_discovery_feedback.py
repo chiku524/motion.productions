@@ -2060,6 +2060,59 @@ def test_group_retries_preserve_delivery_clock(monkeypatch, fps, prompt, reason)
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("action,setting,engine,fps", [
+    ("passes behind a green cube at 1.5s", "rain", "photoreal", 60),
+    ("passes in front of a green ball from left to right at 2.5s", "ocean", "procedural", 12),
+    ("hits a green ball at 2s with an impact sound", "snow", "photoreal", 24),
+    ("hits a green ball at 2s with an impact sound", "ocean", "procedural", 60),
+])
+def test_interaction_retry_matches_actors_sound_and_setting(monkeypatch, action, setting, engine, fps):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = f"A red ball {action} in the {setting}. Fixed camera."
+    plan = compile_scene_plan(prompt, 4, config={"render": {"engine": engine}}, seed=8)
+    reason = "ocean" if setting == "ocean" else "falling_" + setting
+    crossing = action.startswith("passes")
+    for key in (reason, "fixed_background", "occlusion" if crossing else "impact_sync"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": {key: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    assert row["demand"] == 3
+    target = json.loads(row["target"])
+    assert target["fixed"] and target.get("weather", target.get("landscape")) == setting
+    assert bool(target.get("studio")) == (engine == "photoreal")
+    original = feedback._probe_hit
+
+    def verify(fields, result):
+        assert original(fields, result)
+        assert not original(fields, dict(result, interactionRequest=None))
+        changes = dict(colors=fields["colors"][::-1], boxes=[True, True], fixed=False, weather="other", silence=True)
+        if crossing:
+            changes.update(front=1-fields["front"], crossingFrame=fields["crossingFrame"]+2)
+        else:
+            changes.update(impact=False, contacts=[1])
+        for key, value in changes.items():
+            assert not original(dict(fields, **{key: value}), result)
+        for key in (reason, "fixed_background", "crossing_timing" if crossing else "impact_sync"):
+            assert not original(fields, dict(result, checks=dict(result["checks"], **{key: {}})))
+        return True
+
+    monkeypatch.setattr(feedback, "_probe_hit", verify)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+def test_interaction_retry_preserves_explicit_audio_constraints():
+    record("A red ball hits a green ball, which hits a blue ball with progressively quieter impact sounds.",
+           "decreasing_energy", duration=4)
+    record("A red ball passes behind a green cube. No sound.", "silence", duration=4)
+    targets = [json.loads(r["target"]) for r in feedback.priorities() if r["role"] == "balanced"]
+    assert len(targets) == 2
+    assert any(t.get("quieter") and "quieter" in feedback._probe_prompt(t) for t in targets)
+    assert any(t.get("silence") and "No sound" in feedback._probe_prompt(t) for t in targets)
+
+
 def test_group_retries_separate_rates_and_skip_short_crossings():
     prompt = "A red ball passes behind a blue cube at 1s."
     plan = SimpleNamespace(bindings=[], warnings=[], duration=4, spec=SimpleNamespace(render_engine="procedural"))
