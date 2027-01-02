@@ -603,6 +603,9 @@ def compile_scene_plan(
         if edit:
             _apply_field_edits(plan, edit, knowledge)
         if fixed:
+            if spec.setting in ("rain", "snow"):
+                # Keep the background still while particles and actors move.
+                spec.instance["studio_background"] = True
             plan.bindings.append({"domain": "camera", "key": "static", "source": "instruction",
                                   "locked": True, "span": list(fixed.span())})
         pans = list(_PAN.finditer(motion_prompt))

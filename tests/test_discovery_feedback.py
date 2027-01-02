@@ -1824,6 +1824,45 @@ def test_path_probe_reuses_coordinates_and_measures_delivery(monkeypatch, shape)
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("setting,camera,reason,fps", [
+    ("", "Fixed camera", "fixed_background", 60),
+    (" in the rain", "Fixed camera", "falling_rain", 21),
+    (" in the snow", "Fixed camera", "waypoints", 30),
+    (" in the ocean", "Fixed camera", "ocean", 42),
+    (" in space", "Fixed camera", "starfield", 12),
+    (" in space", "Camera pans left", "camera_pan", 30),
+    (" in a mountain setting", "Camera pans right", "mountain_range", 21),
+    (" in a city setting", "Camera pans right", "waypoints", 30),
+])
+def test_route_retry_checks_scene_and_rate(monkeypatch, setting, camera, reason, fps):
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = f"A red cube curves from (20%, 60%) via (48%, 30%) at 1.5 seconds to (80%, 65%){setting}. {camera}."
+    plan = SimpleNamespace(bindings=[], warnings=[], duration=4, spec=SimpleNamespace(render_engine="procedural"))
+    for rate in (29.97, 61, fps):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": rate, "checks": {reason: {"status": "fail"}}})
+    target, = [json.loads(r["target"]) for r in feedback.priorities() if r["role"] == "balanced"]
+    assert target["fps"] == fps and target["viaFrames"] == [round(.75 * fps)]
+    assert camera in feedback._probe_prompt(target)
+    original = feedback._probe_hit
+
+    def verify(fields, result):
+        assert original(fields, result)
+        assert not original(fields, dict(result, frames=48, fps=24))
+        for key in ("waypoints", "video_frames", "audio_duration", "box_hue_shape", reason,
+                    "fixed_background" if camera == "Fixed camera" else "camera_pan"):
+            assert not original(fields, dict(result, checks=dict(result["checks"], **{key: {}})))
+        for key, value in (("setting", "unrelated"), ("pan", "down")):
+            assert not original(fields, dict(result, routeRequest=dict(result["routeRequest"], **{key: value})))
+        assert not original(dict(fields, viaFrames=[1]), result)
+        return True
+
+    monkeypatch.setattr(feedback, "_probe_hit", verify)
+    feedback.balanced_probe(8)
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    assert row["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
 @pytest.mark.parametrize("failure", ["finish", "waypoints", "box_width", "box_hue_shape", "light_side"])
 def test_studio_path_probe_retains_timing_and_appearance(monkeypatch, failure):
     from src.creation.plan import compile_scene_plan

@@ -469,6 +469,7 @@ def _targets(prompt, plan, report):
             yield "semantic", json.dumps(["setting", "ocean"])
         if fps and not {"rgb", "tracks", "paths", "orbit", "following", "placement"}.intersection(wants):
             yield "balanced", json.dumps({"ocean": True, "fps": fps, "studio": bool(studio)}, sort_keys=True)
+    single_path = "path" in wants and "rgb" in wants
     complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
                       "collision", "crossing", "orbit"}
     simple = not complex_motion.intersection(wants)
@@ -481,8 +482,8 @@ def _targets(prompt, plan, report):
         pan = wants.get("pan")
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
-        if key == backdrop:
-            continue  # Keep the foreground and starfield in one probe below.
+        if key == backdrop or single_path:
+            continue  # Keep the foreground and setting in one probe below.
         if pan and any(k in wants for k in ("paths", "tracks", "following", "orbit")):
             continue  # Both subjects and the camera share one group probe.
         pan_checks = {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}
@@ -497,21 +498,15 @@ def _targets(prompt, plan, report):
                 if key == "starfield":
                     if wants.get("tracking"):
                         fields["tracking"] = True
-                    if fps and fps != 24 and "path" not in wants:
+                    if fps and fps != 24:
                         fields["fps"] = fps
                     if studio:
                         fields.update(surface, studio=True)
                     if size in wants:
                         fields[size] = round(wants[size], 6)
-                if "rgb" in wants and ("direction" in wants or "path" in wants):
-                    fields.update(colors=[_probe_color(wants["rgb"])], box=bool(wants.get("box")))
-                    if "path" in wants:
-                        route = _probe_route(wants, plan.duration, 0., plan.duration)
-                        if not route:
-                            continue
-                        fields.update(route)
-                    else:
-                        fields["travel"] = wants["direction"]
+                if "rgb" in wants and "direction" in wants:
+                    fields.update(colors=[_probe_color(wants["rgb"])], box=bool(wants.get("box")),
+                                  travel=wants["direction"])
             yield "balanced", json.dumps(fields, sort_keys=True)
     weather = wants.get("weather")
     weather_miss = weather and "falling_" + weather in failed
@@ -526,7 +521,7 @@ def _targets(prompt, plan, report):
     if studio:
         contextual.update(surface)
     paired_moves = "tracks" in wants and "beats" not in wants
-    if ((weather or backdrop) and fps and not paired_moves and "bounce" not in wants
+    if ((weather or backdrop) and fps and not paired_moves and not single_path and "bounce" not in wants
             and (weather_miss or backdrop in failed or shape in failed or (single_setting and failed & contextual))):
         fields = {backdrop: True} if backdrop else {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
@@ -549,7 +544,6 @@ def _targets(prompt, plan, report):
     moving_surface = (studio and surface and "direction" in wants and "rgb" in wants
                       and not {"pan", "bounce", "path"}.intersection(wants)
                       and failed.intersection({shape, "direction"} | set(surface)))
-    single_path = "path" in wants and "rgb" in wants and not wants.get("pan")
     if "bounce" in wants:
         impact = bool(wants.get("impacts") or wants.get("quieter"))
         silence = bool(wants.get("silence"))
@@ -579,9 +573,21 @@ def _targets(prompt, plan, report):
             elif "bounce_times" not in wants and "bounce_timing" not in checks:
                 yield "balanced", json.dumps(fields, sort_keys=True)
     elif single_path:
-        if failed.intersection({"waypoints", shape, size} | set(surface)):
-            fields = _probe_route(wants, plan.duration, 0., plan.duration)
+        landscape = next((k for k in ("starfield", "ocean", "skyline", "mountain_range") if wants.get(k)), None)
+        relevant = {"waypoints", shape, size, "camera_pan", "fixed_background", landscape} | set(surface)
+        if fps and (weather_miss or failed.intersection(relevant)):
+            fields = _probe_route(wants, plan.duration, 0., plan.duration, fps)
             if fields:
+                if fps != 24:
+                    fields["fps"] = fps
+                if landscape:
+                    fields[landscape] = True
+                if weather:
+                    fields["weather"] = weather
+                if wants.get("pan"):
+                    fields["pan"] = wants["pan"]
+                elif wants.get("camera") and not landscape and (weather or not (size in wants or (studio and surface))):
+                    fields["fixed"] = True
                 fields["colors"] = [_probe_color(wants["rgb"])]
                 if wants.get("box"):
                     fields["box"] = True
@@ -915,13 +921,15 @@ def _probe_prompt(fields):
         shape = "cube" if fields.get("box") else "ball"
         move = f" moves {fields['travel']}" if "travel" in fields else ""
         if "path" in fields:
-            move = " " + _route_prompt(fields)
+            move = " " + _route_prompt(fields, fields.get("fps", 24))
         label = "Width" if fields.get("box") else "Diameter"
         size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
         setting = f" in the {fields['weather']}" if "weather" in fields else ""
         if backdrop:
             setting = " in space" if backdrop == "starfield" else " in the ocean"
-        camera = " Fixed camera." if not setting or fields.get("studio") or backdrop else ""
+        elif fields.get("skyline") or fields.get("mountain_range"):
+            setting = " in a city setting" if fields.get("skyline") else " in a mountain setting"
+        camera = " Fixed camera." if not setting or fields.get("studio") or backdrop or fields.get("fixed") else ""
         if fields.get("tracking"):
             camera = " Tracking camera."
         elif fields.get("pan"):
@@ -935,8 +943,8 @@ def _probe_prompt(fields):
         scene = "City" if fields.get("skyline") else "Mountain range"
         camera = f"Camera pans {fields['pan']}" if fields.get("pan") else "Fixed camera"
         if "travel" in fields or "path" in fields:
-            shape = "cube" if fields["box"] else "ball"
-            action = _route_prompt(fields) if "path" in fields else f"moves {fields['travel']}"
+            shape = "cube" if fields.get("box") else "ball"
+            action = _route_prompt(fields, fields.get("fps", 24)) if "path" in fields else f"moves {fields['travel']}"
             scene = f"A {fields['colors'][0]} {shape} {action} in a {scene.lower()} setting"
         return f"{scene}. {camera}."
     if "travel" in fields:
@@ -944,7 +952,8 @@ def _probe_prompt(fields):
         return f"A {fields['colors'][0]} {shape} moves {fields['travel']}."
     if "path" in fields:
         shape = "box" if fields.get("box") else "ball"
-        return f"A {fields['colors'][0]} {shape} {_route_prompt(fields)}"
+        camera = " Fixed camera." if fields.get("fixed") else ""
+        return f"A {fields['colors'][0]} {shape} {_route_prompt(fields, fields.get('fps', 24))}{camera}"
     kind = fields.get("group")
     fps = fields.get("fps", 24)
     colors = fields["colors"]
@@ -1213,7 +1222,12 @@ def _probe_hit(fields, result):
         routes = fields.get("routes", [{k: fields[k] for k in ("path", "curve", "viaFrames") if k in fields}])
         boxes = fields.get("boxes", [bool(fields.get("box"))]*len(routes))
         fps = fields.get("fps", 24)
+        setting = next((k for k in ("starfield", "ocean", "skyline", "mountain_range") if fields.get(k)),
+                       fields.get("landscape") or fields.get("weather"))
         if (result.get("frames") != 2*fps or result.get("fps") != fps or request.get("routes") != routes
+                or request.get("setting") != setting or request.get("pan") != fields.get("pan")
+                or (fields.get("fixed") and checks.get("fixed_background", {}).get("status") != "pass")
+                or any(checks.get(k, {}).get("status") != "pass" for k in ("video_frames", "audio_duration"))
                 or request.get("parallel") != fields.get("parallel") or request.get("frame") != fields.get("frame")
                 or request.get("boxes") != boxes
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
@@ -1230,7 +1244,7 @@ def _probe_hit(fields, result):
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        timed = fields.get("group") or any(k in fields for k in ("weather", "starfield", "ocean"))
+        timed = fields.get("group") or any(k in fields for k in ("weather", "starfield", "ocean", "path"))
         fps = fields.get("fps", 24) if timed else 24
         if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
@@ -1252,8 +1266,8 @@ def _probe_hit(fields, result):
         required = {setting, "video_frames", "audio_duration"}
         if backdrop:
             required.add("camera_pan" if fields.get("pan") else "fixed_background")
-            if "path" in fields:
-                required.add("waypoints")
+        if "path" in fields:
+            required.add("waypoints")
         if fields.get("studio"):
             if (result.get("appearanceRequest") or {}).get("controls", {}) != controls:
                 return False
@@ -1281,15 +1295,17 @@ def _probe_hit(fields, result):
         if "path" in fields:
             surface.add("waypoints")
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
+        surface.update(k for k in ("skyline", "mountain_range") if fields.get(k))
+        camera = "camera_pan" if fields.get("pan") else "fixed_background"
         return all(checks.get(k, {}).get("status") == "pass"
-                   for k in surface | {shape, "fixed_background"})
+                   for k in surface | {shape, camera})
     for setting in ("starfield", "skyline", "mountain_range"):
         if fields.get(setting):
             camera = "camera_pan" if fields.get("pan") else "fixed_background"
             required = {setting, camera}
             if "travel" in fields or "path" in fields:
                 required.add("waypoints" if "path" in fields else "direction")
-                required.add("box_hue_shape" if fields["box"] else "ball_hue_shape")
+                required.add("box_hue_shape" if fields.get("box") else "ball_hue_shape")
             return all(checks.get(k, {}).get("status") == "pass" for k in required)
     if "path" in fields or "travel" in fields:
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"

@@ -3692,6 +3692,11 @@ def _route_request(wants, fps, duration):
     request = {"colors": [list(rgb) for rgb in colors],
                "boxes": list(wants["pair_boxes"]) if paired else [bool(wants.get("box"))],
                "routes": []}
+    setting = next((k for k in ("starfield", "ocean", "skyline", "mountain_range") if wants.get(k)), None)
+    if setting or wants.get("weather"):
+        request["setting"] = setting or wants["weather"]
+    if wants.get("pan"):
+        request["pan"] = wants["pan"]
     intervals = _path_intervals(wants, duration) if paired else [(0., duration)]
     if paired:
         request["parallel"] = wants["parallel"]
