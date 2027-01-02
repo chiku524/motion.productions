@@ -1305,6 +1305,36 @@ def test_camera_pan_probe_retains_side_without_alias(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("subject", ["A glossy red ball moves right",
+                                     "A red ball moves right while a green cube moves left",
+                                     "A red ball orbits a green cube once clockwise"])
+def test_starfield_pan_retry_keeps_camera_and_subjects(monkeypatch, subject):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = subject + " in space. Camera pans left."
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=8)
+    feedback.capture(prompt, plan, {"status": "fail", "fps": 24, "checks": {"camera_pan": {"status": "fail"}}})
+    row, = feedback.priorities()
+    target = json.loads(row["target"])
+    assert target["studio"] and target["pan"] == "left"
+    assert target.get("starfield") or target["landscape"] == "starfield"
+    original = feedback._probe_hit
+
+    def check_retry(fields, result):
+        for key in ("starfield", "camera_pan", "video_frames"):
+            checks = {k: v for k, v in result["checks"].items() if k != key}
+            assert not original(fields, dict(result, checks=checks))
+        assert not original(dict(fields, pan="right"), result)
+        assert not original(dict(fields, colors=["blue"] * len(fields["colors"])), result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert feedback.priorities()[0]["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A red ball moves right in a mountain setting. Camera pans left.", "direction")

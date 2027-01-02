@@ -44,6 +44,40 @@ def star_centers(frame, *, boxes=(), sample_step=1):
     return marks
 
 
+def star_pan_offset(reference, current):
+    """Measure horizontal displacement of the constellation relative to frame one."""
+    if reference is None or current is None:
+        return None
+    rows, cols = reference.shape
+    y, x = np.nonzero(reference)
+    # Vote for horizontal shifts with a one-cell vertical tolerance. Work
+    # in small batches so dense skies cannot allocate a full pair matrix.
+    margin = cols // 5
+    shifts = np.arange(-margin-1, margin+2)
+    padded = np.pad(current, ((0, 0), (margin+1, margin+1)))
+    votes = np.zeros(len(shifts), dtype=int)
+    for start in range(0, len(y), 128):
+        yy = y[start:start+128, None]
+        xx = x[start:start+128, None] + margin+1 - shifts
+        votes += np.count_nonzero(padded[yy, xx] | padded[yy-1, xx] | padded[yy+1, xx], axis=0)
+    scores = votes[:-2] + votes[1:-1] + votes[2:]
+    best = int(scores.argmax())
+    distant = np.abs(np.arange(len(scores)) - best) > max(3, .03*cols)
+    if scores[best] - scores[distant].max() < .25*len(x):
+        return None
+    # Require actual distinct lights across the field. A moving cluster
+    # alone cannot certify a camera move.
+    dx = best - margin
+    xx = x + margin+1 - dx
+    matches = np.logical_or.reduce([padded[y+i, xx+j] for i in (-1, 0, 1) for j in (-1, 0, 1)])
+    tiles = (4*y[matches] // rows) * 4 + 4*x[matches] // cols
+    if (matches.sum() < .5*max(len(x), current.sum()) or len(np.unique(tiles)) < 8
+            or len(np.unique(tiles // 4)) < 3 or len(np.unique(tiles % 4)) < 3):
+        return None
+    weights = votes[best:best+3]
+    return float(np.average(shifts[best:best+3], weights=weights) / cols)
+
+
 def persistent_stars(reference, current):
     if reference is None or current is None:
         return False

@@ -2009,6 +2009,51 @@ def _verify_landscape(tmp_path, frames, prompt):
     return verify_output(path, prompt, 2)
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,subject,side", [
+    ("procedural", "A red ball follows a green cube left in ", "left"),
+    ("photoreal", "A red ball orbits a green cube once clockwise in ", "right"),
+    ("photoreal", "A red cube moves from (20%, 60%) to (70%, 65%) in ", "left"),
+    ("photoreal", "", "right"),
+])
+def test_decoded_starfield_pan(tmp_path, engine, subject, side):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 12},
+           "registry_mappings": [dict(domain="interpretation", target="setting", key="deep orbit",
+                                      name="Deep Orbit", value="space")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = f"{subject}Deep Orbit. Camera pans {side}."
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.spec.instance["directed_pan"]["side"] == side
+    if engine == "photoreal":
+        assert plan.preview()["studio"]["starfield"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "pan.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["starfield"]["status"] == "pass"
+    assert .12 < report["checks"]["camera_pan"]["observed"]["progress"][-1] < .15
+    opposite = "right" if side == "left" else "left"
+    wrong = verify_output(path, prompt.replace("pans " + side, "pans " + opposite), 2, bindings=plan.bindings)
+    assert wrong["checks"]["camera_pan"]["status"] == "fail"
+    assert verify_output(path, "Space. Fixed camera.", 2)["status"] != "pass"
+
+
+def test_starfield_pan_rejects_ambiguous_or_local_motion():
+    from src.analysis.starfield import star_pan_offset
+
+    rng = np.random.default_rng(52)
+    stars = np.zeros((144, 256), bool)
+    stars[rng.integers(5, 139, 100), rng.integers(40, 216, 100)] = True
+    assert star_pan_offset(stars, np.roll(stars, -26, axis=1)) == pytest.approx(26/256, abs=.004)
+    assert star_pan_offset(stars, np.roll(stars, 10, axis=0)) is None
+    assert star_pan_offset(stars, stars) == pytest.approx(0, abs=.004)
+    stars[55:, :] = False
+    assert star_pan_offset(stars, np.roll(stars, -26, axis=1)) is None
+    stars[5::12, 5::12] = True
+    assert star_pan_offset(stars, np.roll(stars, 12, axis=1)) is None
+
+
 def test_starfield_excludes_tracked_foreground_and_requires_visible_sky():
     from src.analysis.starfield import star_centers
 

@@ -23,7 +23,7 @@ from ..knowledge.keyspace import (
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
-from .starfield import persistent_stars, star_centers
+from .starfield import persistent_stars, star_centers, star_pan_offset
 from .weather import falling, particles
 from .video_timing import inspect_video
 
@@ -341,7 +341,7 @@ def _requirements(prompt, bindings):
                 wants["weather"] = settings[setting[1]]
     pan = take(r"(?:camera pans?|pan the camera) (?:to (?:the )?)?(left|right)")
     if pan:
-        if wants.get("camera") or not (wants.get("skyline") or wants.get("mountain_range")):
+        if wants.get("camera") or not (wants.get("skyline") or wants.get("mountain_range") or wants.get("starfield")):
             unsupported.append("camera_pan")
         else:
             wants["pan"] = pan[1]
@@ -2505,9 +2505,13 @@ def _video(path, wants):
                 previous_marks = marks
             elif wants.get("starfield") and min(h, w) >= 120:
                 marks = star_centers(native, boxes=[box] if box else pair_boxes, sample_step=step)
-                if frames:
+                if frames and wants.get("pan"):
+                    offset = star_pan_offset(previous_marks, marks)
+                    drift.append(offset)
+                    setting_pairs.append(offset is not None)
+                elif frames:
                     setting_pairs.append(persistent_stars(previous_marks, marks))
-                if not frames or not wants.get("camera"):
+                if not frames or not (wants.get("camera") or wants.get("pan")):
                     previous_marks = marks
             if track:
                 observations.append((point, candidate))
@@ -2518,7 +2522,7 @@ def _video(path, wants):
                     boxes = (first_box, box, *first_pair, *pair_boxes)
                     excluded = first_particles | current_particles if first_particles is not None else None
                     drift.append(_background(frame, first, boxes, measurements, frames, excluded))
-                elif wants.get("pan"):
+                elif wants.get("pan") and not wants.get("starfield"):
                     drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
                                             [box] if box else pair_boxes))
             if wants.get("mountain_range") and min(h, w) >= 120:
@@ -3711,6 +3715,13 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         key = "weatherRequest" if "weather" in wants else "starfieldRequest"
         report[key] = {"setting": wants.get("weather", "space"), "rgb": wants.get("rgb"),
                        "box": bool(wants.get("box")), "direction": wants.get("direction")}
+    if wants.get("starfield") and wants.get("pan"):
+        sky = report["starfieldRequest"]
+        sky["pan"] = wants["pan"]
+        for kind in ("tracks", "paths", "following", "orbit"):
+            if kind in wants:
+                sky.update(group=kind, colors=[list(c) for c in wants[kind]], boxes=wants["pair_boxes"])
+                break
     if "bounce" in wants and wants.get("ball") and "rgb" in wants:
         report["bounceRequest"] = {
             "rgb": wants["rgb"], "count": wants["bounce"], "direction": wants.get("direction"),

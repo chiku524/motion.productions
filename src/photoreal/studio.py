@@ -46,11 +46,15 @@ def prepare(plan):
     layers = spec.scene_layers or []
     if spec.setting and spec.setting not in ("rain", "snow", "space"):
         return False
-    if not layers or spec.creation_mode != "blended" or spec.text_overlay:
+    if spec.creation_mode != "blended" or spec.text_overlay:
         return False
-    if not re.search(r"\b(ball|sphere|circle|cube|box|block|square)\b", plan.prompt, re.I):
+    if not layers:
+        if spec.setting != "space" or spec.camera_motion == "tracking":
+            return False
+    elif not re.search(r"\b(ball|sphere|circle|cube|box|block|square)\b", plan.prompt, re.I):
         return False
-    if spec.camera_motion not in ("static", "tracking"):
+    space_pan = spec.setting == "space" and spec.camera_motion == "pan" and spec.instance.get("directed_pan")
+    if spec.camera_motion not in ("static", "tracking") and not space_pan:
         return False
     if len(layers) == 1 and layers[0]["kind"] == "composed" and re.search(
             r"\b(?:cube|block|box|square)\b", plan.prompt, re.I):
@@ -306,12 +310,12 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin, *,
 
 
 @lru_cache(maxsize=1)
-def _starfield(width, height, seed):
+def _starfield(width, height, seed, pan_x=0.):
     """Convert the shared display palette to radiance before shading."""
     from ..procedural.renderer import _space_background
 
     x, y = np.meshgrid(np.linspace(0, 1, width, dtype=np.float32), np.linspace(0, 1, height, dtype=np.float32))
-    sky = _space_background(x, y, seed, 1., 0., 0., 0.)
+    sky = _space_background(x + pan_x, y, seed, 1., pan_x, 0., 0.)
     level = (sky / 255)**2.2
     # Invert the studio display transform to avoid compressing stars twice.
     return level / (1 - .42*level)
@@ -322,14 +326,21 @@ def render_studio(spec, t, width, height, seed):
     side = 1 if recipe["keySide"] == "right" else -1
     warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
     space = recipe.get("starfield")
-    frame = (_starfield(width, height, seed) if space else
+    pan = spec.instance.get("directed_pan") if space else None
+    pan_x = 0.
+    if pan:
+        from ..procedural.renderer import directed_pan_at
+        pan_x, _ = directed_pan_at(pan, t)
+    frame = (_starfield(width, height, seed, pan_x) if space else
              _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
     objects = []
     shift = 0
     if spec.camera_motion == "tracking":
         shift = .5 - sample_layer_at(spec.scene_layers[0], t)["x"]
-    for layer in sorted(spec.scene_layers, key=lambda item: item.get("z", 1)):
+    for layer in sorted(spec.scene_layers or [], key=lambda item: item.get("z", 1)):
         pose = sample_layer_at(layer, t)
+        if pan:
+            shift = 0 if pan["screen_path"] or layer.get("screen_path") else -pan_x
         x, y = (pose["x"] + shift) * width, pose["y"] * height
         radius = layer["width_radius"] * width if layer.get("width_radius") else min(width, height) * .14
         radius *= pose["scale"]

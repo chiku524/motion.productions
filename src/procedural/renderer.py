@@ -38,6 +38,13 @@ from .motion import get_camera_params, get_motion_func, rhythm_modulation, stead
 from .parser import SceneSpec
 
 
+def directed_pan_at(pan, seconds):
+    """Return the horizontal camera position and speed in frame widths."""
+    duration = max(.001, pan["duration"])
+    travel = .14 if pan["side"] == "right" else -.14
+    return travel * (np.clip(seconds / duration, 0, 1) - .5), travel / duration
+
+
 def _apply_camera_transform(
     xx: "np.ndarray", yy: "np.ndarray", zoom: float, pan_x: float, pan_y: float, rotate: float
 ) -> tuple["np.ndarray", "np.ndarray"]:
@@ -1343,9 +1350,8 @@ def render_frame(
         pan_y += np.sin(t_motion * 17.3) * handheld * 0.02
     directed_pan = instance.get("directed_pan")
     if directed_pan:
-        progress = np.clip(t_abs / max(.001, directed_pan["duration"]), 0, 1)
-        sign = 1 if directed_pan["side"] == "right" else -1
-        zoom, pan_x, pan_y, rotate = 1., sign * .14 * (progress - .5), 0., 0.
+        pan_x, speed = directed_pan_at(directed_pan, t_abs)
+        zoom, pan_y, rotate = 1., 0., 0.
     # Pairing field: motion is pixel color-change, not camera catalog motion.
     if not (creation_mode == "pure_per_frame" and pure_colors):
         xx, yy = _apply_camera_transform(xx, yy, zoom, pan_x, pan_y, rotate)
@@ -1627,7 +1633,7 @@ def render_frame(
             # Camera pan delta for smear (finite difference)
             _z2, px2, py2, _r2 = get_camera_params(camera_motion, t_motion + 0.04)
             if directed_pan:
-                px2 = pan_x + sign * .14 * .04 / max(.001, directed_pan["duration"])
+                px2 = pan_x + speed * .04
                 py2 = pan_y
             depth_map = estimate_depth_map(
                 height, width,

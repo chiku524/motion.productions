@@ -607,9 +607,9 @@ def compile_scene_plan(
                      and not re.search(r"\bmirror\b", motion_prompt, re.I))
             if fixed or len(pans) > 1:
                 plan.warnings.append("Use one camera direction per shot.")
-            elif (spec.setting not in ("city", "mountain") or spec.creation_mode != "blended"
+            elif (spec.setting not in ("city", "mountain", "space") or spec.creation_mode != "blended"
                   or (layers and not supported and not following and not orbit)):
-                plan.warnings.append("City and mountain pans support up to two moves or paths, "
+                plan.warnings.append("City, mountain and space pans support up to two moves or paths, "
                                      "an unsized following pair or a non-mirror orbit.")
             else:
                 pan = pans[0]

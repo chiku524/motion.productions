@@ -21,7 +21,13 @@ The camera uses orthographic projection. View rays intersect analytic spheres an
 
 Try “A glossy yellow ball moves down in space. Diameter 26% of frame width. Light from the right. Fixed camera.” The plan can also resolve a named color and a semantic or interpretation alias for space. A supported studio preview shows `studio.starfield` set to true. For straight vertical moves, the planner uses the output aspect ratio and requested size to keep the silhouette inside the frame. It warns when there is less than 30% of frame height available for travel.
 
-The studio converts the seeded sky to linear radiance once per resolution and seed. Objects occlude the lights. The backdrop stays fixed at infinity and replaces the floor and projected shadows. The material still reflects studio panels. Stars do not illuminate the objects or appear in their reflections. Without a neutral floor, the verifier marks light color and shadow softness unsupported. It can still measure key direction and finish.
+The studio converts the seeded sky to linear radiance and caches the most recent view. Objects occlude the lights. The backdrop replaces the floor and projected shadows. The material still reflects studio panels. Stars do not illuminate the objects or appear in their reflections. Without a neutral floor, the verifier marks light color and shadow softness unsupported. It can still measure key direction and finish.
+
+### Camera pans in space
+
+Try “A red ball orbits a green cube once clockwise in space. Camera pans right.” The studio and procedural renderer share the horizontal pan. The camera moves 14% of frame width over the shot. Each view projects the same seeded lights at the new camera position. World-space actions shift with the sky. Explicit percentage paths stay at their requested screen coordinates. A sky-only pan also works. The studio recomputes the view on the CPU for each camera position.
+
+The [decoded pan check](OUTPUT_VERIFICATION.md#starfield-pans) measures apparent translation. The sky has a single depth and no parallax, and a pan does not rotate the studio lights. A camera pan and a fixed camera in the same brief conflict.
 
 ## Rain and snow
 
