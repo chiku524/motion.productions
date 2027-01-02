@@ -122,7 +122,10 @@ def encode(path, *, delay=0, reverse=False, drift=False, solid=False, missing=Fa
                 upright = (x-grid_shift+24) % 48 < grid_width
                 pitch, phase = (40, 32) if wide_rows else (40, 12) if panel_height == 112 else (28, 2)
                 across = (y+phase) % pitch < grid_width
-                if broken:
+                if broken == "long":
+                    upright &= (y+14) % 56 >= 12
+                    across &= (x-grid_shift+30) % 80 >= 16
+                elif broken:
                     upright &= (y+4) % 32 >= 6
                     across &= (x-grid_shift+16) % 40 >= 8
                 frame[panel & (upright | across)] = (12, 12, 225)
@@ -837,7 +840,7 @@ def test_broad_band_needs_two_aligned_ends_and_a_bridge(vertical):
     ("vertical_panel", "down", 96, 10, False), ("vertical_panel", "down", 48, 6, True),
 ])
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize("broken", [False, True, "long"])
 def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, full_height, box, broken):
     path = encode(tmp_path / "panel.mp4", texture=texture, grid_width=width, grid_shift=shift,
                   box=box, full_height=full_height, broken=broken)
@@ -851,7 +854,7 @@ def test_subject_crosses_grid_panel(tmp_path, texture, direction, shift, width, 
 
 @pytest.mark.parametrize("edit,count", [({"missing_at": 17}, 47), ({"swap_at": 17}, 47), ({"partner": True}, 0)])
 @pytest.mark.parametrize("box", [False, True])
-@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize("broken", [False, True, "long"])
 def test_panel_cannot_substitute_for_subject(tmp_path, edit, count, box, broken):
     path = encode(tmp_path / "panel.mp4", texture="panel", grid_width=10, grid_shift=48, box=box,
                   full_height=True, broken=broken, **edit)
@@ -924,6 +927,21 @@ def test_small_panel_requires_exposed_stripe_ends_and_consistent_widths():
     assert _panel_visibility(frame, *np.nonzero(regular)[::-1]) is not None
     uneven = regular | (crop & (x >= 32) & (x < 38))
     assert _panel_visibility(frame, *np.nonzero(uneven)[::-1]) is None
+
+
+def test_long_panel_breaks_need_repetition_across_bands():
+    from src.analysis.verification import _panel_axis
+
+    y, x = np.indices((144, 256))
+    bands = (y % 48 < 8) & (x >= 48) & (x < 208)
+    one_gap = bands & (abs(x-128) > 7)
+    assert _panel_axis(one_gap, repeated=True) is None
+    repeated = bands & ((x-48+30) % 80 >= 16)
+    assert _panel_axis(repeated, broken=True) is None
+    rows, start, end = _panel_axis(repeated, repeated=True)
+    assert (rows.sum(), start, end) == (24, 48, 208)
+    assert _panel_axis(np.where(y < 48, repeated, one_gap), repeated=True) is None
+    assert _panel_axis(bands & ((x-48+30) % 80 >= 20), repeated=True) is None
 
 
 def test_broken_panel_requires_short_gaps_and_consistent_coverage():

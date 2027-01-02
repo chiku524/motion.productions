@@ -396,7 +396,13 @@ If uninterrupted runs cannot establish an axis, the verifier tries joining runs 
 
 Before this change only four of eight centered panels with eight-pixel stripes yielded a passing track. The new sweep covered 72 two-second H.264 clips with breaks on both axes and 48 centered panels with breaks on just one axis. We used the offsets, dimensions, shapes and directions above, cutting eight pixels every 40 along horizontal lines and six every 32 along vertical lines before transposition. All 120 clips passed and all 120 wrong-shape requests yielded zero detections.
 
-Removing or swapping the subject at frame 17 or adding a second ball failed verification in all 24 edited clips. Fifteen of the 16 one-frame edits left 47 detections. One ball-to-box edit left only 40 despite consistent panel detection, so a failed track does not reliably count the number of altered frames. The eight additional-subject clips yielded zero detections. Long gaps, very sparse dashes and irregular patterns remain outside this test.
+Removing or swapping the subject at frame 17 or adding a second ball failed verification in all 24 edited clips. Fifteen of the 16 one-frame edits left 47 detections. One ball-to-box edit left only 40 despite consistent panel detection, so a failed track does not reliably count the number of altered frames. The eight additional-subject clips yielded zero detections. Very sparse dashes and irregular patterns remain outside this test.
+
+### Repeated longer breaks in grid lines
+
+When both previous fits fail on an axis, the verifier tries joining gaps up to one tenth of that axis, capped at 18 sampled pixels. At least two separate bands must each have a scanline containing two breaks beyond the short-gap limit in the same span. Each outer run needs at least 12 pixels or one tenth of the axis, whichever is smaller. This prevents a box bridging the short tips of perpendicular stripes from establishing a new band. The same coverage, shape and trajectory checks apply. A single large interruption still lacks evidence for this fit.
+
+We cut 16 pixels every 80 horizontally and 12 every 56 vertically on a 160 by 112 panel before transposition. The sweep used 6, 8 and 10 pixel stripes, three offsets, two shapes and two travel directions. Passing tracks rose from 22 to 36 of 36 two-second H.264 clips. All 36 wrong-shape requests yielded zero detections. With ten-pixel stripes, all 24 clips with the subject removed or swapped at frame 17 yielded 47 detections and failed. Adding another ball failed all 12 tracks, although individual frames still produced up to four detections per clip.
 
 ### One-point perspective grids
 

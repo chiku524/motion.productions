@@ -979,9 +979,10 @@ def _parallel_stripes(rows, minimum=.06):
     return 4 <= len(edges) <= 16 and np.all(np.diff(edges)[1::2] >= 4)
 
 
-def _panel_axis(mask, *, broken=False, compact=False):
+def _panel_axis(mask, *, broken=False, compact=False, repeated=False):
     """Find repeated parallel runs with a shared, partially visible span."""
     h, w = mask.shape
+    broken = broken or repeated
     length = max(62, .36*w) if compact else .5*w
     rows = np.flatnonzero(mask.sum(axis=1) >= (.78 if broken else 1)*length)
     if not len(rows):
@@ -992,16 +993,34 @@ def _panel_axis(mask, *, broken=False, compact=False):
     if broken:
         # Join adjacent runs only within a scanline. Keep the original
         # mask for the coverage test and the subsequent silhouette fit.
-        joins = (indices[1:] == indices[:-1]) & (starts[1:]-ends[:-1] <= min(10, w//16))
+        gaps = starts[1:] - ends[:-1]
+        limit = min(10, w//16)
+        joins = (indices[1:] == indices[:-1]) & (gaps <= (min(18, w//10) if repeated else limit))
         if not joins.any():
             return None
         first = np.r_[True, ~joins]
+        if repeated:
+            # Require a second long break in the same joined run. Keep
+            # isolated gaps and separate objects from establishing a panel.
+            counts = np.add.reduceat(np.r_[joins & (gaps > limit), False], np.flatnonzero(first))
+            # A box between two perpendicular stripes can connect their
+            # short tips. Require substantial outer runs on both sides.
+            lengths = ends - starts
+            tips = np.minimum(lengths[first], lengths[np.r_[~joins, True]])
         indices, starts, ends = indices[first], starts[first], ends[np.r_[~joins, True]]
     long_runs = ends-starts >= length
+    if repeated:
+        long_runs &= tips >= min(12, w//10)
     bands = np.zeros(h, dtype=bool)
     bands[rows[indices[long_runs]]] = True
     if not _parallel_stripes(bands, .04 if compact else .06):
         return None
+    if repeated:
+        evidence = np.zeros(h, dtype=bool)
+        evidence[rows[indices[long_runs & (counts >= 2)]]] = True
+        boundaries = np.flatnonzero(np.diff(np.r_[False, bands, False]))
+        if sum(evidence[a:b].any() for a, b in boundaries.reshape(-1, 2)) < 2:
+            return None
     start, end = int(np.median(starts[long_runs])), int(np.median(ends[long_runs]))
     support = mask[bands, start:end].mean(axis=1)
     if broken:
@@ -1022,8 +1041,13 @@ def _panel_visibility(frame, x, y):
     """Exclude only the observed panel span, preserving subjects beyond its ends."""
     mask = np.zeros(frame.shape[:2], dtype=bool)
     mask[y, x] = True
-    horizontal = _panel_axis(mask) or _panel_axis(mask, broken=True)
-    vertical = horizontal and (_panel_axis(mask.T) or _panel_axis(mask.T, broken=True))
+
+    def axis(pixels):
+        return (_panel_axis(pixels) or _panel_axis(pixels, broken=True)
+                or _panel_axis(pixels, repeated=True))
+
+    horizontal = axis(mask)
+    vertical = horizontal and axis(mask.T)
     compact = vertical is None
     if compact:
         # A short crop can leave only two narrow stripes on the other axis.
