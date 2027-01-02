@@ -603,6 +603,12 @@ def _requirements(prompt, bindings):
         if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
             wants.pop("pan")
             unsupported.append("camera_pan")
+    if wants.get("starfield"):
+        # There is no neutral floor for measuring cast or penumbra.
+        for control in ("light_cast", "shadow_softness"):
+            if control in wants:
+                wants.pop(control)
+                unsupported.append(control)
     return wants, unsupported
 
 
@@ -2323,12 +2329,6 @@ def _video(path, wants):
             native = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
             if wants.get("skyline") and min(h, w) >= 120:
                 setting_pairs.append(lit_skyline(native))
-            elif wants.get("starfield") and min(h, w) >= 120:
-                marks = star_centers(native)
-                if frames:
-                    setting_pairs.append(persistent_stars(previous_marks, marks))
-                if not frames or not wants.get("camera"):
-                    previous_marks = marks
             frame = native[::step, ::step].astype(np.int16)
             if "color_edit" in wants or "color_sequence" in wants:
                 # Keep scalar evidence until we know the exact presentation rate.
@@ -2387,7 +2387,7 @@ def _video(path, wants):
             if "box_width" in measurements and box:
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
-                spans = _ball_spans(frame, hue, box) if "bounce" in wants else box[2:]
+                spans = _ball_spans(frame, hue, box) if "bounce" in wants or wants.get("starfield") else box[2:]
                 measurements["diameter"].append([size/frame.shape[1] for size in spans])
             if "shadow_softness" in measurements and track:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
@@ -2503,6 +2503,12 @@ def _video(path, wants):
                 if previous_marks is not None:
                     setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
                 previous_marks = marks
+            elif wants.get("starfield") and min(h, w) >= 120:
+                marks = star_centers(native, boxes=[box] if box else pair_boxes, sample_step=step)
+                if frames:
+                    setting_pairs.append(persistent_stars(previous_marks, marks))
+                if not frames or not wants.get("camera"):
+                    previous_marks = marks
             if track:
                 observations.append((point, candidate))
             if previous is None:
@@ -3701,9 +3707,10 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     # lighting check alone doesn't say which light or subject was tested.
     controls = {k: wants[k] for k in ("finish", "finish_1", "finish_2", "light_side", "light_cast", "shadow_softness")
                 if k in wants}
-    if "weather" in wants:
-        report["weatherRequest"] = {"setting": wants["weather"], "rgb": wants.get("rgb"),
-                                    "box": bool(wants.get("box")), "direction": wants.get("direction")}
+    if "weather" in wants or wants.get("starfield"):
+        key = "weatherRequest" if "weather" in wants else "starfieldRequest"
+        report[key] = {"setting": wants.get("weather", "space"), "rgb": wants.get("rgb"),
+                       "box": bool(wants.get("box")), "direction": wants.get("direction")}
     if "bounce" in wants and wants.get("ball") and "rgb" in wants:
         report["bounceRequest"] = {
             "rgb": wants["rgb"], "count": wants["bounce"], "direction": wants.get("direction"),

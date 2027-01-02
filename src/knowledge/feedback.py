@@ -454,12 +454,18 @@ def _targets(prompt, plan, report):
     for i, bins in enumerate(wants.get("sound_cells", [])):
         if not routing and f"sound_phase_{i+1}" in failed:
             yield "sound", str(_sound_ordinal(bins))
+    complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
+                      "collision", "crossing", "orbit"}
+    simple = not complex_motion.intersection(wants)
+    space_subject = wants.get("starfield") and simple and "rgb" in wants and (wants.get("ball") or wants.get("box"))
     for key, setting in (("starfield", "space"), ("skyline", "city"), ("mountain_range", "mountain")):
         if not wants.get(key):
             continue
         pan = wants.get("pan")
         if key in failed:
             yield "semantic", json.dumps(["setting", setting])
+        if key == "starfield" and space_subject:
+            continue  # Keep the foreground and starfield in one probe below.
         if pan and any(k in wants for k in ("paths", "tracks", "following", "orbit")):
             continue  # Both subjects and the camera share one group probe.
         if key in failed or (pan and failed & {"camera_pan", "direction", "waypoints", "ball_hue_shape", "box_hue_shape"}):
@@ -484,27 +490,25 @@ def _targets(prompt, plan, report):
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
     size = "box_width" if wants.get("box") else "diameter"
     shape = "box_hue_shape" if wants.get("box") else "ball_hue_shape"
-    # A foreground color can change particle contrast. Retry the setting
-    # and its single subject together at the measured delivery rate.
-    complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
-                      "collision", "crossing", "orbit"}
-    weather_scene = weather and not complex_motion.intersection(wants)
-    contextual = {size, "direction"}
+    # A bright subject can obscure particles or stars. Keep the setting,
+    # foreground and measured rate together for these shots.
+    single_setting = (weather or space_subject) and simple
+    contextual = {size, "direction", "fixed_background"}
     if studio:
-        contextual.update(surface, {"fixed_background"})
+        contextual.update(surface)
     paired_moves = "tracks" in wants and "beats" not in wants
-    if (weather and fps and not paired_moves and "bounce" not in wants
-            and (weather_miss or shape in failed or (weather_scene and failed & contextual))):
-        fields = {"weather": weather, "colors": []}
+    if ((weather or space_subject) and fps and not paired_moves and "bounce" not in wants
+            and (weather_miss or "starfield" in failed or shape in failed or (single_setting and failed & contextual))):
+        fields = {"starfield": True} if space_subject else {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
             fields["colors"] = [_probe_color(wants["rgb"])]
             if wants.get("box"):
                 fields["box"] = True
-            if weather_scene and "direction" in wants:
+            if single_setting and "direction" in wants:
                 fields["travel"] = wants["direction"]
-            if weather_scene and studio:
+            if single_setting and studio:
                 fields.update(surface, studio=True)
-            if weather_scene and size in wants:
+            if single_setting and size in wants:
                 fields[size] = round(wants[size], 6)
         if fps != 24:
             fields["fps"] = fps
@@ -557,7 +561,7 @@ def _targets(prompt, plan, report):
                 if studio:
                     fields.update(surface, studio=True)
                 yield "balanced", json.dumps(fields, sort_keys=True)
-    elif (sized or moving_surface) and not weather_scene:
+    elif (sized or moving_surface) and not single_setting:
         fields = {"colors": [_probe_color(wants["rgb"])]}
         if sized:
             fields[size] = round(wants[size], 6)
@@ -568,7 +572,7 @@ def _targets(prompt, plan, report):
         if "direction" in wants:
             fields["travel"] = wants["direction"]
         yield "balanced", json.dumps(fields, sort_keys=True)
-    elif studio and not weather_scene and failed.intersection(surface) and "rgb" in wants:
+    elif studio and not single_setting and failed.intersection(surface) and "rgb" in wants:
         if wants.get("box"):
             surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
@@ -578,7 +582,7 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
-    elif weather_scene or single_path or ((sized or moving_surface) and "direction" in wants):
+    elif single_setting or single_path or ((sized or moving_surface) and "direction" in wants):
         pass  # The combined probe already includes travel.
     elif ("direction" in wants and "pan" not in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
@@ -855,7 +859,8 @@ def _probe_prompt(fields):
     measure = "box_width" if fields.get("box") else "diameter"
     if "weather" in fields and not fields["colors"]:
         return fields["weather"] + "."
-    if (("weather" in fields and "group" not in fields) or "count" in fields
+    space_subject = bool(fields.get("starfield") and fields.get("colors"))
+    if (space_subject or ("weather" in fields and "group" not in fields) or "count" in fields
             or measure in fields or _SURFACE_CHECKS.intersection(fields)):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
@@ -884,7 +889,9 @@ def _probe_prompt(fields):
         label = "Width" if fields.get("box") else "Diameter"
         size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
         setting = f" in the {fields['weather']}" if "weather" in fields else ""
-        camera = " Fixed camera." if not setting or fields.get("studio") else ""
+        if space_subject:
+            setting = " in space"
+        camera = " Fixed camera." if not setting or fields.get("studio") or space_subject else ""
         return f"A {finish}{fields['colors'][0]} {shape}{move}{setting}.{size}{light}{camera}"
     if fields.get("starfield"):
         return "Space. Fixed camera."
@@ -1034,6 +1041,10 @@ def _probe_hit(fields, result):
     if result.get("status") != "pass":
         return False
     checks = result.get("checks", {})
+    if "starfieldRequest" in result:
+        subject = result["starfieldRequest"].get("rgb") is not None
+        if not fields.get("starfield") or subject != bool(fields.get("colors")):
+            return False
     if "colorSequence" in fields:
         required = ("video_frames", "audio_duration", "silence", "color_sequence",
                     "color_sequence_timing", "field_uniformity")
@@ -1133,22 +1144,26 @@ def _probe_hit(fields, result):
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        fps = fields.get("fps", 24) if "weather" in fields or fields.get("group") == "tracks" else 24
+        fps = fields.get("fps", 24) if "weather" in fields or "starfield" in fields or fields.get("group") == "tracks" else 24
         if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
             return False
     measure = "box_width" if fields.get("box") else "diameter"
-    if "weather" in fields and "group" not in fields:
-        request = result.get("weatherRequest") or {}
+    space_subject = bool(fields.get("starfield") and fields.get("colors"))
+    if space_subject or ("weather" in fields and "group" not in fields):
+        request = result.get("starfieldRequest" if space_subject else "weatherRequest") or {}
         colors = [_probe_color(request["rgb"])] if request.get("rgb") is not None else []
         fps = fields.get("fps", 24)
         if (result.get("fps") != fps or result.get("frames") != 2*fps
-                or request.get("setting") != fields["weather"] or colors != fields["colors"]
+                or request.get("setting") != fields.get("weather", "space") or colors != fields["colors"]
                 or request.get("box") != bool(fields.get("box"))
                 or request.get("direction") != fields.get("travel")):
             return False
-        required = {"falling_" + fields["weather"], "video_frames", "audio_duration"}
+        setting = "starfield" if space_subject else "falling_" + fields["weather"]
+        required = {setting, "video_frames", "audio_duration"}
+        if space_subject:
+            required.add("fixed_background")
         if fields.get("studio"):
             if (result.get("appearanceRequest") or {}).get("controls", {}) != controls:
                 return False

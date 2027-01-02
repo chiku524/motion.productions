@@ -17,6 +17,12 @@ The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface 
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
+## Starfield
+
+Try “A glossy yellow ball moves down in space. Diameter 26% of frame width. Light from the right. Fixed camera.” The plan can also resolve a named color and a semantic or interpretation alias for space. A supported studio preview shows `studio.starfield` set to true. For straight vertical moves, the planner uses the output aspect ratio and requested size to keep the silhouette inside the frame. It warns when there is less than 30% of frame height available for travel.
+
+The studio converts the seeded sky to linear radiance once per resolution and seed. Objects occlude the lights. The backdrop stays fixed at infinity and replaces the floor and projected shadows. The material still reflects studio panels. Stars do not illuminate the objects or appear in their reflections. Without a neutral floor, the verifier marks light color and shadow softness unsupported. It can still measure key direction and finish.
+
 ## Rain and snow
 
 > A glossy red cube moves right in the snow. Warm light from the right. Fixed camera.

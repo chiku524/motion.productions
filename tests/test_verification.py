@@ -2009,6 +2009,21 @@ def _verify_landscape(tmp_path, frames, prompt):
     return verify_output(path, prompt, 2)
 
 
+def test_starfield_excludes_tracked_foreground_and_requires_visible_sky():
+    from src.analysis.starfield import star_centers
+
+    frame = np.full((144, 256, 3), 8, np.uint8)
+    for y in range(12, 144, 24):
+        for x in range(12, 256, 32):
+            frame[y-1:y+2, x-1:x+2] = 65
+            frame[y, x] = 140 if x < 128 else 200
+    frame[36:108, 92:164] = 210
+    assert star_centers(frame) is None
+    marks = star_centers(frame, boxes=[(46, 18, 36, 36)], sample_step=2)
+    assert marks is not None and not marks[36:108, 92:164].any()
+    assert star_centers(frame, boxes=[(0, 0, 130, 144)]) is None
+
+
 @pytest.mark.parametrize("prompt", ["Outer space.", "A starfield.", "Space."])
 def test_starfield_has_no_spurious_foreground_and_replays_seed(prompt):
     from src.creation.plan import compile_scene_plan

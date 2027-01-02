@@ -44,7 +44,7 @@ def prepare(plan):
     """Choose this backend only when all foreground geometry is representable."""
     spec = plan.spec
     layers = spec.scene_layers or []
-    if spec.setting and spec.setting not in ("rain", "snow"):
+    if spec.setting and spec.setting not in ("rain", "snow", "space"):
         return False
     if not layers or spec.creation_mode != "blended" or spec.text_overlay:
         return False
@@ -81,7 +81,9 @@ def prepare(plan):
         "warmth": (1 if temperature[1].lower() == "warm" else -1) if temperature else 0,
         "lightSize": .15 if softness and softness[1].lower() == "hard" else .54,
     }
-    if spec.setting:
+    if spec.setting == "space":
+        recipe["starfield"] = True
+    elif spec.setting:
         recipe["weather"] = spec.setting
     spec.instance["studio"] = recipe
     recipe["surfaces"] = {}
@@ -303,11 +305,25 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin, *,
     return result * (1 + rough * .025 * grain[..., None])
 
 
+@lru_cache(maxsize=1)
+def _starfield(width, height, seed):
+    """Convert the shared display palette to radiance before shading."""
+    from ..procedural.renderer import _space_background
+
+    x, y = np.meshgrid(np.linspace(0, 1, width, dtype=np.float32), np.linspace(0, 1, height, dtype=np.float32))
+    sky = _space_background(x, y, seed, 1., 0., 0., 0.)
+    level = (sky / 255)**2.2
+    # Invert the studio display transform to avoid compressing stars twice.
+    return level / (1 - .42*level)
+
+
 def render_studio(spec, t, width, height, seed):
     recipe = spec.instance["studio"]
     side = 1 if recipe["keySide"] == "right" else -1
     warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
-    frame = _floor(width, height, side, warmth, recipe["lighting"], seed).copy()
+    space = recipe.get("starfield")
+    frame = (_starfield(width, height, seed) if space else
+             _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
     objects = []
     shift = 0
     if spec.camera_motion == "tracking":
@@ -321,7 +337,8 @@ def render_studio(spec, t, width, height, seed):
         color = np.maximum(.012, color ** 2.2)
         lift = max(0., layer.get("bounce_floor", .76) * height - y) if layer.get("bounce") else 0.
         objects.append((layer, x, y, radius, color, pose["opacity"]))
-        _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
+        if not space:
+            _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
     if recipe.get("weather"):
         # The weather plane lies behind the actors. Their silhouettes
         # occlude it without disturbing surface highlights.

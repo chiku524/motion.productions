@@ -41,7 +41,9 @@ An offline check scored a rain clip against the snow alias Winter Veil. The lowe
 
 ## Starfield probes
 
-A failed starfield check schedules two independent tests within the existing desktop budgets. The interpret worker checks that the literal space setting resolves. The balanced worker renders “Space. Fixed camera.” and requires both persistent stars and a stable background in the decoded clip. Only the primitive setting and probe type enter these queues. A later production delivery still needs to demonstrate the original composition with its foreground subjects.
+A failed starfield check asks the interpret worker to resolve the literal space setting. The balanced worker tests persistent stars and a stable background in a decoded fixed-camera clip. For a single colored ball or cube, stationary or traveling in one direction, the retry keeps the resolved foreground color, shape, optional size, direction, studio appearance controls and frame rate. The verifier records the requested setting, RGB, shape and direction in `starfieldRequest`. The worker checks that identity alongside the decoded measurements. More complex movement can still produce a separate “Space. Fixed camera.” probe.
+
+In the [studio sweep](OUTPUT_VERIFICATION.md), all 48 simulated misses passed the joint retry. Changing one of travel, shape, color, fps, finish or key side rejected all 288 mismatched comparisons. A retry is diagnostic. Only a later delivery can confirm recovery on the original brief.
 
 ## Skyline probes
 

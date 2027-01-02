@@ -225,11 +225,12 @@ def _fit_horizontal_follow(layers, action, duration, margin):
             frame["x"] = 1 - x if action["direction"] == "left" else x
 
 
-def _fit_bounce_diameter(layer, diameter, output):
-    """Fit the entire arc without shrinking the ball or clipping the rebound."""
+def _fit_vertical_motion(layer, fraction, output):
+    """Leave headroom for a sized subject without changing contact or move times."""
     keys = layer["keyframes"]
     aspect = float(output.get("width") or 1280) / max(1, float(output.get("height") or 720))
-    margin = diameter * aspect / 2 + .015
+    # Include the pitched cube's slightly taller silhouette.
+    margin = fraction * aspect * (1.02 if layer["kind"] == "rect" else 1.) / 2 + .015
     top = min(k["y"] for k in keys)
     floor = max(k["y"] for k in keys)
     # Leave room for the final, lowest rebound to remain measurable.
@@ -238,7 +239,8 @@ def _fit_bounce_diameter(layer, diameter, output):
     low, high = max(top, margin), min(floor, 1-margin)
     for key in keys:
         key["y"] = low + (high-low)*(key["y"]-top)/(floor-top)
-    layer["bounce_floor"] = high
+    if layer.get("bounce"):
+        layer["bounce_floor"] = high
     return True
 
 
@@ -568,8 +570,9 @@ def compile_scene_plan(
                     layer["kind"] = "rect"
                     if spec.render_engine not in ("photoreal", "realistic"):
                         layer["width_radius"] = .075
-            if spec.setting in ("rain", "snow") and (bounce or spec.render_engine in ("photoreal", "realistic")):
-                # The renderer supplies precipitation directly. Only remove scenery
+            if ((spec.setting in ("rain", "snow", "space") and spec.render_engine in ("photoreal", "realistic"))
+                    or (spec.setting in ("rain", "snow") and bounce)):
+                # The renderer supplies this backdrop directly. Only remove scenery
                 # added by the setting generator, never a requested actor.
                 props = {e["id"] for e in instruction.entities or [] if e.get("is_prop")} - prompt_ids
                 actors = [layer for layer in spec.scene_layers or [] if layer["id"] not in props]
@@ -661,9 +664,10 @@ def compile_scene_plan(
             elif not mixed and (len(layers) != 1 or layers[0]["kind"] != shape
                                 or (shape == "rect" and layers[0].get("bounce"))):
                 plan.warnings.append(f"A fixed {measure} requires a single {label} with supported motion.")
-            elif (not mixed and layers[0].get("bounce")
-                  and not _fit_bounce_diameter(layers[0], dimensions["diameter"], output)):
-                plan.warnings.append("Reduce the diameter to leave 30% of frame height for the bounce.")
+            elif (not mixed and (layers[0].get("bounce") or (
+                    len(actions) == 1 and actions[0]["verb"] == "move" and actions[0]["direction"] in ("up", "down")))
+                  and not _fit_vertical_motion(layers[0], dimensions[measure], output)):
+                plan.warnings.append(f"Reduce the {measure} to leave 30% of frame height for vertical motion.")
             else:
                 if mixed and not vertical and actions[0]["verb"].startswith("follow"):
                     margin = max(.14, max(dimensions.values())/2 + .02)

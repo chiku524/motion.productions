@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def star_centers(frame):
+def star_centers(frame, *, boxes=(), sample_step=1):
     """Return a bounded mask of compact peaks or None for insufficient spatial evidence."""
     h, w = frame.shape[:2]
     step = max(1, (max(w, h) + 639) // 640)
@@ -10,10 +10,19 @@ def star_centers(frame):
     rows, cols = h // step, w // step
     luma = frame[:rows*step, :cols*step].mean(axis=2, dtype=np.float32)
     luma = luma.reshape(rows, step, cols, step).max(axis=(1, 3))
-    if np.mean(luma < 65) < .8:
+    # Actor bounds come from the coarser tracking grid. Exclude every
+    # pooled cell intersecting a measured foreground silhouette.
+    sky = np.ones_like(luma, dtype=bool)
+    for left, top, width, height in boxes:
+        x0, y0 = left*sample_step//step, top*sample_step//step
+        x1 = ((left+width)*sample_step+step-1)//step
+        y1 = ((top+height)*sample_step+step-1)//step
+        sky[max(0, y0):y1, max(0, x0):x1] = False
+    area = sky.sum()
+    if area < .5*luma.size or np.count_nonzero(sky & (luma < 65)) < .8*area:
         return None
-    y, x = np.nonzero(luma > 85)
-    if len(x) < 16 or len(x) > .08 * luma.size:
+    y, x = np.nonzero(sky & (luma > 85))
+    if len(x) < 16 or len(x) > .08 * area:
         return None
     core = (x >= 4) & (x < cols-4) & (y >= 4) & (y < rows-4)
     y, x = y[core], x[core]

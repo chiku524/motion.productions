@@ -621,6 +621,34 @@ def test_paired_motion_cannot_supply_precipitation(config, tmp_path):
     assert wrong["checks"]["falling_rain"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("shape,finish,travel,fps", [
+    ("cube", "matte", "right", 24), ("ball", "glossy", "down", 12), ("ball", "matte", "up", 60),
+])
+def test_studio_starfield_with_bright_registry_subject(config, tmp_path, shape, finish, travel, fps):
+    config["output"].update(width=256, height=144, fps=fps)
+    config["registry_mappings"] = [
+        dict(domain="color", key="ember", name="Private Ember", r=255, g=185, b=20),
+        dict(domain="interpretation" if shape == "cube" else "semantic", key="private",
+             target="setting", name="Private Vale", value="space")]
+    label = "Diameter" if shape == "ball" else "Width"
+    prompt = (f"A {finish} Private Ember {shape} moves {travel} in the Private Vale. "
+              f"Light from the right. Fixed camera. {label} 26% of frame width.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.preview()["studio"]["starfield"]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "space.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["starfield"]["status"] == "pass"
+    if shape == "cube":
+        unmeasurable = verify_output(path, prompt.replace("Light", "Warm soft light"), 2, bindings=plan.bindings)
+        for control in ("light_cast", "shadow_softness"):
+            assert unmeasurable["checks"][control]["status"] == "unsupported"
+    wrong = verify_output(path, prompt.replace("Private Vale", "rain"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_rain"]["status"] == "fail"
+
+
 def test_fallback_is_explicit_and_not_used_for_discovery(config):
     cube = compile_scene_plan("A red cube in the snow.", 2, config=config, seed=42)
     assert cube.preview()["studio"]["weather"] == "snow"
