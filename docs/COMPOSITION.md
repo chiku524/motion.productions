@@ -137,13 +137,13 @@ The frequency interval compatible with each tone's band and zero-crossing rate m
 
 > Mono mix: sound named Low Reed, plus sound named High Bell.
 
-For this example map Low Reed to `s2.06-5-0-1-2` and High Bell to `s2.08-5-0-2-2`. Both share band 5 and crossing bin 2. Band 6 with crossing bin 3 also works. For a pair, choose two clean tones with attack bins 1 or 2 and amplitude bins from 1 through 8, one or two bins apart. The quieter tone uses the lower half of the shared frequency interval and the louder one uses the upper half, regardless of prompt order. Both retain equal mix gain. The [decoded peak check](OUTPUT_VERIFICATION.md#shared-tone-interval) requires evidence for two carriers.
+For this example map Low Reed to `s2.06-5-0-1-2` and High Bell to `s2.08-5-0-2-2`. Both share band 5 and crossing bin 2. Band 6 with crossing bin 3 also works. For a pair, choose two clean tones with attack bins 1 or 2 and amplitude bins from 1 through 8, one to three bins apart. The quieter tone uses the lower half of the shared frequency interval and the louder one uses the upper half, regardless of prompt order. Both retain equal mix gain. The [decoded peak check](OUTPUT_VERIFICATION.md#shared-tone-interval) requires evidence for two carriers.
 
 ### Three tones in one interval
 
 > Mono mix: sound named Glass Bell, plus sound named Copper Chime, plus sound named Blue Pipe.
 
-For this example use `s2.08-5-0-2-2`, `s2.07-5-0-1-2` and `s2.06-5-0-1-2` in that order. The three cells share band 5 and crossing bin 2. Band 6 with crossing bin 3 also supports trios. Choose three consecutive amplitude bins within 1–8 and attack bins 1 or 2. Each tone occupies one third of the interval, from quietest at the bottom to loudest at the top. Reordering the names leaves the pitches unchanged. The [decoded check](OUTPUT_VERIFICATION.md#three-carriers-in-one-interval) requires a separate peak in every third.
+For this example use `s2.08-5-0-2-2`, `s2.07-5-0-1-2` and `s2.06-5-0-1-2` in that order. The three cells share band 5 and crossing bin 2. Band 6 with crossing bin 3 also supports trios. Choose three distinct amplitude bins within 1–8 spanning at most three steps, such as 5, 7 and 8. Use attack bins 1 or 2. Each tone occupies one third of the interval, from quietest at the bottom to loudest at the top. Reordering the names leaves the pitches unchanged. The [decoded check](OUTPUT_VERIFICATION.md#three-carriers-in-one-interval) requires a separate peak in every third.
 
 ### Combining shared intervals
 
@@ -151,7 +151,7 @@ For this example use `s2.08-5-0-2-2`, `s2.07-5-0-1-2` and `s2.06-5-0-1-2` in tha
 
 Map these example aliases in order to `s2.08-5-0-2-2`, `s2.07-6-0-1-3`, `s2.06-5-0-1-2`, `s2.06-6-0-2-3`, `s2.08-4-0-1-1` and `s2.07-3-0-1-1`. Glass Bell shares band 5 with Blue Pipe. High Whistle shares band 6 with Wind Song. Either pair can also play alongside single tones. Each tone gets the same gain regardless of its position in the prompt.
 
-When any tones share an interval, use clean tones throughout and keep the highest and lowest amplitude bins within two steps of each other. This limits masking by louder layers. A pair and a trio or two trios can play together within the six-layer limit. Four tones in the same interval or two with the same amplitude bin in a shared interval leave the entire mix unbound.
+When any tones share an interval, use clean tones throughout and keep the highest and lowest amplitude bins within three steps of each other. For example, a band 5 pair can use `s2.08-5-0-1-2` and `s2.05-5-0-2-2`. The renderer requests 192 kbps mono AAC when the spread reaches three steps or the mix contains four or more tones. This helps keep [quieter tones measurable](OUTPUT_VERIFICATION.md#quiet-tones-in-shared-intervals). A pair and a trio or two trios can play together within the six-layer limit. Four tones in the same interval or two with the same amplitude bin in a shared interval leave the entire mix unbound.
 
 ## A tone and a broadband sound in mono
 

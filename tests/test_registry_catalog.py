@@ -685,7 +685,7 @@ def test_shared_tone_pair_requires_distinct_decoded_peaks(config, tmp_path, band
     assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
 
 
-@pytest.mark.parametrize("key", ["s2.06-5-0-2-2", "s2.08-5-0-3-2", "s2.09-5-0-1-2", "s2.03-5-0-1-2"])
+@pytest.mark.parametrize("key", ["s2.06-5-0-2-2", "s2.08-5-0-3-2", "s2.09-5-0-1-2", "s2.02-5-0-1-2"])
 def test_shared_tone_pair_limits(config, key):
     config.pop("api_base")
     first = "s2.08-5-0-1-2" if key.startswith("s2.09") else "s2.06-5-0-1-2"
@@ -693,6 +693,40 @@ def test_shared_tone_pair_limits(config, key):
     shot = plan.compile_scene_plan(MONO, 2, config=config, seed=8)
     assert not any(b["domain"] == "sound" for b in shot.bindings)
     assert any("Mono mix" in warning for warning in shot.warnings)
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("keys,fps", [
+    (["08-5-0-1-2", "05-5-0-2-2"], 20),
+    (["08-6-0-1-3", "05-6-0-2-3", "07-6-0-1-3"], 60),
+    (["04-5-0-1-2", "01-5-0-2-2", "03-5-0-1-2"], 12),
+])
+def test_shared_interval_quiet_layer_stays_measurable(config, tmp_path, keys, fps):
+    from copy import deepcopy
+    from src.analysis.verification import verify_output
+    from src.knowledge.keyspace import sound_v2_cell_summary
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    prompt, aliases = (MONO, TONES) if len(keys) == 2 else (TRIO, TRIO_TONES)
+    config["registry_mappings"] = [dict(t, key="s2." + key) for t, key in zip(aliases, keys)]
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "quiet.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+
+    # Keep the same pitch partition but ask for a louder second layer.
+    changed = deepcopy(shot.bindings)
+    quiet = next(b for b in changed if b["text"].lower() == aliases[1]["name"].lower())
+    amp = int(keys[1][:2]) + 1
+    quiet["recipe"] = sound_v2_cell_summary(f"s2.{amp:02}" + keys[1][2:])
+    checks = verify_output(path, prompt, 2, bindings=changed)["checks"]
+    assert checks["sound_layer_2"]["status"] == checks["sound_mix"]["status"] == "fail"
+    assert checks["sound_tone_isolation"]["status"] == "pass"
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
@@ -769,7 +803,7 @@ def test_interleaved_tone_groups_require_each_peak(config, tmp_path, count, fps,
         assert [j for j in range(count) if checks[f"sound_layer_{j+1}"]["status"] != "pass"] == [i]
 
 
-@pytest.mark.parametrize("third", ["08-5-0-2-2", "07-5-0-3-2", "05-3-0-1-1", "08-6-3-1-3"])
+@pytest.mark.parametrize("third", ["08-5-0-2-2", "07-5-0-3-2", "04-3-0-1-1", "08-6-3-1-3"])
 def test_shared_tone_groups_reject_ambiguous_overlap(config, third):
     from src.analysis.verification import _requirements
     from src.knowledge.keyspace import sound_v2_cell_summary

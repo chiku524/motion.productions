@@ -223,9 +223,12 @@ def mix_audio_to_video(
     broadband = (registry_bed or (not audio_path and sound_pairing == "mono_mix")) and any(
         isinstance(s, dict) and (s.get("bins") or {}).get("flat") for s in pure_sounds or []
     )
-    # With four or more tones the default mono rate can add competing
-    # peaks in the quieter octaves, especially on long video frames.
-    dense_mix = not audio_path and sound_pairing == "mono_mix" and len(pure_sounds or []) >= 4
+    # AAC can add competing peaks around quieter tones in dense mixes
+    # or when the loudest and quietest tones are far apart.
+    dense_mix = False
+    if not audio_path and sound_pairing == "mono_mix":
+        amps = [(s.get("bins") or {}).get("amp", 0) for s in pure_sounds or [] if isinstance(s, dict)]
+        dense_mix = len(amps) >= 4 or (len(amps) >= 2 and max(amps) - min(amps) >= 3)
     if broadband or dense_mix or (fps > 30 and (sound_pairing == "isolated" or registry_bed)):
         aac_options = ["-b:a", "320k" if audio.channels == 2 else "192k"]
         # With rapid channel changes the fast AAC quantizer preserves

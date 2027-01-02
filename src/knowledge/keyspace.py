@@ -106,7 +106,7 @@ def shared_tone_groups(cells):
     groups = [indices for indices in regions.values() if len(indices) > 1]
     if groups:
         amps = [cell["amp"] for cell in cells]
-        if (max(amps) - min(amps) > 2 or any(cell["flat"] for cell in cells)
+        if (max(amps) - min(amps) > 3 or any(cell["flat"] for cell in cells)
                 or any(not _shared_tones([cells[i] for i in group]) for group in groups)):
             return None
     return groups

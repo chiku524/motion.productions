@@ -1108,7 +1108,15 @@ For [three clean tones](COMPOSITION.md#three-tones-in-one-interval) in band 5 wi
 
 All 108 two-second 160×96 H.264/AAC renders passed across a trio in each band and two interleaved trios, forward and reversed prompts, amplitude ranges 1–3, 3–5 and 6–8, and 12, 20, 21, 24, 30 and 60 fps. A further 48 clips passed across all eight assignments of attack bins 1 and 2 for a single trio in either band at amplitude bins 6–8 and 12, 21 and 60 fps.
 
-Removing one partition at a time from decoded three-, five- and six-layer mixes and re-encoding to AAC produced 14 failures. Each edit failed isolation, joint matching and just the missing individual layer. Replacing a trio with two tones near the internal boundaries preserved band coverage and failed isolation and joint matching. These results cover steady carriers within a two-bin amplitude spread. They do not establish separation of more widely differing levels or independent noise sources.
+Removing one partition at a time from decoded three-, five- and six-layer mixes and re-encoding to AAC produced 14 failures. Each edit failed isolation, joint matching and just the missing individual layer. Replacing a trio with two tones near the internal boundaries preserved band coverage and failed isolation and joint matching. These tests used steady carriers within a two-bin amplitude spread.
+
+#### Quiet tones in shared intervals
+
+With a three-step amplitude spread the original encoder passed 118 of 120 local renders. A 20 fps band 5 pair with amplitude bins 5 and 8 failed isolation in both prompt orders. In one run just 13 of 20 frames passed in the weakest window. A competing peak at 2140 Hz reached about 18% of the quieter 2000 Hz peak's power. The renderer now requests 192 kbps mono AAC for mixes with an amplitude spread of at least three bins. The verifier keeps the same peak, competition and layer thresholds.
+
+All 120 two-second 160×96 H.264/AAC clips passed on retest. The sweep used pairs and trios in bands 5 and 6 and two interleaved trios, both prompt orders, amplitude ranges 1–4 and 5–8, and 12, 20, 21, 24, 30 and 60 fps. Trios used the lower interior amplitude bin in one order and the upper interior bin in the other.
+
+At 12, 20 and 60 fps all 60 requests for a louder quiet layer failed that layer and the overall verification. In 36 separate AAC edits we removed a quiet partition from the delivered audio. All failed isolation and joint matching. Only the removed layer failed its individual check. These measurements cover steady clean tones. Shared intervals spanning four or more amplitude steps and multiple independent noise sources remain unsupported.
 
 We rendered all 22 subsets of four to six tones from the six-tone example at 12, 21, 24, 30, 48 and 60 fps. All 132 two-second H.264/AAC clips at 160×96 passed. Changing the requested amplitude of the last tone to bin 2 failed that layer and the joint check in all 132 clips. Low-pass filtering the AAC track also failed the high tone and joint check in the regression cases.
 
