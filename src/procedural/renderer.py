@@ -1669,6 +1669,7 @@ def render_frame(
                 # Keep the locked weather backdrop stable between particle passes.
                 enable_grain=not landscape and not (setting in ("rain", "snow") and instance.get("studio_background")),
                 enable_ca=not landscape,
+                enable_vignette=not ocean,
             )
         except ImportError:
             pass

@@ -616,7 +616,7 @@ def _requirements(prompt, bindings):
         if group or (subject and not simple_move) or "indistinct_subjects" in unsupported:
             wants.pop("pan")
             unsupported.append("camera_pan")
-    if wants.get("starfield"):
+    if wants.get("starfield") or wants.get("ocean"):
         # There is no neutral floor for measuring cast or penumbra.
         for control in ("light_cast", "shadow_softness"):
             if control in wants:
@@ -2402,7 +2402,7 @@ def _video(path, wants):
             if "box_width" in measurements and box:
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
-                spans = _ball_spans(frame, hue, box) if "bounce" in wants or wants.get("starfield") else box[2:]
+                spans = _ball_spans(frame, hue, box) if any(k in wants for k in ("bounce", "starfield", "ocean")) else box[2:]
                 measurements["diameter"].append([size/frame.shape[1] for size in spans])
             if "shadow_softness" in measurements and track:
                 width = _shadow_width(frame, box, wants["light_side"], angular=bool(wants.get("box"))) if box else None
@@ -2538,7 +2538,7 @@ def _video(path, wants):
                 if not frames or not (wants.get("camera") or wants.get("pan")):
                     previous_marks = marks
             if wants.get("ocean") and min(frame.shape[:2]) >= 90:
-                view = water_view(frame)
+                view = water_view(frame, box)
                 if frames:
                     setting_pairs.append(wave_motion(last_water, view))
                     if wants.get("camera"):
@@ -3744,9 +3744,11 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     # lighting check alone doesn't say which light or subject was tested.
     controls = {k: wants[k] for k in ("finish", "finish_1", "finish_2", "light_side", "light_cast", "shadow_softness")
                 if k in wants}
-    if "weather" in wants or wants.get("starfield"):
-        key = "weatherRequest" if "weather" in wants else "starfieldRequest"
-        report[key] = {"setting": wants.get("weather", "space"), "rgb": wants.get("rgb"),
+    backdrop = next((k for k in ("weather", "starfield", "ocean") if wants.get(k)), None)
+    if backdrop:
+        key = backdrop + "Request"
+        setting = wants.get("weather", "ocean" if backdrop == "ocean" else "space")
+        report[key] = {"setting": setting, "rgb": wants.get("rgb"),
                        "box": bool(wants.get("box")), "direction": wants.get("direction")}
     if wants.get("starfield") and wants.get("pan"):
         sky = report["starfieldRequest"]

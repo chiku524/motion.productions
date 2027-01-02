@@ -168,11 +168,17 @@ All 48 local two-second 256×144 H.264/AAC clips passed. The sweep combined stud
 
 For “Ocean waves. Fixed camera.” the verifier measures the decoded image on the existing tracking grid. Both dimensions must reach 90 samples. It finds a broad downward brightness edge between 22% and 56% of picture height, with smooth bright sky above and darker blue water below. On both sides of the surface, ripples must vary more rapidly across rows than along them.
 
-After subtracting the median brightness of each row, the verifier requires coherent changes between adjacent frames in all three horizontal sections. At least 80% of comparisons must pass in every roughly one-second window, with at least six frames overall. The fixed camera check compares the measured horizon row and textured sky against the first view. It allows mean sky brightness drift up to five levels. Missing sky texture leaves that check unsupported. These cues can also appear in synthetic patterns and other bodies of water. They cannot establish geographic location, depth or physical wave height.
+After subtracting the mean brightness of each visible row, the verifier requires coherent changes between adjacent frames in all three horizontal sections. At least 80% of comparisons must pass in every roughly one-second window, with at least six frames overall. The fixed camera check compares the measured horizon row and textured sky against the first view. It allows mean sky brightness drift up to five levels. Missing sky texture leaves that check unsupported. These cues can also appear in synthetic patterns and other bodies of water. They cannot establish geographic location, depth or physical wave height.
 
 The initial detector sometimes mistook a bright crest for the horizon. Selecting the first broad edge and reducing glare at grazing angles restored the stable sky. At 256×144, 18 two-second H.264/AAC clips passed across both engines, seeds 8, 42 and 222, and 12, 24 and 60 fps. Another 48 studio trials covered seeds 0–23 at 12 and 60 fps. Eight 1280×720 clips covered both engines and seeds 8 and 42 at 12 and 24 fps. All trials used semantic or interpretation aliases and failed a mountain rescore.
 
 Independent synthetic clips rejected frozen water, a half-second freeze crossing a window boundary, random phase flicker and uniform pulsing. Moving the sky while retaining coherent waves passed the ocean check and failed the fixed camera check.
+
+### Water behind a subject
+
+For a single tracked ball or box, exclude its measured bounds and a three-sample border from horizon, sky and ripple measurements. Each row must retain at least 60% of its samples. Compare only pixels visible in both frames and subtract each row’s mean over that shared area. At least a quarter of each water section must remain visible. This prevents a moving subject from creating apparent waves over a frozen picture. For a fixed camera the verifier needs at least half of the sky visible in both the first and current frames. A large subject can leave too little evidence.
+
+At 256×144, 48 two-second H.264/AAC clips passed across both engines, two shapes, four directions and 12, 24 and 60 fps. Four additional upward moves passed at 1280×720 and 24 fps. A separate 48-clip studio sweep added a 22% size, a right key light and matte or glossy finishes. Initially four vertical moves missed the sphere diameter. Adding diffuse daylight from below brought all 48 within the existing tolerances. All 100 clips failed an opposite-direction rescore. These sweeps used seed 8, an alias resolving to #f03012 and semantic or interpretation aliases for the ocean. A synthetic moving obstruction over frozen ripples failed the motion test while leaving sky drift at zero.
 
 ## Directed landscape pans
 

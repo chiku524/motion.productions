@@ -43,7 +43,7 @@ An offline check scored a rain clip against the snow alias Winter Veil. The lowe
 
 A failed `ocean` check schedules a semantic retry of the primitive ocean setting. For an empty view the balanced worker replays “Ocean. Fixed camera.” after a surface or sky stability failure. It keeps the measured delivery rate and studio selection. The two-second probe needs matching frame rate and frame count, audio duration, a stable sky and moving water. The original alias stays out of the queue.
 
-Local 12 fps studio and 60 fps procedural retries passed. Both rejected a changed target rate and reports missing any required check. These probes cover the [daylight setting](STUDIO.md#daylight-ocean) alone. Recovery on a later desktop delivery with the original wording remains unmeasured.
+Local 12 fps studio and 60 fps procedural retries passed. Both rejected a changed target rate and reports missing any required check. For [one foreground subject](STUDIO.md#ocean-foreground), the retry keeps the resolved color, shape, optional size and direction, supported studio controls and measured rate. The worker compares `oceanRequest` with the target and requires the decoded sky, water and subject checks together. All 100 moving-subject reports in the [water sweep](OUTPUT_VERIFICATION.md#water-behind-a-subject) matched their retry targets. A separate 12 fps studio replay rejected missing checks, mismatched controls and a target reduced to an empty ocean. Recovery on a later desktop delivery with the original wording remains unmeasured.
 
 ## Starfield probes
 

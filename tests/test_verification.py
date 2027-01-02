@@ -2132,6 +2132,55 @@ def test_registry_ocean_delivery(tmp_path, engine, domain, fps):
     assert verify_output(path, "Mountain range.", 2)["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,shape,motion,appearance,fps", [
+    ("procedural", "ball", "", "", 24),
+    ("procedural", "cube", " moves left", "", 12),
+    ("photoreal", "ball", " moves up", " Diameter 22% of frame width. Light from the right.", 60),
+    ("photoreal", "cube", " moves down", " Width 22% of frame width. Light from the right.", 24),
+])
+def test_ocean_foreground_and_waves(tmp_path, engine, shape, motion, appearance, fps):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [
+               dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+               dict(domain="interpretation", target="setting", key="private", name="Private Vale", value="ocean")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    finish = "matte " if appearance else ""
+    prompt = f"A {finish}Private Ember {shape}{motion} in the Private Vale. Fixed camera.{appearance}"
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.spec.instance["ocean_view"] and len(plan.spec.scene_layers) == 1
+    if appearance:
+        assert plan.preview()["studio"]["ocean"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "actor.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["ocean"]["status"] == "pass"
+    assert report["checks"]["fixed_background"]["status"] == "pass"
+    wrong = verify_output(path, prompt.replace("Private Vale", "snow"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_snow"]["status"] == "fail"
+
+
+def test_moving_foreground_cannot_supply_wave_motion():
+    from src.analysis.ocean import sky_drift, water_view, wave_motion
+
+    y, x = np.mgrid[:144, :256]
+    sky = 175 + 50*np.exp(-((x-70)/30)**2)
+    ripple = 22*np.sin(.15*x + .9*y)
+    still = np.where((y < 54)[..., None], sky[..., None] + [0, 10, 25],
+                     ripple[..., None] + [35, 100, 145]).astype(np.int16)
+    views = []
+    for left in (70, 82):
+        frame = still.copy()
+        frame[26:92, left:left+66] = [245, 35, 18]
+        views.append(water_view(frame, (left, 26, 66, 66)))
+    assert all(v is not None for v in views)
+    assert not wave_motion(*views)
+    assert sky_drift(*views) == 0
+    assert water_view(still, (0, 20, 140, 70)) is None
+
+
 def test_ocean_setting_preserves_requested_foreground():
     from src.creation.plan import compile_scene_plan
     from src.procedural.ocean import ocean_view
@@ -2140,7 +2189,9 @@ def test_ocean_setting_preserves_requested_foreground():
         plan = compile_scene_plan(prompt, 2, seed=8)
         assert plan.spec.instance["ocean_view"] and not plan.spec.scene_layers
     actor = compile_scene_plan("A red ball moves right in the ocean.", 2, seed=8)
-    assert actor.spec.scene_layers and not actor.spec.instance.get("ocean_view")
+    assert actor.spec.scene_layers and actor.spec.instance["ocean_view"]
+    fish = compile_scene_plan("A fish jumping in the ocean.", 2, seed=8)
+    assert fish.spec.scene_layers and not fish.spec.instance.get("ocean_view")
     first = ocean_view(256, 144, 8, 0)
     assert np.array_equal(first, ocean_view(256, 144, 8, 0))
     assert not np.array_equal(first, ocean_view(256, 144, 42, 0))

@@ -1392,6 +1392,36 @@ def test_ocean_retry_preserves_rate_and_checks_sky(monkeypatch, engine, fps):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_ocean_foreground_probe_rejects_partial_evidence(monkeypatch):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A glossy red cube moves down in the ocean. Light from the right. "
+              "Fixed camera. Width 22% of frame width.")
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=8)
+    for failure in ("ocean", "direction", "finish"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": 12, "checks": {failure: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    assert json.loads(row["target"]) == dict(ocean=True, studio=True, travel="down", box=True,
+                                             colors=["red"], finish="glossy", light_side="right", box_width=.22, fps=12)
+    original = feedback._probe_hit
+
+    def check_retry(fields, result):
+        for key in ("ocean", "fixed_background", "direction", "box_hue_shape", "box_width", "finish", "light_side"):
+            checks = {k: v for k, v in result["checks"].items() if k != key}
+            assert not original(fields, dict(result, checks=checks))
+        for key, value in dict(travel="up", colors=["blue"], box=False, finish="matte", fps=24).items():
+            assert not original({**fields, key: value}, result)
+        assert not original(dict(ocean=True, fps=12, studio=True), result)
+        assert not original({k: v for k, v in fields.items() if k != "ocean"}, result)
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_joint_camera_pan_probe_keeps_travel(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A red ball moves right in a mountain setting. Camera pans left.", "direction")

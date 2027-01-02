@@ -19,11 +19,17 @@ The camera uses orthographic projection. View rays intersect analytic spheres an
 
 ## Daylight ocean
 
-Try “Ocean waves. Fixed camera.” or “The sea.” A semantic or interpretation alias bound to the ocean setting also works. The studio preview shows `studio.ocean`. The procedural and studio engines share the same CPU surface for blended shots with a static camera and no foreground actors or text.
+Try “Ocean waves. Fixed camera.” or “The sea.” A semantic or interpretation alias bound to the ocean setting also works. The studio preview shows `studio.ocean`. The procedural and studio engines share the same CPU surface for blended shots with a static camera, no text and up to one supported foreground shape.
 
 The renderer projects rays onto a plane 1.6 metres below the eye. Twelve seeded wave components evolve at speeds determined by their wavelengths using deep-water gravity-wave dispersion. Their slopes control a Fresnel approximation and the broken reflection of the sun. Short waves fade toward the horizon. The [decoded water check](OUTPUT_VERIFICATION.md#daylight-ocean) measures the sky and the moving surface separately.
 
-This is a daylight setting with a flat geometric horizon. The shading approximates wave slopes without displacing the mesh. It has no breaking foam, shoreline, underwater view, object buoyancy or reflected foreground geometry. Requests with actors remain on the existing scene path.
+This is a daylight setting with a flat geometric horizon. The shading approximates wave slopes without displacing the mesh. It has no breaking foam, shoreline, underwater view, object buoyancy or reflected foreground geometry. More complex scenes remain on the existing scene path.
+
+### Ocean foreground
+
+Try “A matte red ball moves up in the ocean. Diameter 22% of frame width. Light from the right. Fixed camera.” A single ball or cube can move across the horizon or remain stationary. Both engines resolve registry colors and setting aliases. In the studio, the ocean image is converted to linear light before blending the silhouette. Diffuse fill on the underside approximates reflected daylight. The studio omits the floor and its projected shadow.
+
+The subject appears in front of the waves. It does not displace water, cast reflections into it or sink below its surface. A neutral floor is unavailable for measuring light color or shadow softness. The [decoded check](OUTPUT_VERIFICATION.md#water-behind-a-subject) separates subject motion from changes in the water.
 
 ## Starfield
 

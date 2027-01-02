@@ -44,10 +44,10 @@ def prepare(plan):
     """Choose this backend only when all foreground geometry is representable."""
     spec = plan.spec
     layers = spec.scene_layers or []
-    if spec.instance.get("ocean_view"):
+    if spec.instance.get("ocean_view") and not layers:
         spec.instance["studio"] = {"backend": "analytic-studio.v1", "ocean": True, "surfaces": {}}
         return True
-    if spec.setting and spec.setting not in ("rain", "snow", "space"):
+    if spec.setting and spec.setting not in ("rain", "snow", "space") and not spec.instance.get("ocean_view"):
         return False
     if spec.creation_mode != "blended" or spec.text_overlay:
         return False
@@ -88,7 +88,9 @@ def prepare(plan):
         "warmth": (1 if temperature[1].lower() == "warm" else -1) if temperature else 0,
         "lightSize": .15 if softness and softness[1].lower() == "hard" else .54,
     }
-    if spec.setting == "space":
+    if spec.instance.get("ocean_view"):
+        recipe["ocean"] = True
+    elif spec.setting == "space":
         recipe["starfield"] = True
     elif spec.setting:
         recipe["weather"] = spec.setting
@@ -292,6 +294,9 @@ def _shade(nx, ny, nz, color, recipe, side, warmth, phase, neighbors, origin, *,
     key = np.array([1 + .18*warmth, .98, 1 - .23*warmth], np.float32)
     diffuse = (.19 + .18 * ny + .77 * nl + .12 * np.maximum(0., -side * nx))
     diffuse *= np.clip(1 + .54 * np.minimum(ny + .38, 0.), .45, 1.)
+    if recipe.get("ocean"):
+        # Daylight reflected from the water fills the lower hemisphere.
+        diffuse += .09 * np.maximum(0., -ny)
     result = diffuse[..., None] * color * (1-metal) * key
     result += (nl * distribution * visibility)[..., None] * f0 * key * 1.45
     # Reflected studio panels. Rougher surfaces broaden the highlights.
@@ -319,8 +324,12 @@ def _starfield(width, height, seed, pan_x=0., pan_y=0.):
 
     x, y = np.meshgrid(np.linspace(0, 1, width, dtype=np.float32), np.linspace(0, 1, height, dtype=np.float32))
     sky = _space_background(x + pan_x, y + pan_y, seed, 1., pan_x, pan_y, 0.)
-    level = (sky / 255)**2.2
-    # Invert the studio display transform to avoid compressing stars twice.
+    return _radiance(sky)
+
+
+def _radiance(background):
+    # Invert the studio display transform before blending surface radiance.
+    level = (background.astype(np.float32) / 255)**2.2
     return level / (1 - .42*level)
 
 
@@ -328,7 +337,9 @@ def render_studio(spec, t, width, height, seed):
     recipe = spec.instance["studio"]
     if recipe.get("ocean"):
         from ..procedural.ocean import ocean_view
-        return ocean_view(width, height, seed, t)
+        ocean = ocean_view(width, height, seed, t)
+        if not spec.scene_layers:
+            return ocean
     side = 1 if recipe["keySide"] == "right" else -1
     warmth = recipe["warmth"] or (1 if recipe["lighting"] == "golden_hour" else 0)
     space = recipe.get("starfield")
@@ -343,8 +354,12 @@ def render_studio(spec, t, width, height, seed):
         shift = .5 - subject["x"]
         if space and spec.instance.get("track_subject"):
             pan_x, pan_y = -shift, subject["y"] - .5
-    frame = (_starfield(width, height, seed, pan_x, pan_y) if space else
-             _floor(width, height, side, warmth, recipe["lighting"], seed)).copy()
+    if recipe.get("ocean"):
+        frame = _radiance(ocean)
+    elif space:
+        frame = _starfield(width, height, seed, pan_x, pan_y).copy()
+    else:
+        frame = _floor(width, height, side, warmth, recipe["lighting"], seed).copy()
     objects = []
     for layer in sorted(spec.scene_layers or [], key=lambda item: item.get("z", 1)):
         pose = sample_layer_at(layer, t)
@@ -357,7 +372,7 @@ def render_studio(spec, t, width, height, seed):
         color = np.maximum(.012, color ** 2.2)
         lift = max(0., layer.get("bounce_floor", .76) * height - y) if layer.get("bounce") else 0.
         objects.append((layer, x, y, radius, color, pose["opacity"]))
-        if not space:
+        if not space and not recipe.get("ocean"):
             _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
     if recipe.get("weather"):
         # The weather plane lies behind the actors. Their silhouettes

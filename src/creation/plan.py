@@ -579,14 +579,19 @@ def compile_scene_plan(
                     layer["kind"] = "rect"
                     if spec.render_engine not in ("photoreal", "realistic"):
                         layer["width_radius"] = .075
-            if ((spec.setting in ("rain", "snow", "space") and spec.render_engine in ("photoreal", "realistic"))
+            ocean_actor = (spec.setting == "ocean" and spec.camera_motion == "static" and not bounce
+                           and re.search(r"\b(ball|sphere|circle|box|cube|square)\b", motion_prompt, re.I))
+            if (ocean_actor or (spec.setting in ("rain", "snow", "space") and spec.render_engine in ("photoreal", "realistic"))
                     or (spec.setting in ("rain", "snow") and bounce)):
                 # The renderer supplies this backdrop directly. Only remove scenery
                 # added by the setting generator, never a requested actor.
                 props = {e["id"] for e in instruction.entities or [] if e.get("is_prop")} - prompt_ids
                 actors = [layer for layer in spec.scene_layers or [] if layer["id"] not in props]
-                if actors and all(layer["kind"] in ("circle", "rect") for layer in actors):
+                if (actors and (not ocean_actor or len(actors) == 1)
+                        and all(layer["kind"] in ("circle", "rect") for layer in actors)):
                     spec.scene_layers = actors
+                    if ocean_actor and spec.render_engine not in ("photoreal", "realistic"):
+                        actors[0].setdefault("width_radius", .075)
                     if bounce and fixed:
                         spec.instance["studio_background"] = True
                         # Keep generated offsets from clipping a directed arc.
@@ -712,8 +717,10 @@ def compile_scene_plan(
         _direct_audio(plan)
         _language_bindings(plan)
         if (spec.setting == "ocean" and spec.creation_mode == "blended" and spec.camera_motion == "static"
-                and not spec.scene_layers and not spec.text_overlay and spec.shape_overlay == "none"):
-            spec.instance["ocean_view"] = True
+                and not spec.text_overlay and (spec.scene_layers or spec.shape_overlay == "none")):
+            layers = spec.scene_layers or []
+            if not layers or (len(layers) == 1 and layers[0]["kind"] in ("rect", "circle")):
+                spec.instance["ocean_view"] = True
         if edit and spec.creation_mode == "solid":
             spec.render_engine = "procedural"
         if spec.render_engine in ("photoreal", "realistic"):
