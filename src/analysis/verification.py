@@ -19,7 +19,7 @@ from ..audio.timing import inspect_audio
 from ..media_streams import MultipleStreamsError
 from ..knowledge.keyspace import (
     MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix,
-    shared_tone_pair,
+    shared_tone_groups,
     sound_v2_amp_range, sound_v2_bins, sound_v2_ordinal,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
@@ -206,7 +206,7 @@ def _requirements(prompt, bindings):
                              for a, b in zip(cues, cues[1:]))
                      and (broadband_mix(cells) or all(c["flat"] == 0 and c["amp"] > 0
                                                        and 2 <= c["band"] <= 6 for c in cells))
-                     and (shared_tone_pair(cells) or len({(c["band"], c["zcr"]) for c in cells}) == len(cells)))
+                     and shared_tone_groups(cells) is not None)
         elif isolated:
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
                                     r"(?:(left|right) channel only\s*:\s*)?(?:with (?:the )?)?",
@@ -3259,7 +3259,10 @@ def _stereo_cells(samples, fps, frames, wants, check):
 def _tone_intervals(cells):
     """Split shared octaves by the crossing-rate bounds of a pure tone."""
     edges = (0., *SOUND_V2_ZCR_EDGES, 1.)
-    for cell in cells:
+    partners = {}
+    for a, b in shared_tone_groups(cells) or ():
+        partners[a], partners[b] = b, a
+    for i, cell in enumerate(cells):
         band, zcr = cell["band"], cell["zcr"]
         low, high = SOUND_V2_BAND_EDGES[band-1:band+1]
         if sum(c["band"] == band for c in cells) > 1:
@@ -3267,9 +3270,9 @@ def _tone_intervals(cells):
             # requested cells without using the synthesizer's carriers.
             low = max(low, edges[zcr] * RATE / 2)
             high = min(high, edges[zcr+1] * RATE / 2)
-            if shared_tone_pair(cells):
+            if i in partners:
                 middle = (low + high) / 2
-                if cell["amp"] == min(c["amp"] for c in cells):
+                if cell["amp"] < cells[partners[i]]["amp"]:
                     high = middle
                 else:
                     low = middle
@@ -3291,9 +3294,8 @@ def _local_pair(samples, refined, strongest):
     return bool(np.all(powers >= .08*max(strongest, powers.max())))
 
 
-def _resolved_pair(chunk, frequencies, intervals):
+def _resolved_pair(power, frequencies, intervals):
     """Reject a single off-bin tone leaking across the shared region's midpoint."""
-    power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
     peaks = []
     for low, high in intervals:
         indices = np.flatnonzero((frequencies >= low) & (frequencies < high))
@@ -3306,9 +3308,11 @@ def _resolved_pair(chunk, frequencies, intervals):
     return abs(peaks[0] - peaks[1]) >= 3
 
 
-def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
-    """Detect separated spectral peaks inside a single requested tone interval."""
+def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None, shared=()):
+    """Detect unresolved pairs or competing peaks in a requested interval."""
     power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
+    if any(not _resolved_pair(power, frequencies, pair) for pair in shared):
+        return True
     # Find peaks before splitting into intervals. A neighboring carrier's
     # skirt at a band boundary is not itself a second peak.
     peaks = np.flatnonzero((power[1:-1] > power[:-2]) & (power[1:-1] >= power[2:])) + 1
@@ -3392,8 +3396,8 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     if channels != 1:
         return
     noisy = broadband_mix(cells)
-    shared = shared_tone_pair(cells)
     intervals = list(_tone_intervals(cells))
+    shared = [(intervals[a], intervals[b]) for a, b in shared_tone_groups(cells) or ()]
     if noisy:
         # Gaps between clean octaves still carry the broadband layer.
         tones = [span for span, cell in zip(intervals, cells) if not cell["flat"]]
@@ -3428,8 +3432,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         total = chunk.size * np.dot(chunk, chunk)
         if not total:
             continue
-        isolated_tones[i] = ((not shared or _resolved_pair(chunk, frequencies, intervals))
-                             and not _competing_tone(chunk, frequencies, intervals))
+        isolated_tones[i] = not _competing_tone(chunk, frequencies, intervals, shared=shared)
         context = None
         pair_hz = None
         if frames >= 2 and chunk.size >= 2:

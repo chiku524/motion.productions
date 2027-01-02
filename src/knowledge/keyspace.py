@@ -102,6 +102,20 @@ def shared_tone_pair(cells):
             and 1 <= abs(a["amp"] - b["amp"]) <= 2)
 
 
+def shared_tone_groups(cells):
+    """Indices of pairs sharing a region, or None for an ambiguous overlap."""
+    regions = {}
+    for i, cell in enumerate(cells):
+        regions.setdefault((cell["band"], cell["zcr"]), []).append(i)
+    groups = [indices for indices in regions.values() if len(indices) > 1]
+    if groups:
+        amps = [cell["amp"] for cell in cells]
+        if (max(amps) - min(amps) > 2 or any(cell["flat"] for cell in cells)
+                or any(not shared_tone_pair([cells[i] for i in group]) for group in groups)):
+            return None
+    return groups
+
+
 def broadband_mix(cells):
     """Distinct lower tone intervals and one higher noisy carrier."""
     if not 2 <= len(cells) <= MAX_MONO_LAYERS:

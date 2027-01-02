@@ -646,15 +646,18 @@ def generate_audio_from_pure_sounds(
         raise RuntimeError("pydub is required for audio. Install with: pip install pydub") from e
 
     entries = [e for e in (pure_sounds or []) if isinstance(e, dict)]
-    from ..knowledge.keyspace import MAX_MONO_LAYERS, SOUND_V2_FIELDS, decode_sound_v2_ordinal, shared_tone_pair
+    from ..knowledge.keyspace import MAX_MONO_LAYERS, SOUND_V2_FIELDS, decode_sound_v2_ordinal, shared_tone_groups
 
     if pairing_kind == "mono_mix" and 2 <= len(entries) <= MAX_MONO_LAYERS:
         import numpy as np
         from .v2_synth import synth_v2_cells
         cells = [dict(zip(SOUND_V2_FIELDS, decode_sound_v2_ordinal(e["ordinal"]))) for e in entries]
         halves = [None] * len(cells)
-        if shared_tone_pair(cells):
-            halves = [0, 1] if cells[0]["amp"] < cells[1]["amp"] else [1, 0]
+        groups = shared_tone_groups(cells)
+        if groups is None:
+            raise ValueError("Ambiguous mono tone intervals")
+        for a, b in groups:
+            halves[a], halves[b] = (0, 1) if cells[a]["amp"] < cells[b]["amp"] else (1, 0)
         layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,
                                  periodic=True, tone_half=half, sample_rate=sample_rate, fps=fps)[0]
                   for entry, half in zip(entries, halves)]

@@ -695,6 +695,65 @@ def test_shared_tone_pair_limits(config, key):
     assert any("Mono mix" in warning for warning in shot.warnings)
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("count,fps", [(3, 12), (4, 60), (6, 24)])
+def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
+    from src.analysis.verification import _requirements, _tone_intervals, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    names = ["Glass Bell", "High Whistle", "Blue Pipe", "Wind Song", "Copper Chime", "Brass Gong"][:count]
+    keys = ["08-5-0-2-2", "07-6-0-1-3", "06-5-0-1-2", "06-6-0-2-3", "08-4-0-1-1", "07-3-0-1-1"]
+    config["registry_mappings"] = [dict(domain="sound", key="s2." + key, name=name)
+                                   for name, key in zip(names, keys)]
+    prompt = "Mono mix: " + ", plus ".join("sound named " + name for name in names) + "."
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(prompt, 2, seed=8)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    cells = _requirements(prompt, shot.bindings[::-1])[0]["mono_mix"]
+    spans = list(_tone_intervals(cells))
+    assert spans[0][0] == spans[2][1] == 2400
+    if count >= 4:
+        assert spans[1][0] == spans[3][1] == 4853.75
+    path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "pairs.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    from src.analysis.verification import RATE, _audio
+
+    pcm = _audio(path)[0][:2*RATE]
+    hz = np.fft.rfftfreq(pcm.size, 1/RATE)
+    for i in ([0, 2] if count == 3 else range(4)):
+        # Erase only the requested half of the octave from delivered AAC.
+        low, high = spans[i]
+        spectrum = np.fft.rfft(pcm)
+        spectrum[(hz >= low) & (hz < high)] = 0
+        edited = np.fft.irfft(spectrum, n=pcm.size)
+        changed = tmp_path / f"missing{i}.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ar", str(RATE), "-ac", "1",
+                        "-i", "-", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                        str(changed)], input=np.rint(edited).astype("<i2").tobytes(), check=True)
+        checks = verify_output(changed, prompt, 2, bindings=shot.bindings[::-1])["checks"]
+        assert checks["sound_mix"]["status"] == checks["sound_tone_isolation"]["status"] == "fail"
+        assert [j for j in range(count) if checks[f"sound_layer_{j+1}"]["status"] != "pass"] == [i]
+
+
+@pytest.mark.parametrize("third", ["07-5-0-1-2", "05-3-0-1-1", "08-6-3-1-3"])
+def test_shared_tone_groups_reject_ambiguous_overlap(config, third):
+    from src.analysis.verification import _requirements
+    from src.knowledge.keyspace import sound_v2_cell_summary
+
+    config.pop("api_base")
+    keys = ["08-5-0-1-2", "06-5-0-1-2", third]
+    rows = [dict(t, key="s2." + key) for t, key in zip(TRIO_TONES, keys)]
+    config["registry_mappings"] = rows
+    shot = plan.compile_scene_plan(TRIO, 2, config=config, seed=8)
+    assert not any(b["domain"] == "sound" for b in shot.bindings)
+    bindings = [dict(domain="sound", text=t["name"], recipe=sound_v2_cell_summary(t["key"])) for t in rows]
+    assert "mono_mix" not in _requirements(TRIO, bindings)[0]
+
+
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
     from copy import deepcopy
     from src.analysis.verification import _requirements, _tone_intervals

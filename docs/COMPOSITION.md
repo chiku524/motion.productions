@@ -139,6 +139,14 @@ The frequency interval compatible with each tone's band and zero-crossing rate m
 
 For this example map Low Reed to `s2.06-5-0-1-2` and High Bell to `s2.08-5-0-2-2`. Both share band 5 and crossing bin 2. Band 6 with crossing bin 3 also works. Choose exactly two clean tones with attack bins 1 or 2 and amplitude bins from 1 through 8, one or two bins apart. The quieter tone uses the lower half of the shared frequency interval and the louder one uses the upper half, regardless of prompt order. Both retain equal mix gain. The [decoded peak check](OUTPUT_VERIFICATION.md#shared-tone-interval) requires evidence for two carriers.
 
+### Combining shared intervals
+
+> Mono mix: sound named Glass Bell, plus sound named High Whistle, plus sound named Blue Pipe, plus sound named Wind Song, plus sound named Copper Chime, plus sound named Brass Gong.
+
+Map these example aliases in order to `s2.08-5-0-2-2`, `s2.07-6-0-1-3`, `s2.06-5-0-1-2`, `s2.06-6-0-2-3`, `s2.08-4-0-1-1` and `s2.07-3-0-1-1`. Glass Bell shares band 5 with Blue Pipe. High Whistle shares band 6 with Wind Song. Either pair can also play alongside single tones. Each tone gets the same gain regardless of its position in the prompt.
+
+When any pair shares an interval, use clean tones throughout and keep the highest and lowest amplitude bins within two steps of each other. This limits masking by louder layers. Each shared pair still follows the [two-tone rules](#two-tones-in-one-interval). A third tone in the same interval or an incompatible pair leaves the entire mix unbound.
+
 ## A tone and a broadband sound in mono
 
 > Mono mix: sound named Low Reed, plus sound named Wind Chime. A solid red frame.
