@@ -259,6 +259,68 @@ def test_alternate_streams_cannot_certify_playback(tmp_path, kind, default):
         assert read_audio_segments_only(path, fps=24, num_frames=48) == []
 
 
+@pytest.mark.parametrize("options,field", [
+    (["-c:v", "copy", "-aspect", "32:9"], "sample_aspect_ratio"),
+    (["-c:v", "libx264", "-vf", "setsar=1/2"], "sample_aspect_ratio"),
+    (["-c:v", "libx264", "-flags", "+ilme+ildct", "-x264-params", "tff=1"], "field_order"),
+    (["-c:v", "libx264", "-vf", "setsar=1"], None),
+])
+def test_playback_geometry_before_motion_and_discovery(tmp_path, delivery, options, field):
+    from src.analysis.video_timing import VideoGeometryError
+    from src.knowledge.extractor_per_instance import read_video_once
+
+    path = tmp_path / "geometry.mp4"
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(delivery), *options,
+                    "-c:a", "copy", str(path)], check=True)
+    report = verify_output(path, BRIEF, 2)
+    if field is None:
+        assert report["status"] == "pass", report
+        assert len(read_video_once(path, max_frames=7, sample_every=3)[0]) == 7
+        return
+    assert report["status"] == "unsupported"
+    assert field in report["checks"]["video_geometry"]["observed"]
+    assert "direction" not in report["checks"] and "impact_sync" not in report["checks"]
+    for limit in (None, 7):
+        with pytest.raises(VideoGeometryError, match=field):
+            read_video_once(path, max_frames=limit, sample_every=3)
+
+
+@pytest.mark.parametrize("transform", ["translation", "shear", "turn", "mirror"])
+def test_display_matrix_geometry(tmp_path, delivery, transform):
+    import struct
+
+    from src.analysis.video_timing import VideoGeometryError
+    from src.knowledge.extractor_per_instance import read_video_once
+
+    # Change only the first video track's fixed-point display matrix.
+    data = bytearray(delivery.read_bytes())
+    unit = 1 << 16
+    matrix = [unit, 0, 0, 0, unit, 0, 0, 0, 1 << 30]
+    offset = data.index(struct.pack(">9i", *matrix), data.index(b"tkhd"))
+    if transform == "translation":
+        matrix[6] = 20*unit
+    elif transform == "shear":
+        matrix[1] = unit//2
+    elif transform == "turn":
+        matrix[:5] = [0, -unit, 0, unit, 0]
+    else:
+        matrix[0] = -unit
+    struct.pack_into(">9i", data, offset, *matrix)
+    path = tmp_path / "matrix.mp4"
+    path.write_bytes(data)
+    report = verify_output(path, BRIEF, 2)
+    if transform in ("translation", "shear"):
+        assert report["status"] == report["checks"]["video_geometry"]["status"] == "unsupported"
+        with pytest.raises(VideoGeometryError):
+            read_video_once(path, max_frames=7)
+    else:
+        # FFmpeg applies these transforms, changing the visible trajectory.
+        assert report["checks"]["direction"]["status"] == "fail"
+        frames, _, width, height, _ = read_video_once(path, max_frames=7)
+        assert len(frames) == 7
+        assert (width, height) == ((144, 256) if transform == "turn" else (256, 144))
+
+
 @pytest.mark.parametrize("shift", [-1.4, .4, 0])
 @pytest.mark.parametrize("rate", ["24", "30000/1001"])
 def test_video_timing_checks_presentation_order(tmp_path, rate, shift):

@@ -26,8 +26,8 @@ def record(prompt, reason, bindings=(), status="fail", duration=1, engine="proce
                      {"status": status, "checks": {reason: {"status": status}}})
 
 
-@pytest.mark.parametrize("kind", ["video_streams", "audio_streams"])
-def test_alternate_tracks_do_not_close_pending_followup(kind):
+@pytest.mark.parametrize("kind", ["video_streams", "audio_streams", "video_geometry"])
+def test_unsupported_playback_does_not_close_pending_followup(kind):
     prompt = "A solid blue frame."
     record(prompt, "solid_rgb")
     feedback.finish("explorer", feedback.claim("explorer"), True)

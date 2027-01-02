@@ -11,7 +11,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
-from ..analysis.video_timing import inspect_video
+from ..analysis.video_timing import PROBE_FRAMES, inspect_video
 from ..analysis.transitions import measure_transition
 from ..audio.features import CELL_SAMPLE_RATE, has_cell_signal, measure_audio_frame, to_mono
 from .evidence import DECLARED, OBSERVED
@@ -74,6 +74,14 @@ def _decode_frames(video_path, *, max_frames, sample_every, validate_clock=False
         raise ImportError("extract_from_video needs imageio. pip install imageio imageio-ffmpeg") from None
 
     timed = validate_clock and path.suffix.lower() in (".mp4", ".mov", ".m4v")
+    if timed:
+        # Probe before opening the decoder so unsupported display transforms
+        # never supply frames. Bound the first read even on long imports.
+        limit = PROBE_FRAMES
+        prefix = max_frames is not None and 0 < max_frames * sample_every <= limit
+        if prefix:
+            limit = max_frames * sample_every
+        clock = inspect_video(path, limit, prefix=prefix)
     options = {"format": "FFMPEG", "input_params": ["-xerror"],
                "output_params": ["-map", "0:v:0", "-fps_mode", "passthrough"]} if timed else {}
     reader = imageio.get_reader(str(path), **options)
@@ -111,8 +119,9 @@ def _decode_frames(video_path, *, max_frames, sample_every, validate_clock=False
         raise ValueError(f"No frames could be read from {path}")
 
     if timed:
-        clock = inspect_video(path, count, prefix=truncated)
-        if clock.packets != count or not clock.continuous:
+        if count > limit:
+            clock = inspect_video(path, count, prefix=truncated)
+        if clock.packets != count or not clock.continuous or (clock.read_ahead and not truncated):
             raise ValueError("Irregular video timing prevents synchronized discovery")
         fps = clock.rate
     frames = [np.asarray(f) for f in frames_list]

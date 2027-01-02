@@ -16,6 +16,14 @@ The Python renderer delivers one video stream and one audio stream. Verification
 
 Previously a silent blue clip passed even when the player default was a second video showing red or a second soundtrack playing a 440 Hz tone. Both files also supplied 12 audio observations during a short synchronized discovery read. We tested 45 two-second H.264/AAC clips at 12, 24 and 60 fps using mono, stereo and 5.1 audio. All nine single-track pairs passed. All 36 files with an alternate video or audio track were unsupported whether the first or second track was marked as default. The check cannot select a preferred language or angle. It also counts a cover image reported as video.
 
+## Video display geometry
+
+The verifier and synchronized discovery reader inspect the stream before opening the video decoder. The existing ffprobe timing pass also reads the sample and display aspect ratios, field order and display matrix. A file with non-square pixels can show an ellipse even when the decoded samples form a circle. Interlaced fields can represent two instants within a single frame, invalidating the motion and sound alignment assumptions.
+
+A declared sample aspect ratio must be 1:1 and a declared display ratio must agree with the stored width and height. The project’s native MP4s can omit those ratios. Explicit interlacing, scaling, shear, translated matrices and arbitrary-angle rotations produce an unsupported `video_geometry` check before prompt scoring. FFmpeg applies ordinary right-angle turns and reflections to the pixels before measurement. This checks stream metadata only. Missing aspect or field-order declarations cannot expose an incorrectly tagged source, and the verifier does not measure per-frame geometry changes.
+
+Previously the same bouncing ball passed when remuxed to twice or half its intended width. An interlaced version also passed. After the change we tested 66 two-second H.264/AAC files from a rightward ball brief across both renderers at 12, 24 and 60 fps. All 12 native or explicitly square-pixel controls passed. All 36 stretched, interlaced or 30-degree variants were unsupported. The 18 quarter-turn, half-turn or horizontally mirrored versions failed the requested motion after decoding. Separate tests changed only the MP4 track matrix to check translation and shear.
+
 ## Video presentation timing
 
 The verifier assumes constant cadence when relating frame numbers to motion, impacts and sound changes. It uses FFmpeg in passthrough mode to decode each frame once. The `video_timing` check uses ffprobe to read presentation timestamps from the sole video stream. It sorts them into display order because H.264 can encode frames out of order. The packet count must match the decoded frame count. Relative to the stream's rational average frame rate, each presentation time must be within 0.1 frame of a uniform schedule starting at zero. The report identifies the largest deviation and its zero-based frame index.

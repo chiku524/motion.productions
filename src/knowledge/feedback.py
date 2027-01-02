@@ -637,9 +637,10 @@ def _targets(prompt, plan, report):
 def capture(prompt, plan, report):
     """Record the first comparable delivery and whether a pass holds for two more."""
     status = report.get("status")
-    # A multi-track file cannot identify a comparable playback or retry.
+    # Ambiguous playback or unsupported display geometry cannot establish recovery.
     checks = report.get("checks") or {}
-    if any(checks.get(k, {}).get("status") == "unsupported" for k in ("video_streams", "audio_streams")):
+    if any(checks.get(k, {}).get("status") == "unsupported"
+           for k in ("video_streams", "audio_streams", "video_geometry")):
         return
     if not plan or status not in ("pass", "fail", "unsupported"):
         return

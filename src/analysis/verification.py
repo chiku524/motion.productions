@@ -26,10 +26,9 @@ from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_pea
 from .ocean import sky_drift, water_view, wave_motion
 from .starfield import persistent_stars, star_centers, star_pan_offset
 from .weather import falling, particles
-from .video_timing import inspect_video
+from .video_timing import MAX_FPS, MAX_SECONDS, PROBE_FRAMES, VideoGeometryError, inspect_video
 
 VERSION = "motion.verification.v1"
-MAX_SECONDS = 60
 RATE = CELL_SAMPLE_RATE
 COLORS = dict(COLOR_ORIGIN_PRIMITIVES)
 COUNTS = {"once": 1, "twice": 2, "one": 1, "two": 2, "three": 3, "1": 1, "2": 2, "3": 3}
@@ -2279,14 +2278,9 @@ def _wipe_fields(native, direction, before, after):
     return front, len(profile), hits / max(1, len(incoming)+len(outgoing))
 
 
-def _video_timing(path, frames, fps, check):
+def _video_timing(clock, frames, fps, check):
     """Return the measured rate only when frame indices represent playback times."""
-    try:
-        clock = inspect_video(path, frames)
-    except MultipleStreamsError as exc:
-        check("video_streams", None, exc.count, 1)
-        return None
-    except ValueError:
+    if clock is None:
         check("video_timing", None, None, "ffprobe presentation timestamps")
         return None
     if clock.packets != frames or abs(clock.rate-fps) > .01:
@@ -2335,7 +2329,7 @@ def _video(path, wants):
         meta = next(reader)
         fps = meta["fps"]
         w, h = meta["size"]
-        if not 1 <= fps <= 120 or w * h > 4096 * 2160:
+        if not 1 <= fps <= MAX_FPS or w * h > 4096 * 2160:
             raise ValueError("unsupported video format")
         step = max(1, (max(w, h) + 319) // 320)
         for raw in reader:
@@ -3773,6 +3767,19 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
                                        "boxes": list(boxes)}
     for reason in unsupported:
         check(reason, None)
+    # Check the presentation geometry before FFmpeg tries to apply it.
+    # Keep the same packet bound as the decoder plus one for overflow.
+    try:
+        clock = inspect_video(path, PROBE_FRAMES)
+    except VideoGeometryError as exc:
+        check("video_geometry", None, exc.observed, "progressive square pixels with an axis-aligned display transform")
+        return finish()
+    except MultipleStreamsError as exc:
+        check("video_streams", None, exc.count, 1)
+        return finish()
+    except ValueError:
+        # Still distinguish unreadable media from unavailable timing data.
+        clock = None
     try:
         (frames, fps, centers, coverage, change, drift, track, step, paired,
          setting_pairs, measurements) = _video(path, wants)
@@ -3786,7 +3793,7 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         report["fullFrame"] = measurements["fullFrame"]
     if "backgroundRecovery" in measurements:
         report["backgroundRecovery"] = measurements["backgroundRecovery"]
-    measured_rate = _video_timing(path, frames, fps, check)
+    measured_rate = _video_timing(clock, frames, fps, check)
     # The decoder's display rate is rounded. Preserve the rational stream rate
     # when converting audio sample boundaries and requested event times.
     fps = report["fps"] = measured_rate or fps

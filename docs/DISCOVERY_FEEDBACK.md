@@ -4,6 +4,8 @@ The local color cell store retries temporary permission errors when creating its
 
 The Core 4 can now use [verification reports](OUTPUT_VERIFICATION.md) to steer later discovery. In the free Compose profile the Python containers share a small SQLite database at `/app/knowledge/feedback/priorities.sqlite3`. It stays on the desktop. There is no D1 migration, new Worker endpoint or unbudgeted cloud task. Set `DISCOVERY_FEEDBACK_DIR=` to disable the feature. Without the variable, standalone scripts leave scheduling unchanged.
 
+Synchronized MP4, MOV and M4V reads apply the [display geometry check](OUTPUT_VERIFICATION.md#video-display-geometry) before sampling. An unsupported transform, aspect ratio or interlaced stream supplies no synchronized observations and leaves pending recovery streaks unchanged. In a 66-file sweep, seven-frame reads at stride three rejected all 36 unsupported files and accepted the 30 files whose displayed pixels could be measured. A readable clip can still fail its motion brief. Raw frame-only reads outside the synchronized path are unchanged.
+
 | Worker | Use of feedback | Independent outcome |
 | --- | --- | --- |
 | Explorer | First tile in one existing exact-color survey clip per burst can target a missed RGB value. | The decoded flat tile must have the exact target median. |
