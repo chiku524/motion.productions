@@ -1254,7 +1254,10 @@ def _projected_grid(frame, x, y, box, candidates):
                 or np.any(np.diff(edges)[1::2] < 6)):
             return None
         # Exclude short corner lines that could clip the end of a stripe.
-        bands.append((bins, lines, totals >= minimum+10))
+        reliable = totals >= minimum+10
+        if abs(angle) < 2:
+            _exclude_grid_tips(reliable, edges, hits, totals)
+        bands.append((bins, lines, reliable))
 
     def exposed(margin):
         kernel = np.ones(2*margin+1, dtype=int)
@@ -1266,12 +1269,40 @@ def _projected_grid(frame, x, y, box, candidates):
     if box and abs(angle) < 2 and candidates is not None:
         pending = []
         point = _fit_grid(frame, x, y, box, pending, exposed, projected=True)
-        if point:
-            return point
         square = _shallow_square(exposed(2), mask)
+        if point:
+            # Two parallel stripes can extend the filled bounds along
+            # one axis. Use the tighter square if the centers agree.
+            if square:
+                size = point[2][2:]
+                delta = np.abs(np.subtract(point[:2], square[:2])) * (w, h)
+                if max(size) > 1.15*min(size) and max(delta) <= 3:
+                    return square[:3]
+            return point
         candidates.extend([square] if square else pending)
         return None
     return _fit_grid(frame, x, y, box, candidates, exposed, projected=True)
+
+
+def _exclude_grid_tips(reliable, edges, hits, totals):
+    """Exclude a clipped stripe tip only where the observed pitch predicts one."""
+    starts, stops = edges[::2], edges[1::2]
+    widths = stops - starts
+    centers = (starts + stops - 1)/2
+    pitch = np.median(np.diff(centers))
+    width = np.median(widths)
+    if pitch < 4*width or np.any(abs(np.diff(centers)-pitch) > 3):
+        return
+    indices = np.flatnonzero(reliable)
+    if len(indices) < 4:
+        return
+    first, last = indices[[0, -1]]
+    for end, direction, center in ((first, -1, centers[0]), (last, 1, centers[-1])):
+        distance = (center + direction*pitch - end)*direction
+        if (0 <= distance <= width/2 + 2 and hits[end] >= max(16, .25*totals[end])):
+            reliable[end] = False
+            if distance <= width/2 + 1 and hits[end-direction] >= 16:
+                reliable[end-direction] = False
 
 
 def _shallow_square(visible, mask):
@@ -1303,6 +1334,11 @@ def _shallow_square(visible, mask):
                 top -= 1
             if bottom < mask.shape[0] and mask[bottom, left:right].all():
                 bottom += 1
+        # If all four sides still grow together, the stripes can fill
+        # the entire border. Stop at the two-pixel exclusion margin.
+        if step == 2 and right-left == width+2 and bottom-top == height+2:
+            left, top, right, bottom = left+1, top+1, right-1, bottom-1
+            break
         if (width, height) == (right-left, bottom-top):
             break
     width, height = right-left, bottom-top
@@ -1866,12 +1902,13 @@ def _consistent_grid_run(before, pending, after, shape):
     """Require measured centers and sizes to agree with both confident observations."""
     start, end = np.array(before[:2]), np.array(after[:2])
     size = np.array(before[2][2:])
-    if len(pending) <= 2 and all(p[3:] == ("shallow",) for p in pending):
-        # Opposite sides can merge with different stripes on entry and
-        # exit. Compare both anchors and candidates to their shared scale.
-        size = (size + after[2][2:])/2
+    if pending and all(p[3:] == ("shallow",) for p in pending):
+        # Entry and exit can obscure different edges. Require a common
+        # scale consistent with both extremes on each axis.
+        sizes = np.array([p[2][2:] for p in (before, *pending, after)])
+        size = (sizes.min(axis=0) + sizes.max(axis=0))/2
     tolerance = np.maximum(2., size*.08)
-    if np.any(np.abs(size-after[2][2:]) > tolerance):
+    if np.any(np.abs(size-before[2][2:]) > tolerance) or np.any(np.abs(size-after[2][2:]) > tolerance):
         return False
     for i, candidate in enumerate(pending, 1):
         expected = start + (end-start)*i/(len(pending)+1)
@@ -1921,7 +1958,8 @@ def _grid_track(observations, shape, measurements):
         crosses = sum(p[3:] == ("cross",) for p in run)
         if crosses and (not start or i == len(points)):
             continue
-        if len(run) > 4 and crosses != len(run):
+        shallow = len(run) <= 6 and all(p[3:] == ("shallow",) for p in run)
+        if len(run) > 4 and crosses != len(run) and not shallow:
             continue
         if start == 0:
             valid = _consistent_grid_edge(points[i:i+4][::-1], run[::-1], shape)

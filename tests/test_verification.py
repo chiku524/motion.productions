@@ -1115,6 +1115,7 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
     (1, 0, True), (-1, 19, True), (1.5, 19, False), (-1.5, 0, False),
     (.5, 19, True), (-.5, 0, True), (1, 19, True), (-1, 0, True),
     (1.5, 19, True), (-1.5, 0, True),
+    (-.75, 8, True), (-.75, 8, False), (-1.25, 8, True), (-1.25, 8, False), (-1.75, 8, True),
 ])
 def test_nearly_horizontal_grid(tmp_path, degrees, shift, box):
     path = encode(tmp_path / "shallow.mp4", texture="rotated", angle=np.deg2rad(degrees),
@@ -1259,6 +1260,32 @@ def test_nearly_horizontal_grid_needs_box_pixels(tmp_path, degrees, index, edit)
     assert result["status"] == "fail"
     assert result["checks"]["box_hue_shape"]["observed"] < 48
     assert index not in result.get("gridFrames", [])
+
+
+@pytest.mark.parametrize("degrees,index", [(-.75, 26), (-1.25, 43), (-1.75, 11)])
+@pytest.mark.parametrize("edit", ["missing_at", "swap_at", "partner"])
+def test_clipped_grid_requires_box_in_each_frame(tmp_path, degrees, index, edit):
+    path = encode(tmp_path / "edited.mp4", texture="rotated", angle=np.deg2rad(degrees), box=True,
+                  grid_width=7, grid_shift=8, **{edit: True if edit == "partner" else index})
+    result = verify_output(path, "A blue cube moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert index not in result.get("gridFrames", [])
+
+
+def test_grid_tip_needs_pitch_and_decoded_support():
+    from src.analysis.verification import _exclude_grid_tips
+
+    totals = np.full(160, 100)
+    hits = np.zeros_like(totals)
+    edges = np.array([45, 52, 97, 104, 149, 156])
+    reliable = np.ones(160, dtype=bool)
+    _exclude_grid_tips(reliable, edges, hits, totals)
+    assert reliable.all()
+    hits[:3] = 40
+    _exclude_grid_tips(reliable, edges + [0, 0, 6, 6, 0, 0], hits, totals)
+    assert reliable.all()
+    _exclude_grid_tips(reliable, edges, hits, totals)
+    assert np.flatnonzero(~reliable).tolist() == [0, 1]
 
 
 def test_shallow_square_needs_matching_anchors_and_filled_interior():
