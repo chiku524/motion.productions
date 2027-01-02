@@ -44,7 +44,9 @@ def prepare(plan):
     """Choose this backend only when all foreground geometry is representable."""
     spec = plan.spec
     layers = spec.scene_layers or []
-    if spec.setting or not layers or spec.creation_mode != "blended" or spec.text_overlay:
+    if spec.setting and spec.setting not in ("rain", "snow"):
+        return False
+    if not layers or spec.creation_mode != "blended" or spec.text_overlay:
         return False
     if not re.search(r"\b(ball|sphere|circle|cube|box|block|square)\b", plan.prompt, re.I):
         return False
@@ -79,6 +81,8 @@ def prepare(plan):
         "warmth": (1 if temperature[1].lower() == "warm" else -1) if temperature else 0,
         "lightSize": .15 if softness and softness[1].lower() == "hard" else .54,
     }
+    if spec.setting:
+        recipe["weather"] = spec.setting
     spec.instance["studio"] = recipe
     recipe["surfaces"] = {}
     actions = spec.instance.get("actions") or []
@@ -318,6 +322,11 @@ def render_studio(spec, t, width, height, seed):
         lift = max(0., layer.get("bounce_floor", .76) * height - y) if layer.get("bounce") else 0.
         objects.append((layer, x, y, radius, color, pose["opacity"]))
         _shadow(frame, x, y + lift + radius * COS, radius, lift, color, side, recipe["lightSize"])
+    if recipe.get("weather"):
+        # The weather plane lies behind the actors. Their silhouettes
+        # occlude it without disturbing surface highlights.
+        from ..procedural.renderer import _apply_weather_overlay
+        frame = _apply_weather_overlay(frame, recipe["weather"], t, seed=seed, linear=True)
     for layer, x, y, radius, color, opacity in objects:
         extent = radius * (1.5 if layer["kind"] == "rect" else 1.) + 2
         left, right = max(0, int(x-extent)), min(width, int(x+extent)+1)

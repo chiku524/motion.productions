@@ -515,6 +515,7 @@ def compile_scene_plan(
                 if not entity.get("is_prop"):
                     entity["trajectory"] = travel[0].lower().split()[-1]
                     entity["directionality"] = "horizontal"
+    prompt_ids = {e["id"] for e in instruction.entities or [] if "id" in e}
     spec = build_spec_from_instruction(instruction, knowledge=knowledge, creation_seed=seed,
                                        generation_mode=mode)
     fixed = _FIXED.search(prompt) if mode == "production" else None
@@ -563,6 +564,13 @@ def compile_scene_plan(
                     layer["kind"] = "rect"
                     if spec.render_engine not in ("photoreal", "realistic"):
                         layer["width_radius"] = .075
+            if spec.setting in ("rain", "snow") and spec.render_engine in ("photoreal", "realistic"):
+                # The studio supplies precipitation directly. Only remove scenery
+                # added by the setting generator, never a requested actor.
+                props = {e["id"] for e in instruction.entities or [] if e.get("is_prop")} - prompt_ids
+                actors = [layer for layer in spec.scene_layers or [] if layer["id"] not in props]
+                if actors and all(layer["kind"] in ("circle", "rect") for layer in actors):
+                    spec.scene_layers = actors
         for binding in ([] if group else spec.instance.get("color_bindings", [])):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})

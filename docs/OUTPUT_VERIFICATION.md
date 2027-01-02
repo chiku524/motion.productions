@@ -118,6 +118,12 @@ At 256×144 many narrow rain streaks disappeared during encoding. For frames und
 
 At seed 8, two-second H.264 clips with an RGB (240, 48, 18) registry alias improved from 0/24 to 24/24 rain passes. The 24 snow controls passed before and after. Each set included both shapes, all four travel directions and 12, 24 and 60 fps. With a semantic alias for rain or an interpretation alias for snow, all 48 deliveries passed at default size and all 48 passed with an explicit 18% width or diameter. Rescoring these 96 files for the other setting failed every time. Other palettes, resolutions and seeds can affect contrast.
 
+### Weather behind a studio subject
+
+Moving edges on a glossy cube can look like falling streaks. Two snow clips passed an incorrect rain request when the verifier counted marks on a cube moving down at 24 fps or right at 60 fps. For a tracked single subject, it now maps the sampled bounding box back into the native crop and excludes particle starts inside or immediately adjacent to it. The margin accounts for the contrast samples and vertical streak length. Heavy foreground coverage can leave too little visible weather for a pass.
+
+All 48 two-second [studio weather](STUDIO.md#rain-and-snow) deliveries passed at 256×144 with seed 8. They used a glossy RGB (240, 48, 18) ball or cube moving in four directions, warm light from the right, fixed camera, semantic rain or interpretation snow aliases, and 12, 24 or 60 fps. Four rightward 1280×720 deliveries at 24 fps also passed. All 52 failed when rescored for the opposite weather. These measurements cover a single foreground subject.
+
 ## Single subject travel
 
 For a single subject moving left, right, up or down, the verifier measures progress along the requested axis in every decoded frame. During a horizontal camera pan it adds the measured camera offset to each horizontal position. A missing track or camera offset leaves direction unsupported. The existing direction result reports net displacement. The top-level `travel` object gives the largest backward excursion and forward step, their zero-based frame numbers and the forward step limit.

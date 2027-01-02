@@ -470,8 +470,11 @@ def _targets(prompt, plan, report):
     # and its single subject together at the measured delivery rate.
     complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
                       "collision", "crossing", "orbit"}
-    weather_scene = weather and not (complex_motion.intersection(wants) or studio)
-    if weather and fps and (weather_miss or shape in failed or (weather_scene and failed & {size, "direction"})):
+    weather_scene = weather and not complex_motion.intersection(wants)
+    contextual = {size, "direction"}
+    if studio:
+        contextual.update(surface, {"fixed_background"})
+    if weather and fps and (weather_miss or shape in failed or (weather_scene and failed & contextual)):
         fields = {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
             fields["colors"] = [_probe_color(wants["rgb"])]
@@ -479,6 +482,8 @@ def _targets(prompt, plan, report):
                 fields["box"] = True
             if weather_scene and "direction" in wants:
                 fields["travel"] = wants["direction"]
+            if weather_scene and studio:
+                fields.update(surface, studio=True)
             if weather_scene and size in wants:
                 fields[size] = round(wants[size], 6)
         if fps != 24:
@@ -539,7 +544,7 @@ def _targets(prompt, plan, report):
         if "direction" in wants:
             fields["travel"] = wants["direction"]
         yield "balanced", json.dumps(fields, sort_keys=True)
-    elif studio and failed.intersection(surface) and "rgb" in wants:
+    elif studio and not weather_scene and failed.intersection(surface) and "rgb" in wants:
         if wants.get("box"):
             surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
@@ -824,15 +829,9 @@ def _probe_prompt(fields):
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
     measure = "box_width" if fields.get("box") else "diameter"
-    if "weather" in fields:
-        if not fields["colors"]:
-            return fields["weather"] + "."
-        shape = "cube" if fields.get("box") else "ball"
-        move = f" moves {fields['travel']}" if "travel" in fields else ""
-        label = "Width" if fields.get("box") else "Diameter"
-        size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
-        return f"A {fields['colors'][0]} {shape}{move} in the {fields['weather']}.{size}"
-    if "count" in fields or measure in fields or _SURFACE_CHECKS.intersection(fields):
+    if "weather" in fields and not fields["colors"]:
+        return fields["weather"] + "."
+    if "weather" in fields or "count" in fields or measure in fields or _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
         softness = fields["shadow_softness"] + " " if "shadow_softness" in fields else ""
@@ -857,7 +856,9 @@ def _probe_prompt(fields):
             move = " " + _route_prompt(fields)
         label = "Width" if fields.get("box") else "Diameter"
         size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
-        return f"A {finish}{fields['colors'][0]} {shape}{move}.{size}{light} Fixed camera."
+        setting = f" in the {fields['weather']}" if "weather" in fields else ""
+        camera = " Fixed camera." if not setting or fields.get("studio") else ""
+        return f"A {finish}{fields['colors'][0]} {shape}{move}{setting}.{size}{light}{camera}"
     if fields.get("starfield"):
         return "Space. Fixed camera."
     if fields.get("skyline") or fields.get("mountain_range"):
@@ -1101,7 +1102,8 @@ def _probe_hit(fields, result):
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        if (result.get("fps") != 24 or result.get("frames") != 48
+        fps = fields.get("fps", 24) if "weather" in fields else 24
+        if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
             return False
@@ -1116,6 +1118,10 @@ def _probe_hit(fields, result):
                 or request.get("direction") != fields.get("travel")):
             return False
         required = {"falling_" + fields["weather"], "video_frames", "audio_duration"}
+        if fields.get("studio"):
+            if (result.get("appearanceRequest") or {}).get("controls", {}) != controls:
+                return False
+            required.update(controls, {"fixed_background"})
         if colors:
             required.add("box_hue_shape" if fields.get("box") else "ball_hue_shape")
         if "travel" in fields:

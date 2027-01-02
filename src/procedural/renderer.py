@@ -110,13 +110,17 @@ def _apply_weather_overlay(
     t: float,
     *,
     seed: int = 0,
+    linear: bool = False,
 ) -> "np.ndarray":
-    """Rain streaks or snow flakes for weather settings (stable particles, not flicker)."""
+    """Advect precipitation in display values or in the studio's linear light."""
     s = (setting or "").strip().lower()
     if s not in ("rain", "snow"):
         return frame
     h, w = frame.shape[:2]
     out = frame.astype(np.float32)
+    # The studio compresses highlights after compositing. Leave radiance
+    # unclipped here so the particles share the same exposure as the subject.
+    rain_light, snow_light = (1., 1.) if linear else (248., 240.)
     # Stable particle IDs — advect with time instead of reseeding every frame
     rng = np.random.default_rng(abs(int(seed)) % (2**31))
     if s == "rain":
@@ -140,7 +144,7 @@ def _apply_weather_overlay(
             x1 = min(w, x + thickness)
             streak = out[y0:y1, x:x1, :]
             # Keep narrow rain streaks visible against bright, overcast skies.
-            streak[:] = streak * (1 - alpha) + 248.0 * alpha
+            streak[:] = streak * (1 - alpha) + rain_light * alpha
         yy = np.linspace(0, 1, h, dtype=np.float32)[:, None]
         wet = np.clip((yy - 0.7) / 0.3, 0, 1)
         out = out * (1.0 - 0.12 * wet[..., None])
@@ -158,8 +162,8 @@ def _apply_weather_overlay(
             r = int(radii[i])
             y0, y1 = max(0, y - r), min(h, y + r + 1)
             x0, x1 = max(0, x - r), min(w, x + r + 1)
-            out[y0:y1, x0:x1, :] = np.clip(out[y0:y1, x0:x1, :] * 0.55 + 240.0 * 0.45, 0, 255)
-    return np.clip(out, 0, 255).astype(np.uint8)
+            out[y0:y1, x0:x1, :] = out[y0:y1, x0:x1, :] * 0.55 + snow_light * 0.45
+    return out if linear else np.clip(out, 0, 255).astype(np.uint8)
 
 
 def _mountain_background(xx, yy, seed):

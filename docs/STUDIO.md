@@ -17,6 +17,14 @@ The preview's `studio` field identifies `analytic-studio.v1`, per-actor surface 
 
 The camera uses orthographic projection. View rays intersect analytic spheres and rotated boxes. Lighting uses a GGX specular term, diffuse fill and reflected studio panels. The floor uses a seeded gradient, softened projected shadows and approximate color bleed. Bounce height affects contact shadows. Tracking centers the lead actor. Another subject can leave the frame.
 
+## Rain and snow
+
+> A glossy red cube moves right in the snow. Warm light from the right. Fixed camera.
+
+A studio shot with supported geometry can use rain or snow directly or through a semantic or interpretation alias. Look for `studio.weather` in the preview. The planner omits automatically generated scenery such as clouds for these shots. An explicitly requested unsupported actor such as a tree still triggers the procedural fallback.
+
+Seeded streaks or drifting flakes occupy a single plane behind the subjects. The studio composites them in linear light before shading the visible object surfaces and applying the display transform. Opaque subjects therefore block the precipitation. This is a studio effect. It does not simulate wet materials, splashes, accumulation, particle reflections or a three-dimensional outdoor environment. See [decoded weather checks](OUTPUT_VERIFICATION.md#weather-settings).
+
 ## Ball diameter
 
 > A red ball moves right. Diameter 20% of frame width. Fixed camera.

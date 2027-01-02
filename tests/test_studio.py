@@ -560,7 +560,51 @@ def test_named_colors_materials_and_motion(config):
     assert numeric.preview()["studio"]["roughness"] == .42
 
 
+@pytest.mark.parametrize("weather", ["rain", "snow"])
+def test_weather_is_behind_the_studio_subject(config, weather):
+    plan = compile_scene_plan(f"A glossy red ball in the {weather}. Fixed camera.", 2, config=config, seed=42)
+    assert plan.preview()["studio"]["weather"] == weather
+    wet = render(plan)
+    later = render(plan, .25)
+    plan.spec.instance["studio"].pop("weather")
+    dry = render(plan)
+    inside = dry[:, :, 0].astype(int) - dry[:, :, 1] > 80
+    assert inside.sum() > 500
+    assert np.array_equal(wet[inside], dry[inside])
+    assert np.count_nonzero(np.any(wet != later, axis=2)) > 100
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("setting,domain,shape,travel,fps", [
+    ("rain", "semantic", "ball", "left", 24),
+    ("snow", "interpretation", "cube", "right", 60),
+    ("snow", "interpretation", "cube", "down", 24),
+])
+def test_decoded_studio_weather(config, tmp_path, setting, domain, shape, travel, fps):
+    config["output"].update(width=256, height=144, fps=fps)
+    config["registry_mappings"] = [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18),
+        dict(domain=domain, key="private", target="setting", name="Private Vale", value=setting)]
+    prompt = f"A glossy Private Ember {shape} moves {travel} in the Private Vale. Warm light from the right. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert plan.preview()["studio"]["weather"] == setting
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "wet.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    for key in ("falling_" + setting, "direction", "finish", "light_cast", "light_side", "fixed_background"):
+        assert report["checks"][key]["status"] == "pass"
+    other = "rain" if setting == "snow" else "snow"
+    wrong = verify_output(path, prompt.replace("Private Vale", other), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_" + other]["status"] == "fail"
+
+
 def test_fallback_is_explicit_and_not_used_for_discovery(config):
+    cube = compile_scene_plan("A red cube in the snow.", 2, config=config, seed=42)
+    assert cube.preview()["studio"]["weather"] == "snow"
+    tree = compile_scene_plan("A red ball and a tree in the rain.", 2, config=config, seed=42)
+    assert tree.preview()["studio"] is None
+    assert any(layer["kind"] == "tree" for layer in tree.spec.scene_layers)
     forest = compile_scene_plan("A red ball in a forest.", 2, config=config)
     assert forest.preview()["studio"] is None
     assert any("grading" in warning for warning in forest.warnings)

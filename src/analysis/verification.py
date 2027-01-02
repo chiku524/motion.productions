@@ -2315,12 +2315,7 @@ def _video(path, wants):
             if frames >= (MAX_SECONDS + 1) * fps:
                 raise ValueError("video too long")
             native = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
-            if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
-                marks = particles(native, wants["weather"])
-                if previous_marks is not None:
-                    setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
-                previous_marks = marks
-            elif wants.get("skyline") and min(h, w) >= 120:
+            if wants.get("skyline") and min(h, w) >= 120:
                 setting_pairs.append(lit_skyline(native))
             elif wants.get("starfield") and min(h, w) >= 120:
                 marks = star_centers(native)
@@ -2383,6 +2378,11 @@ def _video(path, wants):
             candidate = candidates[0] if candidates and len(candidates) == 1 else None
             region = point or candidate
             box = region[2] if region else None
+            if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
+                marks = particles(native, wants["weather"], box=box, step=step)
+                if previous_marks is not None:
+                    setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
+                previous_marks = marks
             if "box_width" in measurements and box:
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
