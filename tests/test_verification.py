@@ -1113,6 +1113,8 @@ def test_shifted_grid_requires_consistent_measurements(tmp_path, box, texture):
 @pytest.mark.parametrize("degrees,shift,box", [
     (.5, 19, False), (-.5, 19, True), (.5, 0, True), (-.5, 0, False),
     (1, 0, True), (-1, 19, True), (1.5, 19, False), (-1.5, 0, False),
+    (.5, 19, True), (-.5, 0, True), (1, 19, True), (-1, 0, True),
+    (1.5, 19, True), (-1.5, 0, True),
 ])
 def test_nearly_horizontal_grid(tmp_path, degrees, shift, box):
     path = encode(tmp_path / "shallow.mp4", texture="rotated", angle=np.deg2rad(degrees),
@@ -1246,6 +1248,34 @@ def test_grid_edge_needs_independent_anchors_and_consistent_geometry():
         assert len(track(anchors + [(None, point(70, 60))])) == 4
         # Interior confirmations cannot become independent edge anchors.
         assert len(track(anchors[:2] + [(None, point(57))] + anchors[2:] + edge)) == 5
+
+
+@pytest.mark.parametrize("degrees,index", [(.5, 39), (-.5, 46), (1, 22), (-1, 29), (1.5, 4), (-1.5, 47)])
+@pytest.mark.parametrize("edit", ["missing_at", "swap_at"])
+def test_nearly_horizontal_grid_needs_box_pixels(tmp_path, degrees, index, edit):
+    path = encode(tmp_path / "edited.mp4", texture="rotated", angle=np.deg2rad(degrees), box=True,
+                  grid_width=7, grid_shift=19 if degrees > 0 else 0, **{edit: index})
+    result = verify_output(path, "A blue cube moves right. Fixed camera.", 2)
+    assert result["status"] == "fail"
+    assert result["checks"]["box_hue_shape"]["observed"] < 48
+    assert index not in result.get("gridFrames", [])
+
+
+def test_shallow_square_needs_matching_anchors_and_filled_interior():
+    from src.analysis.verification import _consistent_grid_run, _shallow_square
+
+    y, x = np.indices((100, 100))
+    square = (abs(x-50) < 24) & (abs(y-50) < 24)
+    visible = (abs(x-50) < 21) & (abs(y-50) < 21)
+    candidate = _shallow_square(visible, square)
+    assert candidate and candidate[3] == "shallow"
+    assert _shallow_square(visible, square & (abs(y-50) > 1)) is None
+    assert _shallow_square(visible, (x-50)**2 + (y-50)**2 < 24**2) is None
+    before = (.45, .5, (21, 26, 50, 48))
+    after = (.55, .5, (33, 26, 44, 48))
+    assert _consistent_grid_run(before, [candidate], after, visible.shape)
+    assert not _consistent_grid_run(before, [candidate[:3]], after, visible.shape)
+    assert not _consistent_grid_run(before, [candidate], (.55, .5, (35, 26, 40, 48)), visible.shape)
 
 
 def test_grid_run_rejects_jump_or_size_change():

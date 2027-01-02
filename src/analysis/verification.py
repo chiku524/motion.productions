@@ -1263,7 +1263,60 @@ def _projected_grid(frame, x, y, box, candidates):
             visible &= (valid & (np.convolve(lines, kernel, "same") == 0))[bins]
         return visible
 
+    if box and abs(angle) < 2 and candidates is not None:
+        pending = []
+        point = _fit_grid(frame, x, y, box, pending, exposed, projected=True)
+        if point:
+            return point
+        square = _shallow_square(exposed(2), mask)
+        candidates.extend([square] if square else pending)
+        return None
     return _fit_grid(frame, x, y, box, candidates, exposed, projected=True)
+
+
+def _shallow_square(visible, mask):
+    """Measure a filled square between almost parallel sides for track confirmation."""
+    y, x = np.nonzero(visible & mask)
+    if len(x) < 100:
+        return None
+
+    def bounds(coords):
+        counts = np.bincount(coords)
+        start, last = np.flatnonzero(counts >= .25*counts.max())[[0, -1]]
+        return int(start), int(last+1)
+
+    left, right = bounds(x)
+    top, bottom = bounds(y)
+    if min(right-left, bottom-top) < 24:
+        return None
+    # First include fully filled rows and columns adjacent to the
+    # exclusion margin. Continue only along the shorter axis.
+    for step in range(9):
+        width, height = right-left, bottom-top
+        if step < 3 or width < height:
+            if left and mask[top:bottom, left-1].all():
+                left -= 1
+            if right < mask.shape[1] and mask[top:bottom, right].all():
+                right += 1
+        if step < 3 or height < width:
+            if top and mask[top-1, left:right].all():
+                top -= 1
+            if bottom < mask.shape[0] and mask[bottom, left:right].all():
+                bottom += 1
+        if (width, height) == (right-left, bottom-top):
+            break
+    width, height = right-left, bottom-top
+    region = np.s_[top:bottom, left:right]
+    if (min(width, height) < .9*max(width, height) or mask[region].mean() < .995
+            or len(x) < .5*width*height or visible[region].sum() > 1.02*len(x)):
+        return None
+    inside = (x >= left) & (x < right) & (y >= top) & (y < bottom)
+    if inside.mean() < .995:
+        return None
+    cx, cy = (left+right-1)/2, (top+bottom-1)/2
+    if (np.hypot(x[inside]-cx, y[inside]-cy) > .52*max(width, height)).sum() < .01*width*height:
+        return None
+    return (cx/mask.shape[1], cy/mask.shape[0], (left, top, width, height), "shallow")
 
 
 @lru_cache(maxsize=32)
@@ -1813,6 +1866,10 @@ def _consistent_grid_run(before, pending, after, shape):
     """Require measured centers and sizes to agree with both confident observations."""
     start, end = np.array(before[:2]), np.array(after[:2])
     size = np.array(before[2][2:])
+    if len(pending) <= 2 and all(p[3:] == ("shallow",) for p in pending):
+        # Opposite sides can merge with different stripes on entry and
+        # exit. Compare both anchors and candidates to their shared scale.
+        size = (size + after[2][2:])/2
     tolerance = np.maximum(2., size*.08)
     if np.any(np.abs(size-after[2][2:]) > tolerance):
         return False
