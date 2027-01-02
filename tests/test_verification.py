@@ -590,6 +590,26 @@ def test_setting_alias_requires_decoded_falling_motion(tmp_path, domain, label, 
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("shape,travel,fps", [("ball", "up", 12), ("cube", "down", 24), ("ball", "right", 60)])
+def test_rain_survives_small_frame_encoding(tmp_path, shape, travel, fps):
+    cfg = {"generation_mode": "production", "render": {"engine": "procedural"},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18),
+                                 dict(domain="semantic", target="setting", key="vale", name="Private Vale", value="rain")]}
+    prompt = f"A Private Ember {shape} moves {travel} in the Private Vale."
+    gen = ProceduralVideoGenerator(config=cfg)
+    plan = gen.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "rain.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["falling_rain"]["status"] == "pass"
+    assert json.loads(json.dumps(report["weatherRequest"])) == {
+        "setting": "rain", "rgb": [240, 48, 18], "box": shape == "cube", "direction": travel}
+    wrong = verify_output(path, prompt.replace("Private Vale", "snow"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_snow"]["status"] == "fail"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
 @pytest.mark.parametrize("color,weather", [("red", "rain"), ("red", "snow"), ("blue", "snow")])
 def test_subject_color_does_not_tint_weather(tmp_path, color, weather):
     cfg = {"generation_mode": "production", "render": {"engine": "procedural"},

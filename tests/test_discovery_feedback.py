@@ -1471,6 +1471,41 @@ def test_setting_failure_separates_language_and_delivery(monkeypatch, weather):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("weather,shape,size,fps", [("rain", "cube", "Width", 12), ("snow", "ball", "Diameter", 60)])
+def test_weather_retry_keeps_subject_and_direction(monkeypatch, weather, shape, size, fps):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    config = {"registry_mappings": [
+        dict(domain="interpretation", target="setting", key="vale", name="Private Vale", value=weather),
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18)]}
+    prompt = f"A Private Ember {shape} moves down in the Private Vale. {size} 18% of frame width."
+    plan = compile_scene_plan(prompt, 2, config=config, seed=8)
+    failed = {"direction": {"status": "fail"}, "falling_" + weather: {"status": "fail"}}
+    feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": failed})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    measure = "box_width" if shape == "cube" else "diameter"
+    expected = {"weather": weather, "colors": ["#f03012"], "travel": "down", measure: .18, "fps": fps}
+    if shape == "cube":
+        expected["box"] = True
+    assert json.loads(row["target"]) == expected
+    original = feedback._probe_hit
+
+    def check_retry(fields, result):
+        for key, value in {measure: .2, "travel": "up", "colors": ["blue"], "fps": 24,
+                           "box": shape != "cube", "weather": "snow" if weather == "rain" else "rain"}.items():
+            assert not original({**fields, key: value}, result)
+        for key in (measure, "falling_" + weather, "direction", "video_frames", "audio_duration",
+                    "box_hue_shape" if shape == "cube" else "ball_hue_shape"):
+            assert not original(fields, dict(result, checks={k: v for k, v in result["checks"].items() if k != key}))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 def test_contrast_failure_preserves_weather_and_color_only(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     record("A blue ball in the snow.", "ball_hue_shape")

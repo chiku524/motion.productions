@@ -120,17 +120,21 @@ def _apply_weather_overlay(
     # Stable particle IDs — advect with time instead of reseeding every frame
     rng = np.random.default_rng(abs(int(seed)) % (2**31))
     if s == "rain":
-        n = max(40, (h * w) // 900)
+        n = max(64, (h * w) // 900)
         xs = rng.integers(0, w, size=n)
         y0s = rng.random(n)
         speeds = 0.55 + 0.75 * rng.random(n)
-        lengths = rng.integers(6, 14, size=n)
+        compact = h < 288
+        lengths = rng.integers(9 if compact else 6, 14, size=n)
         alphas = 0.35 + 0.25 * rng.random(n)
         for i in range(n):
             x = int(xs[i])
             y0 = int(((y0s[i] + t * speeds[i]) % 1.0) * h) % h
             length = int(lengths[i])
-            thickness = 1 if (i % 5) else 2
+            # One-pixel streaks often disappear after downsampling and
+            # H.264 encoding on small deliveries. Keep a mix of widths.
+            wide = i % 3 != 2 if compact else i % 5 == 0
+            thickness = 2 if wide else 1
             y1 = min(h, y0 + length)
             alpha = float(alphas[i])
             x1 = min(w, x + thickness)

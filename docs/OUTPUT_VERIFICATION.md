@@ -112,6 +112,12 @@ The detector samples a central crop up to 480×320 at native resolution. It find
 
 Two local 320×192 clips at 24 fps used the test aliases Winter Veil (interpretation, snow) and Cloud Burst (semantic, rain). All 47 adjacent frame pairs in each clip showed the expected motion. Regression tests reject swapped settings, reversed motion, frozen frames and a frozen second half. Results depend on contrast and particle size. Other falling patterns can resemble precipitation.
 
+The report's `weatherRequest` gives the resolved setting and any single foreground subject's RGB, box flag and direction. The [balanced worker](DISCOVERY_FEEDBACK.md) uses these values to match a retry with the request. Falling motion and subject visibility are scored separately from decoded pixels.
+
+At 256×144 many narrow rain streaks disappeared during encoding. For frames under 288 pixels tall the procedural renderer now draws two out of three streaks two pixels wide and uses lengths from 9 to 13 pixels. Rain has a minimum of 64 streaks. The detector and its thresholds are unchanged.
+
+At seed 8, two-second H.264 clips with an RGB (240, 48, 18) registry alias improved from 0/24 to 24/24 rain passes. The 24 snow controls passed before and after. Each set included both shapes, all four travel directions and 12, 24 and 60 fps. With a semantic alias for rain or an interpretation alias for snow, all 48 deliveries passed at default size and all 48 passed with an explicit 18% width or diameter. Rescoring these 96 files for the other setting failed every time. Other palettes, resolutions and seeds can affect contrast.
+
 ## Single subject travel
 
 For a single subject moving left, right, up or down, the verifier measures progress along the requested axis in every decoded frame. During a horizontal camera pan it adds the measured camera offset to each horizontal position. A missing track or camera offset leaves direction unsupported. The existing direction result reports net displacement. The top-level `travel` object gives the largest backward excursion and forward step, their zero-based frame numbers and the forward step limit.

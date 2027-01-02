@@ -3689,6 +3689,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     # lighting check alone doesn't say which light or subject was tested.
     controls = {k: wants[k] for k in ("finish", "finish_1", "finish_2", "light_side", "light_cast", "shadow_softness")
                 if k in wants}
+    if "weather" in wants:
+        report["weatherRequest"] = {"setting": wants["weather"], "rgb": wants.get("rgb"),
+                                    "box": bool(wants.get("box")), "direction": wants.get("direction")}
     if "bounce" in wants and wants.get("ball") and "rgb" in wants:
         report["bounceRequest"] = {
             "rgb": wants["rgb"], "count": wants["bounce"], "direction": wants.get("direction"),

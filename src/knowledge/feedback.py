@@ -460,15 +460,30 @@ def _targets(prompt, plan, report):
             yield "balanced", json.dumps(fields, sort_keys=True)
     weather = wants.get("weather")
     weather_miss = weather and "falling_" + weather in failed
-    if weather and (weather_miss or "ball_hue_shape" in failed):
-        colors = [_probe_color(wants["rgb"])] if wants.get("ball") and "rgb" in wants else []
-        yield "balanced", json.dumps({"weather": weather, "colors": colors}, sort_keys=True)
-        if weather_miss:
-            yield "semantic", json.dumps(["setting", weather])
+    if weather_miss:
+        yield "semantic", json.dumps(["setting", weather])
     studio = (getattr(plan.spec, "instance", None) or {}).get("studio")
     surface = {k: wants[k] for k in _SURFACE_CHECKS if k in wants}
     size = "box_width" if wants.get("box") else "diameter"
     shape = "box_hue_shape" if wants.get("box") else "ball_hue_shape"
+    # A foreground color can change particle contrast. Retry the setting
+    # and its single subject together at the measured delivery rate.
+    complex_motion = {"path", "bounce", "pan", "paths", "tracks", "following", "placement",
+                      "collision", "crossing", "orbit"}
+    weather_scene = weather and not (complex_motion.intersection(wants) or studio)
+    if weather and fps and (weather_miss or shape in failed or (weather_scene and failed & {size, "direction"})):
+        fields = {"weather": weather, "colors": []}
+        if "rgb" in wants and (wants.get("ball") or wants.get("box")):
+            fields["colors"] = [_probe_color(wants["rgb"])]
+            if wants.get("box"):
+                fields["box"] = True
+            if weather_scene and "direction" in wants:
+                fields["travel"] = wants["direction"]
+            if weather_scene and size in wants:
+                fields[size] = round(wants[size], 6)
+        if fps != 24:
+            fields["fps"] = fps
+        yield "balanced", json.dumps(fields, sort_keys=True)
     sized = (size in wants and "rgb" in wants and not wants.get("pan")
              and failed.intersection({size, shape, "direction"} | set(surface)))
     # Reproduce straight travel and studio appearance together. A static
@@ -513,7 +528,7 @@ def _targets(prompt, plan, report):
                 if studio:
                     fields.update(surface, studio=True)
                 yield "balanced", json.dumps(fields, sort_keys=True)
-    elif sized or moving_surface:
+    elif (sized or moving_surface) and not weather_scene:
         fields = {"colors": [_probe_color(wants["rgb"])]}
         if sized:
             fields[size] = round(wants[size], 6)
@@ -534,7 +549,7 @@ def _targets(prompt, plan, report):
             group = None
     if group:
         yield "balanced", group
-    elif single_path or ((sized or moving_surface) and "direction" in wants):
+    elif weather_scene or single_path or ((sized or moving_surface) and "direction" in wants):
         pass  # The combined probe already includes travel.
     elif ("direction" in wants and "pan" not in wants and "bounce" not in wants and "path" not in wants
           and "rgb" in wants and (wants.get("ball") or wants.get("box"))
@@ -809,6 +824,14 @@ def _probe_prompt(fields):
         cues = ", plus ".join(f"sound named {name}" for name in _MIX_NAMES[:count])
         return f"Mono mix: {cues}. A solid blue frame. No motion."
     measure = "box_width" if fields.get("box") else "diameter"
+    if "weather" in fields:
+        if not fields["colors"]:
+            return fields["weather"] + "."
+        shape = "cube" if fields.get("box") else "ball"
+        move = f" moves {fields['travel']}" if "travel" in fields else ""
+        label = "Width" if fields.get("box") else "Diameter"
+        size = f" {label} {100*fields[measure]:.4f}% of frame width." if measure in fields else ""
+        return f"A {fields['colors'][0]} {shape}{move} in the {fields['weather']}.{size}"
     if "count" in fields or measure in fields or _SURFACE_CHECKS.intersection(fields):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
@@ -851,9 +874,6 @@ def _probe_prompt(fields):
     if "path" in fields:
         shape = "box" if fields.get("box") else "ball"
         return f"A {fields['colors'][0]} {shape} {_route_prompt(fields)}"
-    if "weather" in fields:
-        subject = f"A {fields['colors'][0]} ball in the " if fields["colors"] else ""
-        return subject + fields["weather"] + "."
     kind = fields.get("group")
     colors = fields["colors"]
     shapes = ["box" if box else "ball" for box in fields.get("boxes", [False] * len(colors))]
@@ -1086,6 +1106,26 @@ def _probe_hit(fields, result):
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
             return False
     measure = "box_width" if fields.get("box") else "diameter"
+    if "weather" in fields:
+        request = result.get("weatherRequest") or {}
+        colors = [_probe_color(request["rgb"])] if request.get("rgb") is not None else []
+        fps = fields.get("fps", 24)
+        if (result.get("fps") != fps or result.get("frames") != 2*fps
+                or request.get("setting") != fields["weather"] or colors != fields["colors"]
+                or request.get("box") != bool(fields.get("box"))
+                or request.get("direction") != fields.get("travel")):
+            return False
+        required = {"falling_" + fields["weather"], "video_frames", "audio_duration"}
+        if colors:
+            required.add("box_hue_shape" if fields.get("box") else "ball_hue_shape")
+        if "travel" in fields:
+            required.add("direction")
+        if measure in fields or measure in checks:
+            expected = checks.get(measure, {}).get("expected")
+            if not isinstance(expected, (int, float)) or round(expected, 6) != fields.get(measure):
+                return False
+            required.add(measure)
+        return all(checks.get(name, {}).get("status") == "pass" for name in required)
     if surface or measure in fields:
         if measure in fields:
             expected = checks.get(measure, {}).get("expected")
@@ -1113,11 +1153,6 @@ def _probe_hit(fields, result):
         shape = "box_hue_shape" if fields.get("box") else "ball_hue_shape"
         motion = "waypoints" if "path" in fields else "direction"
         return all(checks.get(k, {}).get("status") == "pass" for k in (shape, motion))
-    if "weather" in fields:
-        required = {"falling_" + fields["weather"]}
-        if fields["colors"]:
-            required.add("ball_hue_shape")
-        return all(checks.get(name, {}).get("status") == "pass" for name in required)
     kind = fields.get("group")
     if kind is None:
         return False
