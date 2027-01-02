@@ -292,7 +292,11 @@ def _counted_bounces(plan: ScenePlan, match: re.Match) -> None:
     if plan.spec.audio_presence == "sfx" and plan.instruction.audio_presence == "sfx":
         # Keep unrelated transient beds out of the measured impact timeline.
         plan.spec.audio_presence = plan.instruction.audio_presence = "events"
-    plan.spec.sfx_events = [e for e in plan.spec.sfx_events or [] if e.get("kind") != "bounce"] + hits
+    replaced = {"bounce"}
+    if plan.spec.setting in ("rain", "snow") and _BOUNCE_AUDIO.search(plan.prompt):
+        # Inferred weather accents would add unrequested contact onsets.
+        replaced.add("drip" if plan.spec.setting == "rain" else "rustle")
+    plan.spec.sfx_events = [e for e in plan.spec.sfx_events or [] if e.get("kind") not in replaced] + hits
     plan.bindings.append({"domain": "motion", "key": "bounce", "target": ball["id"],
                           **({"defaultCount": count} if implicit else {"count": count}),
                           **({"contactTimes": times} if schedule else {}),
@@ -564,13 +568,18 @@ def compile_scene_plan(
                     layer["kind"] = "rect"
                     if spec.render_engine not in ("photoreal", "realistic"):
                         layer["width_radius"] = .075
-            if spec.setting in ("rain", "snow") and spec.render_engine in ("photoreal", "realistic"):
-                # The studio supplies precipitation directly. Only remove scenery
+            if spec.setting in ("rain", "snow") and (bounce or spec.render_engine in ("photoreal", "realistic")):
+                # The renderer supplies precipitation directly. Only remove scenery
                 # added by the setting generator, never a requested actor.
                 props = {e["id"] for e in instruction.entities or [] if e.get("is_prop")} - prompt_ids
                 actors = [layer for layer in spec.scene_layers or [] if layer["id"] not in props]
                 if actors and all(layer["kind"] in ("circle", "rect") for layer in actors):
                     spec.scene_layers = actors
+                    if bounce and fixed:
+                        spec.instance["studio_background"] = True
+                        # Keep generated offsets from clipping a directed arc.
+                        if not any(m["target"] == "composition_balance" for m in matches):
+                            spec.composition_balance = "balanced"
         for binding in ([] if group else spec.instance.get("color_bindings", [])):
             match = re.search(r"\b" + r"\s+".join(map(re.escape, binding["name"].split())) + r"\b", prompt, re.I)
             plan.bindings.append({**binding, "span": list(match.span()) if match else None})

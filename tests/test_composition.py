@@ -529,6 +529,34 @@ def test_sized_bounce(config, tmp_path, engine, diameter):
     assert wrong["checks"]["diameter"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("engine,weather", [("photoreal", "rain"), ("procedural", "rain"),
+                                             ("photoreal", "snow"), ("procedural", "snow")])
+def test_weather_bounce_impact_timeline(config, tmp_path, engine, weather):
+    config["output"].update(width=256, height=144)
+    config["render"].update(engine=engine, upgrade_resolution=False)
+    config["registry_mappings"] = [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18),
+        dict(domain="semantic", key="vale", target="setting", name="Private Vale", value=weather)]
+    brief = ("Private Ember ball bounces twice to the left at 0.5s and 1.5s in the Private Vale "
+             "with progressively quieter impact sounds.")
+    prompt = "A glossy " + brief + " Warm light from the right." if engine == "photoreal" else "A " + brief
+    prompt += " Diameter 18% of frame width. Fixed camera."
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert not plan.warnings
+    assert plan.spec.setting == weather
+    assert [(e["kind"], e["t_sec"]) for e in plan.spec.sfx_events] == [("bounce", .5), ("bounce", 1.5)]
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "wet.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    for k in ("fixed_background", "bounce_timing", "impact_sync", "decreasing_energy", "diameter", "falling_" + weather):
+        assert report["checks"][k]["status"] == "pass"
+    other = "snow" if weather == "rain" else "rain"
+    wrong = verify_output(path, prompt.replace("Private Vale", other), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_" + other]["status"] == "fail"
+
+
 def test_sized_bounce_needs_vertical_space(config):
     config["output"].update(width=432, height=144)
     plan = compile_scene_plan("A red ball bounces twice. Diameter 26% of frame width.", 2, config=config)

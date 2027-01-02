@@ -124,6 +124,12 @@ Moving edges on a glossy cube can look like falling streaks. Two snow clips pass
 
 All 48 two-second [studio weather](STUDIO.md#rain-and-snow) deliveries passed at 256×144 with seed 8. They used a glossy RGB (240, 48, 18) ball or cube moving in four directions, warm light from the right, fixed camera, semantic rain or interpretation snow aliases, and 12, 24 or 60 fps. Four rightward 1280×720 deliveries at 24 fps also passed. All 52 failed when rescored for the opposite weather. These measurements cover a single foreground subject.
 
+### Weather and impact timing
+
+The verifier recognizes a visual setting alongside an explicit impact cue. It still treats “rain sounds” as an audio description. For a fixed camera, it excludes detected streak and flake pixels in the reference and current frame from the drift measurement. It maps each mark from the native crop to the sampled camera grid. The existing texture, visible area and mean drift limits still apply.
+
+In [timed weather shots](COMPOSITION.md#bounces-in-rain-or-snow), 12 of 48 clips failed the background check when precipitation counted as camera drift. After excluding detected marks all 48 passed and all 48 opposite-weather requests failed. The two-second H.264/AAC clips used 256×144, seed 8, an 18% diameter, two or three contacts in either horizontal direction, progressively quieter impacts, rain and snow aliases, both renderers and 12, 24 and 60 fps. At 24 fps, delaying the soundtrack by 125 ms failed impact timing in four clips. Brightening the second half failed the camera check on all four. Heavy precipitation can obscure the background needed for measurement.
+
 ### Two moving subjects in weather
 
 Try “A glossy red cube moves down, while a matte blue ball moves up in the snow. Warm light from the right. Fixed camera.”

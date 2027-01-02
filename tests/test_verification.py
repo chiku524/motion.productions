@@ -551,6 +551,32 @@ def test_renderer_returns_measured_report_for_same_plan(tmp_path, monkeypatch):
             thread.join()
 
 
+@pytest.mark.parametrize("weather,width,height", [("rain", 2, 12), ("snow", 5, 4)])
+@pytest.mark.parametrize("step", [1, 3, 5])
+def test_weather_camera_excludes_only_detected_marks(weather, width, height, step):
+    from src.analysis.verification import _background
+    from src.analysis.weather import particles
+
+    y, x = np.indices((389, 643))
+    clean = np.repeat((40+x//6)[..., None], 3, axis=2).astype(np.int16)
+    wet = clean.copy()
+    wet[131:131+height, 274:274+width] = 220
+    before, after = clean[::step, ::step], wet[::step, ::step]
+    excluded = np.zeros(before.shape[:2], dtype=bool)
+    assert len(particles(wet, weather, step=step, excluded=excluded)) == 1
+    assert np.array_equal(excluded, np.any(before != after, axis=2))
+    assert _background(after, before, [], {}, 1, excluded) == 0
+    assert _background(np.roll(after, 30, axis=1), before, [], {}, 1, excluded) > 5
+
+
+def test_impact_cue_does_not_turn_rain_audio_into_weather():
+    from src.analysis.verification import _requirements
+
+    for phrase in ("Rain sounds.", "No snow.", "Without rain.", "Sound of rain."):
+        wants, _ = _requirements("A red ball bounces twice with impact sounds. " + phrase, [])
+        assert "weather" not in wants
+
+
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
 @pytest.mark.parametrize("domain,label,weather,other", [
     ("interpretation", "Winter Veil", "snow", "rain"),

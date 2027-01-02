@@ -1022,6 +1022,34 @@ def test_timed_bounce_retries_keep_relative_contacts(monkeypatch, sized):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_weather_bounce_retry_preserves_impact_sync(monkeypatch):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A glossy red ball bounces twice to the left at 0.5s and 1.5s in the rain "
+              "with progressively quieter impact sounds. Warm light from the right. "
+              "Diameter 18% of frame width. Fixed camera.")
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": "photoreal"}}, seed=8)
+    for reason in ("falling_rain", "impact_sync", "bounces"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": 12, "checks": {reason: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    fields = json.loads(row["target"])
+    assert fields["weather"] == "rain" and fields["bounceFrames"] == [6, 18]
+    original = feedback._probe_hit
+
+    def check_retry(target, result):
+        assert not original(dict(target, weather="snow"), result)
+        assert not original({k: v for k, v in target.items() if k != "weather"}, result)
+        for key in ("falling_rain", "fixed_background", "impact_sync", "bounce_timing"):
+            assert not original(target, dict(result, checks={k: v for k, v in result["checks"].items() if k != key}))
+        return original(target, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_retry)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
 def test_legacy_bounce_requires_evidence():
     fields = dict(count=2, direction="right", impact=False, quieter=False)
     assert feedback._probe_prompt(fields) == "A red ball bounces twice to the right. Fixed camera."

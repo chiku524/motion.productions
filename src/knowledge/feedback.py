@@ -493,7 +493,8 @@ def _targets(prompt, plan, report):
     if studio:
         contextual.update(surface, {"fixed_background"})
     paired_moves = "tracks" in wants and "beats" not in wants
-    if weather and fps and not paired_moves and (weather_miss or shape in failed or (weather_scene and failed & contextual)):
+    if (weather and fps and not paired_moves and "bounce" not in wants
+            and (weather_miss or shape in failed or (weather_scene and failed & contextual))):
         fields = {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
             fields["colors"] = [_probe_color(wants["rgb"])]
@@ -521,6 +522,8 @@ def _targets(prompt, plan, report):
         silence = bool(wants.get("silence"))
         bounce_checks = {"ball_hue_shape", "diameter", "direction", "bounces", "bounce_timing", "fixed_background",
                          "audible_impacts", "impact_sync", "decreasing_energy", "silence"}
+        if weather:
+            bounce_checks.add("falling_" + weather)
         if (fps and wants.get("ball") and "rgb" in wants and not (impact and silence)
                 and wants.get("direction") in (None, "left", "right")
                 and not {"pan", "path"}.intersection(wants) and (studio or not surface)
@@ -530,6 +533,8 @@ def _targets(prompt, plan, report):
                       "quieter": bool(wants.get("quieter")), "silence": silence}
             if studio:
                 fields.update(surface, studio=True)
+            if weather:
+                fields["weather"] = weather
             if "diameter" in wants:
                 fields["diameter"] = round(wants["diameter"], 6)
             if "bounce_times" in wants and plan.duration > 0:
@@ -865,6 +870,8 @@ def _probe_prompt(fields):
                 prompt += f" to the {fields['direction']}"
             if "bounceFrames" in fields:
                 prompt += " at " + ", ".join(f"{frame/fields['fps']:.8f}s" for frame in fields["bounceFrames"])
+            if "weather" in fields:
+                prompt += " in the " + fields["weather"]
             if fields["impact"]:
                 prompt += " with " + ("progressively quieter " if fields["quieter"] else "") + "impact sounds"
             silent = " No sound." if fields.get("silence") else ""
@@ -999,6 +1006,10 @@ def _bounce_hit(fields, result, controls):
         return False
     checks = result.get("checks", {})
     required = {"video_frames", "audio_duration", "fixed_background", "ball_hue_shape", "bounces"} | controls.keys()
+    if (result.get("weatherRequest") or {}).get("setting") != fields.get("weather"):
+        return False
+    if "weather" in fields:
+        required.add("falling_" + fields["weather"])
     if "diameter" in fields or "diameter" in checks:
         expected = checks.get("diameter", {}).get("expected")
         if not isinstance(expected, (int, float)) or round(expected, 6) != fields.get("diameter"):

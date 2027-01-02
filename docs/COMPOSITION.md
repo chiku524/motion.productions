@@ -10,6 +10,12 @@ For one ball, request one to three contacts with “once”, “twice” or “t
 
 For “A blue ball bounces.” the planner uses two contacts by default. The motion binding calls this `defaultCount`. A plain horizontal bounce without a count or explicit impacts keeps its original trajectory. The [output check](OUTPUT_VERIFICATION.md#bounce-requests) requires at least one visible rebound when the brief leaves the count open.
 
+### Bounces in rain or snow
+
+Try “A glossy red ball bounces twice to the left at 0.5s and 1.5s in the rain with progressively quieter impact sounds. Diameter 18% of frame width. Warm light from the right. Fixed camera.”
+
+Put the weather after the contact times. Both engines support a single ball and a fixed camera. With explicit impact sounds the planner drops automatic rain drips or snow rustles so each audible onset corresponds to a bounce. The procedural shot omits generated scenery and changing film grain to keep the background stable. The [studio](STUDIO.md#rain-and-snow) places particles behind the subject. These controls do not simulate wet surfaces or changes to rebound physics.
+
 ### Fixed diameter during a bounce
 
 Try “A red ball bounces twice to the left at 0.5s and 1.5s with impact sounds. Diameter 26% of frame width. Fixed camera.”

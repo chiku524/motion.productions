@@ -319,7 +319,12 @@ def _requirements(prompt, bindings):
                 if settings.setdefault(label, binding["value"]) != binding["value"]:
                     conflicts.add(label)
     choices = "|".join(map(re.escape, sorted(settings, key=len, reverse=True)))
-    if not re.search(r"\b(?:no|without|avoid|sound|audio|sounds|music)\b", text):
+    # A recognized impact cue does not describe the setting. Keep the
+    # guard for unrelated audio such as "rain sounds" and negated scenery.
+    setting_context = re.sub(
+        r"\bwith (?:an? )?(?:(?:progressively|gradually|successively) )?(?:quieter )?"
+        r"(?:synchroni[sz]ed )?(?:impact|bounce|thump) sounds?\b", " ", text)
+    if not re.search(r"\b(?:no|without|avoid|sound|audio|sounds|music)\b", setting_context):
         setting = take(rf"(?:in (?:(?:a|the) )?)?({choices})(?: setting)?")
         if setting:
             if re.search(rf"\b(?:{choices})\b", text):
@@ -1893,9 +1898,9 @@ def _contacts(centers, height):
     return hits
 
 
-def _background(frame, first, boxes, measurements, index):
+def _background(frame, first, boxes, measurements, index, excluded=None):
     def outside(divisor):
-        keep = np.ones(frame.shape[:2], dtype=bool)
+        keep = ~excluded if excluded is not None else np.ones(frame.shape[:2], dtype=bool)
         for box in boxes:
             if box:
                 x, y, w, h = box
@@ -2303,6 +2308,7 @@ def _video(path, wants):
     previous = None
     last_disk = None
     previous_marks, setting_pairs = None, []
+    first_particles = current_particles = None
     ridge_history = deque()
     try:
         meta = next(reader)
@@ -2488,7 +2494,12 @@ def _video(path, wants):
                                 if wants.get("mirror") else frame.shape[1])
                     paired.append((pair, evidence))
             if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
-                marks = particles(native, wants["weather"], boxes=[box] if box else pair_boxes, step=step)
+                if wants.get("camera"):
+                    current_particles = np.zeros(frame.shape[:2], dtype=bool)
+                marks = particles(native, wants["weather"], boxes=[box] if box else pair_boxes, step=step,
+                                  excluded=current_particles)
+                if not frames:
+                    first_particles = current_particles
                 if previous_marks is not None:
                     setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
                 previous_marks = marks
@@ -2499,7 +2510,8 @@ def _video(path, wants):
             else:
                 if wants.get("camera"):
                     boxes = (first_box, box, *first_pair, *pair_boxes)
-                    drift.append(_background(frame, first, boxes, measurements, frames))
+                    excluded = first_particles | current_particles if first_particles is not None else None
+                    drift.append(_background(frame, first, boxes, measurements, frames, excluded))
                 elif wants.get("pan"):
                     drift.append(pan_offset(first, frame, [first_box] if first_box else first_pair,
                                             [box] if box else pair_boxes))

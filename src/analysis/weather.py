@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def particles(frame, weather, *, boxes=(), step=1):
+def particles(frame, weather, *, boxes=(), step=1, excluded=None):
     """Find small isolated marks on the native grid, keeping the analysis crop bounded."""
     h, w = frame.shape[:2]
     y0, x0 = max(0, h//2 - 160), max(0, w//2 - 240)
@@ -37,7 +37,17 @@ def particles(frame, weather, *, boxes=(), step=1):
         keep = (height >= 6) & (width >= 1) & (width <= 3)
     else:
         keep = (height >= 2) & (height <= 5) & (width >= 2) & (width <= 6)
-    return np.column_stack((x[keep], y[keep]))[:384]
+    indices = np.flatnonzero(keep)[:384]
+    if excluded is not None:
+        # Remove only high-contrast particle pixels from the camera test.
+        # Map native coordinates to the same sampling lattice as the drift.
+        for i in indices:
+            col, row = x[i]+x0+pad, y[i]+y0
+            a, b = (-row) % step, (-col) % step
+            visible = mask[y[i]+a:y[i]+height[i]:step, x[i]+b:x[i]+width[i]:step]
+            top, left = (row+a)//step, (col+b)//step
+            excluded[top:top+visible.shape[0], left:left+visible.shape[1]] |= visible
+    return np.column_stack((x[indices], y[indices]))
 
 
 def falling(before, after, shape, fps, weather):
