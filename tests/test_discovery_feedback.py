@@ -670,6 +670,21 @@ def test_adjacent_sound_failures_share_one_decoded_probe(monkeypatch, kind):
     feedback.capture(prompt, plan, {"status": "fail", "checks": checks})
     row, = feedback.priorities()
     assert json.loads(row["target"]) == expected
+    original = feedback._probe_hit
+
+    def check_identity(fields, report):
+        result = json.loads(json.dumps(report))
+        assert result["soundRequest"] == {k: v for k, v in expected.items() if k != "cuts"}
+        for i in range(len(fields[kind])):
+            altered = fields[kind].copy()
+            altered[i] += 1
+            assert not original({**fields, kind: altered}, result)
+        if kind == "isolated":
+            assert not original(dict(fields, sides=["right", "right", "right"]), result)
+        assert not original(fields, dict(result, soundRequest=None))
+        return original(fields, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_identity)
     feedback.balanced_probe(8)
     row, = feedback.priorities()
     assert row["outcome"] == "hit" and row["attempts"] == 1
@@ -705,8 +720,11 @@ def test_probe_requires_every_stereo_phase_and_each_changing_side():
     checks = {key: {"status": "pass"} for key in keys}
     for key, frame in (("sound_left_switch_1", 18), ("sound_right_switch_1", 18), ("sound_left_switch_2", 36)):
         checks[key] = {"status": "pass", "expected": {"frame": frame}}
-    report = {"status": "pass", "checks": checks, "frames": 48, "fps": 24}
+    report = {"status": "pass", "checks": checks, "frames": 48, "fps": 24,
+              "soundRequest": {"stereo": [1, 2, 2, 1, 3, 1]}}
     assert feedback._probe_hit(fields, report)
+    assert not feedback._probe_hit(dict(fields, stereo=[2, 1, 2, 1, 3, 1]), report)
+    assert not feedback._probe_hit(dict(fields, cuts=[18]), report)
     for missing in checks:
         partial = {k: v for k, v in checks.items() if k != missing}
         assert not feedback._probe_hit(fields, dict(report, checks=partial))
@@ -717,7 +735,8 @@ def test_probe_requires_every_stereo_phase_and_each_changing_side():
 def test_switch_probe_cannot_pass_with_missing_or_retimed_evidence():
     fields = {"sequence": [4356, 3268], "cut": 18}
     checks = {k: {"status": "pass"} for k in ("video_frames", "audio_duration", "sound_continuity", "sound_phase_1", "sound_phase_2")}
-    result = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
+    result = {"status": "pass", "checks": checks, "fps": 24, "frames": 48,
+              "soundRequest": {"sequence": [4356, 3268]}}
     assert not feedback._probe_hit(fields, result)
     checks["sound_switch"] = {"status": "pass", "expected": {"frame": 24}}
     assert not feedback._probe_hit(fields, result)
@@ -848,8 +867,11 @@ def test_mono_probe_requires_independent_evidence_for_all_layers():
     fields = {"mono_mix": [123, 456]}
     checks = {k: {"status": "pass"} for k in ("mono_channels", "audio_duration", "sound_continuity", "video_frames",
               "sound_band_coverage", "sound_tone_isolation", "sound_layer_continuity", "sound_layer_1", "sound_layer_2", "sound_mix")}
-    report = {"status": "pass", "checks": checks, "fps": 24, "frames": 48}
+    report = {"status": "pass", "checks": checks, "fps": 24, "frames": 48,
+              "soundRequest": {"mono_mix": [123, 456]}}
     assert feedback._probe_hit(fields, report)
+    assert not feedback._probe_hit(dict(fields, mono_mix=[123, 457]), report)
+    assert not feedback._probe_hit(fields, dict(report, soundRequest=None))
     assert not feedback._probe_hit(dict(fields, fps=60), report)
     assert not feedback._probe_hit(fields, dict(report, frames=47))
     for missing in checks:

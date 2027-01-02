@@ -59,6 +59,12 @@ For [stereo deliveries](OUTPUT_VERIFICATION.md#stereo-sound-verification), a fai
 
 For [mono mixes](OUTPUT_VERIFICATION.md#mono-tone-verification), a failed layer directs the sound survey to that layer's cell in prompt order. A failed joint check alone leaves the survey unchanged. The isolated survey cannot establish that all tones survive mixing together.
 
+## Audio probe identity
+
+For an audio retry, the balanced worker compares the [named sound request](OUTPUT_VERIFICATION.md#named-sound-identity) with the entire queued assignment. The mode, ordered cells, phase count and any isolated channel assignments must match. The worker expands older single-side and handoff entries to one side per phase. It continues to sort mono IDs when queuing equivalent mixes, then checks the order used in the retry. Reports missing this identity cannot earn a hit. Existing checks for decoded matches, continuity, frame rate, frame count and requested switches still apply.
+
+In a local test of 40 two-second H.264/AAC probes at 12, 24, 42 and 60 fps, all five modes passed. Before the identity check, reusing these reports for a changed target incorrectly credited 84 of 88 single-cell substitutions and all 32 single-side changes. The worker now rejects all 120 changes and all 40 reports with the identity removed. Independently rescoring the same files against amplitude bin 4 instead of the original bins 6 and 8 failed in all 40 cases. This tests local attribution and acoustic evidence. Sustained recovery on the desktop remains unmeasured.
+
 ## Audio probes at the delivery frame rate
 
 The balanced worker uses the decoded frame rate for individual named sounds, mono mixes, stereo pairs, isolated channels and sound transitions. It accepts whole rates from 12 through 60 fps, keeping each two-second probe within 120 frames. It skips these audio probes for fractional and out-of-range rates. Single-cell survey scheduling is unchanged. Older targets default to 24 fps. Single-sound retries require a rate in the original report. Other audio probes still default to 24 fps when the rate is missing. A hit requires both the intended rate and frame count in the decoded result. The same cells at different rates get separate priorities. The worker still runs at most one probe per eight cycles.

@@ -19,7 +19,7 @@ from ..audio.timing import inspect_audio
 from ..media_streams import MultipleStreamsError
 from ..knowledge.keyspace import (
     MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix,
-    sound_v2_amp_range, sound_v2_bins,
+    sound_v2_amp_range, sound_v2_bins, sound_v2_ordinal,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
 from .skyline import check_pan, covered_peak, lit_skyline, pan_offset, ridge_peaks
@@ -3085,6 +3085,26 @@ def _weakest_window(matches, fps, frames):
     return start, int(counts[end] - counts[start]), end - start
 
 
+def _sound_request(wants):
+    """Identify the cells being scored in prompt order, without storing alias text."""
+    def ordinal(cell):
+        return sound_v2_ordinal(tuple(cell[k] for k in SOUND_V2_FIELDS))
+
+    if "stereo" in wants:
+        return {"stereo": [ordinal(pair[side]) for pair in wants["stereo"] for side in ("left", "right")]}
+    if "mono_mix" in wants:
+        return {"mono_mix": [ordinal(cell) for cell in wants["mono_mix"]]}
+    if "sound_cells" in wants:
+        cells = [ordinal(cell) for cell in wants["sound_cells"]]
+    elif "acoustics" in wants:
+        cells = [ordinal(wants["acoustics"])]
+    else:
+        return None
+    if "isolated" in wants:
+        return {"isolated": cells, "sides": wants.get("sound_sides", [wants["isolated"]]*len(cells))}
+    return {"sequence" if "sound_cells" in wants else "single_sound": cells}
+
+
 def _sound_edges(frames, fps, wants, check):
     times = [0., *wants["sound_times"], frames / fps]
     if any(a >= b for a, b in zip(times, times[1:])):
@@ -3662,6 +3682,9 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
         check("duration_limit", None, duration, MAX_SECONDS)
         return finish()
     wants, unsupported = _requirements(prompt, bindings)
+    sound = _sound_request(wants)
+    if sound:
+        report["soundRequest"] = sound
     # Keep the measured request separate from observed values. A passed
     # lighting check alone doesn't say which light or subject was tested.
     controls = {k: wants[k] for k in ("finish", "finish_1", "finish_2", "light_side", "light_cast", "shadow_softness")

@@ -849,6 +849,17 @@ For named sounds, precipitation, skylines, mountain ranges and starfields, the v
 
 In a 24 fps H.264 clip, blanking frames 18–29 left 70.8% and 73.9% of the two original starfield comparison groups intact. The sliding check failed with 11 of 24 comparisons passing. Brief interruptions can still pass if each window meets the threshold.
 
+## Named sound identity
+
+For resolved named sounds, `soundRequest` identifies the cells against which the file is scored. The verifier reads the names and routing from the brief, then computes the numeric `sound.L1` ordinals from each alias's five validated acoustic bins. It omits the alias text. A request can appear even if decoding fails. Check the actual audio results before crediting a match.
+
+* `single_sound` contains one ordinal. `sequence` lists one per phase, including repeats.
+* `mono_mix` lists all simultaneous layers in prompt order.
+* `stereo` lists the left and right ordinals for each phase, in that order.
+* `isolated` lists one ordinal per phase and `sides` records every active channel, including unchanged assignments.
+
+For example, `{"isolated":[4356,4356],"sides":["left","right"]}` requests a handoff of the same sound. Switch checks give the target frame and measured timing. The [balanced worker](DISCOVERY_FEEDBACK.md#audio-probe-identity) checks the full request before crediting a retry.
+
 ## Silence and named sound evidence
 
 The five default measurements of digital silence map to `s2.00-0-3-0-0` (ordinal 48). A numeric match alone could therefore verify a named sound in an entirely silent video. The verifier now requires at least 256 samples and a peak magnitude above one signed 16-bit PCM unit on the channel being measured. A silent or short frame keeps its timing slot and fails every cell comparison. This applies to continuous names, timed changes and stereo assignments. Explicit silence retains its own check.

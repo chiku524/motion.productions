@@ -756,6 +756,13 @@ def _audio_cuts(fields):
     return [fields["cut"]] if "cut" in fields else fields.get("cuts", [])
 
 
+def _probe_sides(fields):
+    """Expand legacy single-side and handoff targets into per-phase routes."""
+    if "nextSide" in fields:
+        return [fields.get("side"), fields["nextSide"]]
+    return fields.get("sides", [fields.get("side")]*len(fields["isolated"]))
+
+
 def _probe_prompt(fields):
     if "colorSequence" in fields:
         colors = fields["colors"]
@@ -787,9 +794,7 @@ def _probe_prompt(fields):
         if stereo:
             cues = [f"left channel: {left}, right channel: {right}" for left, right in zip(cues[::2], cues[1::2])]
         if "isolated" in fields:
-            routes = fields.get("sides", [fields.get("side")]*len(cues))
-            if "nextSide" in fields:
-                routes = [fields["side"], fields["nextSide"]]
+            routes = _probe_sides(fields)
             if len(routes) != len(cues) or any(s not in ("left", "right") for s in routes):
                 raise ValueError("Invalid probe channel")
             for i, side in enumerate(routes):
@@ -1002,7 +1007,15 @@ def _probe_hit(fields, result):
                 and edit.get("start") == fields["start"] and edit.get("duration") == fields["duration"]
                 and all(edit.get(k) is not None for k in ("from", "to"))
                 and [_probe_color(edit[k]) for k in ("from", "to")] == fields["colors"])
-    if any(k in fields for k in _AUDIO_PROBES):
+    audio = {k: fields[k] for k in _AUDIO_PROBES if k in fields}
+    if audio:
+        if len(audio) != 1:
+            return False
+        mode, = audio
+        if mode == "isolated":
+            audio["sides"] = _probe_sides(fields)
+        if result.get("soundRequest") != audio:
+            return False
         fps = fields.get("fps", 24)
         if result.get("fps") != fps or result.get("frames") != 2*fps:
             return False
@@ -1010,6 +1023,11 @@ def _probe_hit(fields, result):
         switches = {}
         cuts = _audio_cuts(fields)
         phases = range(1, len(cuts)+2)
+        if "mono_mix" in fields:
+            if cuts:
+                return False
+        elif len(fields[mode]) != len(phases)*(2 if mode == "stereo" else 1):
+            return False
         if "isolated" in fields:
             required.update(("stereo_channels", "channel_isolation"))
         if "single_sound" in fields:
