@@ -721,12 +721,31 @@ def _patch(frame, pixels, *, box=False, filtered_bands=False, core_box=None, lit
             (left, top, width, height))
 
 
+def _disk_rim(point, x, y):
+    """Include a measured chroma fringe around a confirmed small core."""
+    left, top, width, height = point[2]
+    outer_left, outer_top = int(x.min()), int(y.min())
+    outer_width, outer_height = int(np.ptp(x))+1, int(np.ptp(y))+1
+    # A single 4:2:0 sample spans two pixels. A distant speck or a
+    # broad low-saturation halo must not enlarge the detected ball.
+    if not (width <= outer_width <= width+2 and height <= outer_height <= height+2
+            and .7 <= outer_width/outer_height <= 1.3
+            and .65 <= len(x)/(outer_width*outer_height) <= .89):
+        return point
+    for axis, start in ((x, outer_left), (y, outer_top)):
+        counts = np.bincount(axis-start)
+        if min(counts[0], counts[-1]) < 2 or np.any(counts == 0):
+            return point
+    return point[0], point[1], (outer_left, outer_top, outer_width, outer_height)
+
+
 def _contrast_disk(frame, pixels):
     """Separate a saturated disk from water of similar hue or a bleeding rim."""
     x, y = pixels
     strength = np.ptp(frame[y, x], axis=1)
     peak = strength.max()
-    if len(x) > frame.shape[0]*frame.shape[1]*.05:
+    backdrop = len(x) > frame.shape[0]*frame.shape[1]*.05
+    if backdrop:
         floor = np.percentile(strength, 90)
         if peak < 1.4*floor:
             return None
@@ -748,7 +767,7 @@ def _contrast_disk(frame, pixels):
         v = y[inner] - top - (height-1)/2
         if (len(u) >= .4*width*height and abs(u.mean()) <= .12*width and abs(v.mean()) <= .12*height
                 and np.count_nonzero((abs(u) <= width/4) & (abs(v) <= height/4)) >= .18*width*height):
-            return point
+            return point if backdrop else _disk_rim(point, x, y)
     return None
 
 

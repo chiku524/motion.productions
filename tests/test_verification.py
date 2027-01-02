@@ -2384,6 +2384,53 @@ def test_chain_setting_keeps_all_contacts(tmp_path, engine, setting, fps, count)
     assert wrong["checks"]["falling_rain"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+def test_low_rate_ocean_contact_keeps_the_measured_rim(tmp_path):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": "procedural", "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": 12},
+           "registry_mappings": [
+               dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+               dict(domain="interpretation", target="setting", key="private", name="Private Vale", value="ocean")]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = ("A Private Ember ball hits a green ball, which hits a blue ball, which hits a yellow ball, "
+              "which hits a cyan ball, which hits a magenta ball with impact sounds in the Private Vale. Fixed camera.")
+    plan = gen.prepare(prompt, 2, seed=42)
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=42, output_path=tmp_path / "rim.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    assert report["checks"]["group_visibility"]["observed"] == 24
+    wrong = prompt.replace("green ball", "green ball at 0.15s")
+    assert verify_output(path, wrong, 2, bindings=plan.bindings)["checks"]["contact_timing"]["status"] == "fail"
+
+    # Change only frame four, keeping the original audio and both neighbors.
+    erase = "x=36:y=66:w=20:h=26:color=gray"
+    square = "x=38:y=68:w=18:h=18:color=0xf03012"
+    hole = "x=42:y=72:w=12:h=12:color=gray"
+    for name, boxes in (("control", []), ("missing", [erase]), ("square", [erase, square]), ("hole", [hole])):
+        target = tmp_path / f"{name}.mp4"
+        filters = ",".join(f"drawbox={box}:t=fill:enable='eq(n,4)'" for box in boxes)
+        subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path), "-vf", filters or "null",
+                        "-c:v", "libx264", "-crf", "0", "-c:a", "copy", str(target)], check=True)
+        result = verify_output(target, prompt, 2, bindings=plan.bindings)
+        assert result["status"] == ("pass" if name == "control" else "fail"), name
+        assert result["checks"]["group_visibility"]["observed"] == (24 if name == "control" else 23)
+
+
+def test_disk_rim_rejects_outliers_and_wide_halos():
+    from src.analysis.verification import _disk_rim
+
+    y, x = np.mgrid[:40, :40]
+    point = (.5, .5, (12, 12, 16, 16))
+    radius = np.hypot(x-19.5, y-19.5)
+    disk = radius <= 9
+    assert _disk_rim(point, x[disk], y[disk]) == (.5, .5, (11, 11, 18, 18))
+    speck = radius <= 8
+    speck[20, 11] = True
+    for mask in (speck, radius <= 11, (abs(x-19.5) < 9) & (abs(y-19.5) < 9)):
+        assert _disk_rim(point, x[mask], y[mask]) == point
+
+
 def test_water_hue_requires_a_disk_with_a_filled_center():
     from src.analysis.verification import _contrast_disk
 

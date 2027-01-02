@@ -688,6 +688,14 @@ In a second sweep using the same aliases, seeds, rates, engines and duration, 53
 
 All 55 passing clips failed three changed requests each. These moved the first contact to 0.15 seconds, substituted rain, or changed the participants. For four balls the last change replaced yellow with cyan to test whether the water could supply a missing ball. For five and six it exchanged blue and green to test the order of motion transfer.
 
+#### Measuring a narrow color fringe
+
+The verifier now includes the original hue mask around a compact, independently detected core when the mask adds at most two pixels to each dimension. Its aspect ratio must be between 0.7 and 1.3 and its fill between 65% and 89%. Every row and column must contain matching pixels and each outer edge needs at least two. The core still supplies the center. The width comparison with adjacent frames keeps its 25% limit.
+
+At frame 4 of the previously missed 12 fps contact, the full mask measured 18×20 pixels. All 24 frames passed and the measured contacts landed on frames 4, 8, 12, 16 and 20. A lossless video re-encode with the original audio passed. Three further copies erased the first ball, replaced it with a square or removed its center at frame 4 alone. Each failed with 23 visible frames.
+
+All 60 six-ball ocean clips passed at 256×144 across seeds 1 through 8, 42 and 101, both engines and 12, 24 and 60 fps. Both 720p cases passed again. All 62 rejected each of the three changed requests above. These checks cover isolated rim damage. A missing silhouette or adjacent frames that both require compact-mask recovery still cannot establish a contact.
+
 ### Contact evidence
 
 For a [three-ball chain](COMPOSITION.md#three-ball-collisions), the verifier identifies three distinct hues in prompt order. It requires all three balls in every frame and at least nine frames. For each neighboring pair it finds the minimum horizontal separation along the initial direction of travel. Median decoded radii keep a one-pixel change in the outline from shifting the estimated contact frame. Both surface gaps must be within 2.5% of the frame width of zero and the vertical spread of all centers must stay within 5% of frame height.
