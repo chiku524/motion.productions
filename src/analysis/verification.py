@@ -2579,6 +2579,11 @@ def _video(path, wants):
                             pair[i] = _lit_box(frame, mask)
                         if pair[i] is None:
                             pair[i] = locate(frame, mask, box=shapes[i])
+                        if pair[i] is None and wants.get("collision") and len(mask[0]) > frame.shape[0]*frame.shape[1]*.1:
+                            # A cool backdrop can share a disk's hue. Require
+                            # an independently visible high-chroma silhouette.
+                            x, y = mask
+                            pair[i] = _strong_subject(frame, x, y, np.ptp(frame[y, x], axis=1), False)
                     else:
                         i, j = indices
                         pair[i], pair[j] = _shape_pair(frame, mask, [shapes[i], shapes[j]])

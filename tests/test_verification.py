@@ -2345,6 +2345,36 @@ def test_ocean_pair_keeps_waves_and_both_actors(tmp_path, engine, action, kind, 
     assert wrong["checks"]["falling_snow"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs mux tools")
+@pytest.mark.parametrize("engine,setting,fps", [
+    ("procedural", "ocean", 12), ("photoreal", "ocean", 60), ("procedural", "snow", 24),
+])
+def test_three_ball_setting_keeps_both_contacts(tmp_path, engine, setting, fps):
+    cfg = {"generation_mode": "production", "feedback_probe": True,
+           "render": {"engine": engine, "upgrade_resolution": False},
+           "output": {"dir": str(tmp_path), "width": 256, "height": 144, "fps": fps},
+           "registry_mappings": [
+               dict(domain="color", key="fire", name="Private Ember", r=240, g=48, b=18),
+               dict(domain="interpretation", target="setting", key="private", name="Private Vale", value=setting)]}
+    gen = ProceduralVideoGenerator(config=cfg)
+    prompt = ("A Private Ember ball hits a green ball at 0.5s, which hits a blue ball at 1.4s "
+              "with impact sounds in the Private Vale. Fixed camera.")
+    plan = gen.prepare(prompt, 2, seed=8)
+    assert not plan.warnings and len(plan.spec.scene_layers) == 3
+    if engine == "photoreal":
+        assert plan.preview()["studio"]["ocean"]
+    path = generate_full_video(prompt, 2, generator=gen, config=cfg, seed=8, output_path=tmp_path / "three.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    key = "ocean" if setting == "ocean" else "falling_snow"
+    for check in (key, "three_subjects", "fixed_background", "motion_transfer", "impact_sync", "contact_timing"):
+        assert report["checks"][check]["status"] == "pass"
+    wrong = verify_output(path, prompt.replace("0.5s", "0.25s"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["contact_timing"]["status"] == "fail"
+    wrong = verify_output(path, prompt.replace("Private Vale", "rain"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["falling_rain"]["status"] == "fail"
+
+
 def test_moving_foreground_cannot_supply_wave_motion():
     from src.analysis.ocean import sky_drift, water_view, wave_motion
 
@@ -2363,6 +2393,14 @@ def test_moving_foreground_cannot_supply_wave_motion():
     assert all(v is not None for v in views)
     assert not wave_motion(*views)
     assert sky_drift(*views) == 0
+    # Changing the crop cannot create motion by shifting the compared rows.
+    trio = [(x, 64, 36, 28) for x in (15, 95, 172)]
+    lower = water_view(still, trio)
+    assert lower is not None and len(lower[3]) < len(views[0][3])
+    assert not wave_motion(views[0], lower)
+    assert sky_drift(views[0], lower) == 0
+    for y in (35, 90):
+        assert water_view(still, [(x, y, w, h) for x, _, w, h in trio]) is None
     assert water_view(still, [(0, 20, 140, 70)]) is None
     assert water_view(still, [(10, 20, 50, 70), (120, 30, 50, 60)]) is None
 

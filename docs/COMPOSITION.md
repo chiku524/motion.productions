@@ -249,6 +249,8 @@ Use three distinct colors in impact order. The middle ball receives the first hi
 
 Both procedural and studio rendering use the same horizontal keyframes. The planner assumes three equal masses on one line. By default each ball moves at the same constant speed for one third of the clip, stopping as it transfers its speed to the next ball. The last ball moves until the end. The two contacts trigger separate impact events. This construction covers a straight chain with no friction or rebound. Angled impacts and unequal masses need further work.
 
+For a two-second ocean shot, try “A red ball hits a green ball at 0.5s, which hits a blue ball at 1.4s with impact sounds in the ocean. Fixed camera.” Both engines use a radius of 5% of frame width for this three-ball chain. The transfer uses the same radius as the visible geometry to keep contact times aligned. The smaller disks leave room for [independent water measurements](OUTPUT_VERIFICATION.md#water-behind-three-balls).
+
 ### Scheduling collisions
 
 > A red ball hits a green ball at 0.5s, which then hits a blue ball at 1.4s with impact sounds. Fixed camera.

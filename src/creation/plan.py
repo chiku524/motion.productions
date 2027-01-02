@@ -722,7 +722,10 @@ def compile_scene_plan(
         if (spec.setting == "ocean" and spec.creation_mode == "blended" and spec.camera_motion == "static"
                 and not spec.text_overlay and (spec.scene_layers or spec.shape_overlay == "none")):
             layers = spec.scene_layers or []
-            if len(layers) <= 2 and all(layer["kind"] in ("rect", "circle") for layer in layers):
+            actions = spec.instance.get("actions", ())
+            chain = (len(layers) == 3 and all(layer["kind"] == "circle" for layer in layers)
+                     and len(actions) == 2 and all(a.get("verb") == "collision" for a in actions))
+            if (len(layers) <= 2 or chain) and all(layer["kind"] in ("rect", "circle") for layer in layers):
                 spec.instance["ocean_view"] = True
         if edit and spec.creation_mode == "solid":
             spec.render_engine = "procedural"

@@ -10,8 +10,7 @@ def water_view(frame, boxes=()):
     for x, y, width, height in boxes:
         # Exclude a narrow fringe of antialiasing and codec bleed.
         visible[max(0, y-3):y+height+3, max(0, x-3):x+width+3] = False
-    if visible.sum(axis=1).min() < .6*w:
-        return None
+    crowded = np.flatnonzero(visible.sum(axis=1) < .6*w)
     shared = visible[1:] & visible[:-1]
     # A wave crest can be brighter than the horizon. Locate the first
     # broad downward edge below smooth sky.
@@ -25,6 +24,12 @@ def water_view(frame, boxes=()):
     sky = light[:line-2]
     clear = visible[:line-2]
     start = line + (h-line)//5
+    if crowded.size:
+        # Multiple actors can cover a strip below the horizon. Use only
+        # the continuous lower water surface visible beneath the strip.
+        if len(boxes) != 3 or crowded[0] <= line or h-crowded[-1]-1 < max(24, (h-start)/2):
+            return None
+        start = max(start, int(crowded[-1])+1)
     water = light[start:]
     wet = visible[start:]
     brightness = sky[clear].mean()
@@ -54,8 +59,9 @@ def wave_motion(previous, current):
     """Compare only the same water pixels, with identical support for row means."""
     if previous is None or current is None or previous[0] != current[0]:
         return False
-    visible = previous[4] & current[4]
-    a, b = _center(previous[3], visible), _center(current[3], visible)
+    rows = min(len(previous[4]), len(current[4]))
+    visible = previous[4][-rows:] & current[4][-rows:]
+    a, b = _center(previous[3][-rows:], visible), _center(current[3][-rows:], visible)
     change = np.abs(b-a)
     for part, mask in zip(np.array_split(change, 3, axis=1), np.array_split(visible, 3, axis=1)):
         if mask.mean() < .25 or part[mask].mean() <= .65:

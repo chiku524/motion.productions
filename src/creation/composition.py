@@ -343,7 +343,9 @@ def compose(plan, motion_prompt=None):
     layers = {a.key: a.layer() for a in actors}
     controls = {a.key: {} for a in actors}
     # Reserve space for travel as well as the resting diameters.
-    radius = min(_RADIUS, .20/len(chain)) if chain else _RADIUS
+    # Leave the horizon and lower wave field visible during a transfer.
+    ocean_chain = plan.spec.setting == "ocean" and len(chain) == 3
+    radius = min(_RADIUS, (.15 if ocean_chain else .20)/len(chain)) if chain else _RADIUS
     actions, events = _transfer_chain(chain, layers, contact_times, radius) if chain else ([], [])
     for left, right, start, end in intervals:
         entries = [(i, j, a) for i, j, a in mentions if left <= i < right]

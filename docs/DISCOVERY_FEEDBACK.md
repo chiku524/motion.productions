@@ -293,7 +293,7 @@ Crossing and collision retries keep the interaction and its rain, snow or ocean 
 
 All 54 local two-second retries passed at 256×144 across procedural and studio rendering, rain, snow and ocean, and 12, 24 and 60 fps. These covered a ball passing behind a cube, a ball passing in front of another ball and a two-ball collision with an audible impact. All 54 failed the relevant timing check when rescored against earlier times. Removing the interaction request, reversing colors, changing shapes, dropping the fixed camera or changing depth order or impact intent each prevented credit in all 54 cases.
 
-These measurements cover two actors. Exploratory three-ball clips with registry aliases at 24 fps still lost contact evidence in procedural snow and failed ocean background checks. The studio fell back to procedural grading for the three-ball ocean scene. These failures remain open. Desktop recovery has not been measured.
+These measurements cover two actors. Exploratory three-ball clips with registry aliases at 24 fps still lost contact evidence in procedural snow and failed ocean background checks. The studio fell back to procedural grading for the three-ball ocean scene. The [three-ball water and snow checks](OUTPUT_VERIFICATION.md#water-behind-three-balls) subsequently recovered these cases. In local 24 fps retries for an ocean failure, both engines reproduced all three actors and both timed contacts. Reports with only two ocean shape flags or missing water, sky, impact synchronization, timing or visibility evidence were rejected. Desktop recovery has not been measured.
 
 ### Timed crossing probes
 

@@ -672,6 +672,16 @@ A two-second 720p studio render using the Bright Ember registry alias followed (
 
 ## Three-ball collisions
 
+### Water behind three balls
+
+With three measured silhouettes the verifier can exclude crowded rows below the horizon if each retained row still has 60% visibility. It needs an uninterrupted lower band of at least 24 sampled rows and at least half the original water analysis height. The sky and horizon keep their existing visibility requirement. For two adjacent frames with different crops, the comparison uses the common bottom rows and the same visible pixels. Moving the crop over synthetic frozen water failed the motion test as expected.
+
+A cool snow background can also match a blue ball's hue. When the ordinary collision detector misses a disk and matching pixels cover more than 10% of the frame, the verifier also checks for a distinct disk with stronger color than its surroundings. It still requires measured contact and motion transfer.
+
+All 54 two-second H.264/AAC renders at 256×144 passed across rain, snow and ocean, both engines, 12, 24 and 60 fps and seeds 8, 42 and 101. The first ball used a registry alias for RGB (240, 48, 18). The setting used interpretation or semantic aliases. All 54 failed after moving the requested first contact from 0.5 to 0.25 seconds and all 54 failed a changed setting. For the 18 ocean clips and two additional ocean clips at 1280×720 and 24 fps, replacing the requested blue ball with yellow failed three-subject visibility in all 20 cases. Both 720p clips passed the original request and failed the changed timing and setting.
+
+### Contact evidence
+
 For a [three-ball chain](COMPOSITION.md#three-ball-collisions), the verifier identifies three distinct hues in prompt order. It requires all three balls in every frame and at least nine frames. For each neighboring pair it finds the minimum horizontal separation along the initial direction of travel. Median decoded radii keep a one-pixel change in the outline from shifting the estimated contact frame. Both surface gaps must be within 2.5% of the frame width of zero and the vertical spread of all centers must stay within 5% of frame height.
 
 Each ball must move more than 10% of the frame width in its turn. The two contacts must occur in order, leaving at least two frame intervals for each move. The active track must stay within 2.5% of frame width of a straight line over time. Before and after that move the horizontal range may reach 3.5%. The verifier locates contacts independently of any schedule. It checks the two audio onsets against the measured contacts when impacts are requested. These tests cannot establish exact conservation of momentum.

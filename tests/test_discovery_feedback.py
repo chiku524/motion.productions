@@ -2103,6 +2103,31 @@ def test_interaction_retry_matches_actors_sound_and_setting(monkeypatch, action,
     assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("engine", ["procedural", "photoreal"])
+def test_ocean_transfer_probe_requires_three_actors(monkeypatch, engine):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    prompt = ("A red ball hits a green ball at 0.5s, which hits a blue ball at 1.4s "
+              "with impact sounds in the ocean. Fixed camera.")
+    plan = compile_scene_plan(prompt, 2, config={"render": {"engine": engine}}, seed=8)
+    feedback.capture(prompt, plan, {"status": "fail", "fps": 24, "checks": {"ocean": {"status": "fail"}}})
+    original = feedback._probe_hit
+
+    def verify(fields, report):
+        assert fields["colors"] == ["red", "green", "blue"] and fields["contacts"] == [12, 34]
+        assert original(fields, report)
+        assert not original(fields, dict(report, oceanRequest=dict(report["oceanRequest"], boxes=[False]*2)))
+        for key in ("ocean", "fixed_background", "impact_sync", "contact_timing", "three_subjects"):
+            assert not original(fields, dict(report, checks=dict(report["checks"], **{key: {}})))
+        return True
+
+    monkeypatch.setattr(feedback, "_probe_hit", verify)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
 def test_interaction_retry_preserves_explicit_audio_constraints():
     record("A red ball hits a green ball, which hits a blue ball with progressively quieter impact sounds.",
            "decreasing_energy", duration=4)
