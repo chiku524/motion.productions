@@ -652,15 +652,16 @@ def generate_audio_from_pure_sounds(
         import numpy as np
         from .v2_synth import synth_v2_cells
         cells = [dict(zip(SOUND_V2_FIELDS, decode_sound_v2_ordinal(e["ordinal"]))) for e in entries]
-        halves = [None] * len(cells)
+        slots = [None] * len(cells)
         groups = shared_tone_groups(cells)
         if groups is None:
             raise ValueError("Ambiguous mono tone intervals")
-        for a, b in groups:
-            halves[a], halves[b] = (0, 1) if cells[a]["amp"] < cells[b]["amp"] else (1, 0)
+        for group in groups:
+            for rank, index in enumerate(sorted(group, key=lambda i: cells[i]["amp"])):
+                slots[index] = (rank, len(group))
         layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,
-                                 periodic=True, tone_half=half, sample_rate=sample_rate, fps=fps)[0]
-                  for entry, half in zip(entries, halves)]
+                                 periodic=True, tone_slot=slot, sample_rate=sample_rate, fps=fps)[0]
+                  for entry, slot in zip(entries, slots)]
         # Average in floating point before quantizing once to avoid clipping
         # and preserve equal gain regardless of registry order.
         mixed = np.mean([np.frombuffer(layer.raw_data, dtype="<i2") for layer in layers], axis=0)

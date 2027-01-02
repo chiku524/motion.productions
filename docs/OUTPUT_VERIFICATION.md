@@ -1100,7 +1100,15 @@ All 48 two-second procedural MP4s passed after AAC decoding across both regions,
 
 For larger clean mixes the verifier groups the requested cells by octave and crossing rate. Each pair must independently produce two peaks in the same frame. The 1% threshold uses the strongest peak across the entire mix. The five-bin measurements and dropout checks retain prompt order, including when the pair members are interleaved.
 
-All 96 two-second procedural H.264/AAC renders passed across eight mixes of three to six tones in both orders at 12, 20, 21, 24, 30 and 60 fps. We removed one half-interval at a time from the decoded audio and re-encoded ten edits across three, four and six layers. All ten failed isolation and joint matching. In each case only the removed tone failed its individual layer check. A balanced retry recovered the six-layer example at 30 fps. These tests cover steady tones, with no evidence for three carriers in one interval or independent overlapping noise floors.
+All 96 two-second procedural H.264/AAC renders passed across eight mixes of three to six tones in both orders at 12, 20, 21, 24, 30 and 60 fps. We removed one half-interval at a time from the decoded audio and re-encoded ten edits across three, four and six layers. All ten failed isolation and joint matching. In each case only the removed tone failed its individual layer check. A balanced retry recovered the six-layer example at 30 fps. These tests cover steady pairs. Independent overlapping noise floors remain unverified.
+
+#### Three carriers in one interval
+
+For [three clean tones](COMPOSITION.md#three-tones-in-one-interval) in band 5 with crossing bin 2 or band 6 with crossing bin 3, the verifier divides the compatible frequency interval into equal thirds. It assigns each requested cell by counting quieter cells in the group. It uses only the requested bins and decoded audio. The local peak, three-bin separation and 1% power requirements apply across all three thirds. This works with another pair or trio in the other supported interval.
+
+All 108 two-second 160×96 H.264/AAC renders passed across a trio in each band and two interleaved trios, forward and reversed prompts, amplitude ranges 1–3, 3–5 and 6–8, and 12, 20, 21, 24, 30 and 60 fps. A further 48 clips passed across all eight assignments of attack bins 1 and 2 for a single trio in either band at amplitude bins 6–8 and 12, 21 and 60 fps.
+
+Removing one partition at a time from decoded three-, five- and six-layer mixes and re-encoding to AAC produced 14 failures. Each edit failed isolation, joint matching and just the missing individual layer. Replacing a trio with two tones near the internal boundaries preserved band coverage and failed isolation and joint matching. These results cover steady carriers within a two-bin amplitude spread. They do not establish separation of more widely differing levels or independent noise sources.
 
 We rendered all 22 subsets of four to six tones from the six-tone example at 12, 21, 24, 30, 48 and 60 fps. All 132 two-second H.264/AAC clips at 160×96 passed. Changing the requested amplitude of the last tone to bin 2 failed that layer and the joint check in all 132 clips. Low-pass filtering the AAC track also failed the high tone and joint check in the regression cases.
 

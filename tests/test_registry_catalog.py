@@ -696,8 +696,11 @@ def test_shared_tone_pair_limits(config, key):
 
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
-@pytest.mark.parametrize("count,fps", [(3, 12), (4, 60), (6, 24)])
-def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
+@pytest.mark.parametrize("count,fps,trios", [
+    (3, 12, False), (4, 60, False), (6, 24, False),
+    (3, 60, True), (5, 21, True), (6, 12, True),
+])
+def test_interleaved_tone_groups_require_each_peak(config, tmp_path, count, fps, trios):
     from src.analysis.verification import _requirements, _tone_intervals, verify_output
     from src.pipeline import generate_full_video
     from src.procedural.generator import ProceduralVideoGenerator
@@ -707,6 +710,10 @@ def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
     config["render"] = {"engine": "procedural"}
     names = ["Glass Bell", "High Whistle", "Blue Pipe", "Wind Song", "Copper Chime", "Brass Gong"][:count]
     keys = ["08-5-0-2-2", "07-6-0-1-3", "06-5-0-1-2", "06-6-0-2-3", "08-4-0-1-1", "07-3-0-1-1"]
+    if trios:
+        keys[4:] = ["07-5-0-1-2", "08-6-0-2-3"]
+        if count == 3:
+            keys[1] = keys[4]
     config["registry_mappings"] = [dict(domain="sound", key="s2." + key, name=name)
                                    for name, key in zip(names, keys)]
     prompt = "Mono mix: " + ", plus ".join("sound named " + name for name in names) + "."
@@ -715,8 +722,15 @@ def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
     assert shot.spec.sound_pairing == "mono_mix", shot.warnings
     cells = _requirements(prompt, shot.bindings[::-1])[0]["mono_mix"]
     spans = list(_tone_intervals(cells))
-    assert spans[0][0] == spans[2][1] == 2400
-    if count >= 4:
+    if trios:
+        middle = 1 if count == 3 else 4
+        assert spans[middle] == pytest.approx((1600+1600/3, 3200-1600/3))
+        assert spans[2][1] == spans[middle][0] and spans[0][0] == spans[middle][1]
+        if count == 6:
+            assert spans[3][1] == spans[1][0] and spans[1][1] == spans[5][0]
+    else:
+        assert spans[0][0] == spans[2][1] == 2400
+    if count >= 4 and not (trios and count == 6):
         assert spans[1][0] == spans[3][1] == 4853.75
     path = generate_full_video(prompt, 2, generator=gen, config=config, output_path=tmp_path / "pairs.mp4")
     assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
@@ -724,8 +738,24 @@ def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
 
     pcm = _audio(path)[0][:2*RATE]
     hz = np.fft.rfftfreq(pcm.size, 1/RATE)
-    for i in ([0, 2] if count == 3 else range(4)):
-        # Erase only the requested half of the octave from delivered AAC.
+    if trios and count == 3:
+        reverse = "Mono mix: " + ", plus ".join("sound named " + name for name in reversed(names)) + "."
+        assert verify_output(path, reverse, 2, bindings=shot.bindings)["status"] == "pass"
+        # Two carriers straddling the middle third leak into all three
+        # partitions, but cannot establish three independent local peaks.
+        a, b = spans[1]
+        effect = (f"aeval=exprs='0.04*sin(2*PI*{a-fps/4}*t)+0.06*sin(2*PI*{b+fps/4}*t)',"
+                  "aformat=channel_layouts=mono")
+        changed = tmp_path / "two.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                        "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+        checks = verify_output(changed, prompt, 2, bindings=shot.bindings)["checks"]
+        assert checks["sound_band_coverage"]["status"] == "pass"
+        assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
+
+    targets = range(count) if trios else ([0, 2] if count == 3 else range(4))
+    for i in targets:
+        # Erase just one requested partition from delivered AAC.
         low, high = spans[i]
         spectrum = np.fft.rfft(pcm)
         spectrum[(hz >= low) & (hz < high)] = 0
@@ -739,7 +769,7 @@ def test_interleaved_tone_pairs_require_each_peak(config, tmp_path, count, fps):
         assert [j for j in range(count) if checks[f"sound_layer_{j+1}"]["status"] != "pass"] == [i]
 
 
-@pytest.mark.parametrize("third", ["07-5-0-1-2", "05-3-0-1-1", "08-6-3-1-3"])
+@pytest.mark.parametrize("third", ["08-5-0-2-2", "07-5-0-3-2", "05-3-0-1-1", "08-6-3-1-3"])
 def test_shared_tone_groups_reject_ambiguous_overlap(config, third):
     from src.analysis.verification import _requirements
     from src.knowledge.keyspace import sound_v2_cell_summary

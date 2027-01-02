@@ -3444,9 +3444,7 @@ def _stereo_cells(samples, fps, frames, wants, check):
 def _tone_intervals(cells):
     """Split shared octaves by the crossing-rate bounds of a pure tone."""
     edges = (0., *SOUND_V2_ZCR_EDGES, 1.)
-    partners = {}
-    for a, b in shared_tone_groups(cells) or ():
-        partners[a], partners[b] = b, a
+    groups = {i: group for group in shared_tone_groups(cells) or () for i in group}
     for i, cell in enumerate(cells):
         band, zcr = cell["band"], cell["zcr"]
         low, high = SOUND_V2_BAND_EDGES[band-1:band+1]
@@ -3455,12 +3453,11 @@ def _tone_intervals(cells):
             # requested cells without using the synthesizer's carriers.
             low = max(low, edges[zcr] * RATE / 2)
             high = min(high, edges[zcr+1] * RATE / 2)
-            if i in partners:
-                middle = (low + high) / 2
-                if cell["amp"] < cells[partners[i]]["amp"]:
-                    high = middle
-                else:
-                    low = middle
+            if i in groups:
+                group = groups[i]
+                rank = sum(cells[j]["amp"] < cell["amp"] for j in group)
+                boundaries = np.linspace(low, high, len(group)+1)
+                low, high = map(float, boundaries[rank:rank+2])
         yield low, high
 
 
@@ -3479,8 +3476,8 @@ def _local_pair(samples, refined, strongest):
     return bool(np.all(powers >= .08*max(strongest, powers.max())))
 
 
-def _resolved_pair(power, frequencies, intervals):
-    """Reject a single off-bin tone leaking across the shared region's midpoint."""
+def _resolved_peaks(power, frequencies, intervals):
+    """Require distinct peaks across every partition of a shared interval."""
     peaks = []
     for low, high in intervals:
         indices = np.flatnonzero((frequencies >= low) & (frequencies < high))
@@ -3490,13 +3487,13 @@ def _resolved_pair(power, frequencies, intervals):
         if not (power[i-1] < power[i] >= power[i+1] and power[i] >= .01 * power.max()):
             return False
         peaks.append(i)
-    return abs(peaks[0] - peaks[1]) >= 3
+    return bool(np.all(np.diff(sorted(peaks)) >= 3))
 
 
 def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None, shared=()):
     """Detect unresolved pairs or competing peaks in a requested interval."""
     power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
-    if any(not _resolved_pair(power, frequencies, pair) for pair in shared):
+    if any(not _resolved_peaks(power, frequencies, group) for group in shared):
         return True
     # Find peaks before splitting into intervals. A neighboring carrier's
     # skirt at a band boundary is not itself a second peak.
@@ -3582,7 +3579,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         return
     noisy = broadband_mix(cells)
     intervals = list(_tone_intervals(cells))
-    shared = [(intervals[a], intervals[b]) for a, b in shared_tone_groups(cells) or ()]
+    shared = [[intervals[i] for i in group] for group in shared_tone_groups(cells) or ()]
     if noisy:
         # Gaps between clean octaves still carry the broadband layer.
         tones = [span for span, cell in zip(intervals, cells) if not cell["flat"]]

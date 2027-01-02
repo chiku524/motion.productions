@@ -342,7 +342,7 @@ def _direct_audio(plan: ScenePlan) -> None:
                     or any(tonal_carrier(c, single=bool(noisy and c["flat"])) is None for c in cells)
                     or shared_tone_groups(cells) is None):
                 plan.warnings.append("Mono mix needs two to six audible tonal cells with compatible crossing rates "
-                                     "in bands 2–6. Pairs may share bands 5 and 6 with attack 1 or 2 and distinct "
+                                     "in bands 2–6. Pairs or trios may share bands 5 and 6 with attack 1 or 2 and distinct "
                                      "amplitude bins 1–8 if all amplitudes are within two bins. Or use one to five tones "
                                      "in distinct lower intervals starting at band 2 plus a broadband cell in bands 4–6 "
                                      "with flatness 2 or 3.")

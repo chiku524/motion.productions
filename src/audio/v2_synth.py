@@ -232,7 +232,7 @@ def plan_cell(ordinal: int, *, sr: int = 44100, fps: float = 24.0, seed: int = 0
     }
 
 
-def tonal_carrier(bins, sample_rate=44100, *, single=False, half=None):
+def tonal_carrier(bins, sample_rate=44100, *, single=False, slot=None):
     """Midpoint of frequencies compatible with both the octave and a sine's crossing rate."""
     band, zcr = bins["band"], bins["zcr"]
     if not bins["amp"] or (not single and (bins["flat"] or not 2 <= band <= 6)):
@@ -241,9 +241,10 @@ def tonal_carrier(bins, sample_rate=44100, *, single=False, half=None):
     edges = (0., *K.SOUND_V2_BAND_EDGES, 12800.)
     low = max(edges[band], crossings[zcr] * sample_rate / 2)
     high = min(edges[band+1], crossings[zcr+1] * sample_rate / 2)
-    if half is not None:
-        middle = (low + high) / 2
-        low, high = (low, middle) if half == 0 else (middle, high)
+    if slot is not None:
+        index, count = slot
+        width = (high - low) / count
+        low, high = low + index*width, low + (index+1)*width
     # Mixes require extra separation. A single tone is measured before use.
     return (low + high) / 2 if high - low >= (80 if single else 120) else None
 
@@ -251,7 +252,7 @@ def tonal_carrier(bins, sample_rate=44100, *, single=False, half=None):
 def synth_v2_cells(
     ordinals: list[int], duration_ms: int, *, seed: int = 0, sample_rate: int = 44100, fps: float = 24.0,
     switch_seconds: float | list[float] | None = None, periodic: bool = False, channel_handoff: bool = False,
-    tone_half: int | None = None,
+    tone_slot: tuple[int, int] | None = None,
 ):
     """Mono 16-bit audio split evenly for surveys or at requested changes.
 
@@ -286,7 +287,7 @@ def synth_v2_cells(
             if bins["flat"]:
                 calibrated[o] = plan_cell(o, sr=sample_rate, fps=fps, seed=seed, periodic=True)
                 continue
-            freq = tonal_carrier(bins, sample_rate, half=tone_half)
+            freq = tonal_carrier(bins, sample_rate, slot=tone_slot)
             if freq is None:
                 raise ValueError("No separated tonal carrier for this cell")
             calibrated[o] = dict(K.sound_v2_cell_center(o), ordinal=o, freq=freq, colour="periodic", noise_ratio=0.)

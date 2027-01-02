@@ -91,19 +91,15 @@ def zcr_bin(zcr: Any) -> int:
 MAX_MONO_LAYERS = 6
 
 
-def shared_tone_pair(cells):
-    """Two clean, steady tones can split a wide region by increasing loudness."""
-    if len(cells) != 2:
-        return False
-    a, b = cells
-    region = a["band"], a["zcr"]
-    return (region in ((5, 2), (6, 3)) and region == (b["band"], b["zcr"])
+def _shared_tones(cells):
+    """A wide region can separate up to three steady tones by loudness."""
+    return (2 <= len(cells) <= 3 and (cells[0]["band"], cells[0]["zcr"]) in ((5, 2), (6, 3))
             and all(c["flat"] == 0 and c["attack"] in (1, 2) and 1 <= c["amp"] <= 8 for c in cells)
-            and 1 <= abs(a["amp"] - b["amp"]) <= 2)
+            and len({c["amp"] for c in cells}) == len(cells))
 
 
 def shared_tone_groups(cells):
-    """Indices of pairs sharing a region, or None for an ambiguous overlap."""
+    """Indices of groups sharing a region, or None for an ambiguous overlap."""
     regions = {}
     for i, cell in enumerate(cells):
         regions.setdefault((cell["band"], cell["zcr"]), []).append(i)
@@ -111,7 +107,7 @@ def shared_tone_groups(cells):
     if groups:
         amps = [cell["amp"] for cell in cells]
         if (max(amps) - min(amps) > 2 or any(cell["flat"] for cell in cells)
-                or any(not shared_tone_pair([cells[i] for i in group]) for group in groups)):
+                or any(not _shared_tones([cells[i] for i in group]) for group in groups)):
             return None
     return groups
 
