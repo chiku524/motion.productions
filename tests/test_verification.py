@@ -1145,6 +1145,27 @@ def test_shifted_tilted_grid_cannot_turn_a_ball_into_a_box(tmp_path):
     assert result["checks"]["box_hue_shape"]["observed"] == 0
 
 
+@pytest.mark.parametrize("angle,box", [(7, False), (-17, True), (23.7, False), (-36.8, True), (42, False)])
+def test_measured_grid_angle(tmp_path, angle, box):
+    path = encode(tmp_path / "angle.mp4", texture="rotated", angle=np.deg2rad(angle), box=box, grid_width=7)
+    shape, other = ("cube", "ball") if box else ("ball", "cube")
+    prompt = f"A blue {shape} moves right. Fixed camera."
+    report = verify_output(path, prompt, 2)
+    assert report["status"] == "pass", report
+    assert report["checks"]["box_hue_shape" if box else "ball_hue_shape"]["observed"] == 48
+    wrong = verify_output(path, prompt.replace(shape, other), 2)
+    assert wrong["checks"]["ball_hue_shape" if box else "box_hue_shape"]["observed"] == 0
+
+
+@pytest.mark.parametrize("fault", [{"missing_at": 26}, {"swap_at": 26}, {"partner": True}])
+def test_projected_grid_requires_exposed_subject(tmp_path, fault):
+    path = encode(tmp_path / "fault.mp4", texture="rotated", angle=np.deg2rad(-23.7),
+                  grid_width=7, grid_shift=19, **fault)
+    report = verify_output(path, "A blue ball moves right. Fixed camera.", 2)
+    assert report["checks"]["ball_hue_shape"]["status"] == "fail"
+    assert 26 not in report.get("gridFrames", [])
+
+
 def test_diagonal_grid_requires_separated_bands_on_both_axes():
     from src.analysis.verification import _diagonal_grid
 

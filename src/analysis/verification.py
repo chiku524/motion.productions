@@ -1145,6 +1145,58 @@ def _diagonal_grid(frame, x, y, box, candidates=None):
     return None
 
 
+def _projected_grid(frame, x, y, box, candidates):
+    """Estimate an orthogonal grid's orientation directly from exposed edges."""
+    h, w = frame.shape[:2]
+    mask = np.zeros((h, w), dtype=bool)
+    mask[y, x] = True
+    # Estimate the near-horizontal family from vertical transitions.
+    # Subsample to bound the search, then validate both axes on all pixels.
+    rows, cols = np.nonzero(mask[1:, 1:] != mask[:-1, 1:])
+    if len(rows) < w:
+        return None
+    stride = max(1, len(rows)//800)
+    u, v = cols[::stride]+1, rows[::stride]+.5
+    offset = h+w
+
+    def concentration(angle):
+        radians = np.deg2rad(angle)
+        a, b = np.cos(radians), np.sin(radians)
+        counts = np.bincount(np.rint(a*v-b*u).astype(int)+offset)
+        return counts @ counts
+
+    coarse = max(range(-45, 46, 2), key=concentration)
+    angle = max(coarse + np.arange(-1.5, 1.51, .125), key=concentration)
+    if abs(angle) < 2:
+        return None
+    a, b = np.cos(np.deg2rad(angle)), np.sin(np.deg2rad(angle))
+    yy, xx = np.ogrid[:h, :w]
+    bands = []
+    for projection in (a*xx+b*yy, a*yy-b*xx):
+        bins = np.rint(projection).astype(int)+offset
+        totals = np.bincount(bins.ravel())
+        hits = np.bincount(bins[y, x], minlength=len(totals))
+        minimum = max(16, totals.max()//4)
+        valid = totals >= minimum
+        lines = valid & (hits >= .8*totals)
+        lines[1:-1] |= valid[1:-1] & lines[:-2] & lines[2:]
+        edges = np.flatnonzero(np.diff(np.r_[False, lines, False]))
+        if (not 4 <= len(edges) <= 16 or not .06 < lines[valid].mean() <= .25
+                or np.any(np.diff(edges)[1::2] < 6)):
+            return None
+        # Exclude short corner lines that could clip the end of a stripe.
+        bands.append((bins, lines, totals >= minimum+10))
+
+    def exposed(margin):
+        kernel = np.ones(2*margin+1, dtype=int)
+        visible = np.ones_like(mask)
+        for bins, lines, valid in bands:
+            visible &= (valid & (np.convolve(lines, kernel, "same") == 0))[bins]
+        return visible
+
+    return _fit_grid(frame, x, y, box, candidates, exposed, projected=True)
+
+
 @lru_cache(maxsize=32)
 def _line_lengths(span, steps, a, b):
     """Count lattice points on a*u + b*v = i for coprime positive a,b."""
@@ -1209,16 +1261,26 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         first, second = [valid & (np.convolve(lines, kernel, "same") == 0) for lines, valid in bands]
         return first[a*xx+k*yy] & second[k*xx+a*(h-1-yy)]
 
-    visible = exposed(2*k+1)
+    return _fit_grid(frame, x, y, box, candidates, exposed, k, a)
+
+
+def _fit_grid(frame, x, y, box, candidates, exposed, k=1, a=1, *, projected=False):
+    """Compare shapes outside a grid at k projection bins per pixel."""
+    dense = projected or k >= 4
+
+    def measure(mask, rectangle, pending=None):
+        return _visible_shape(mask, x, y, rectangle, pending, dense=dense, allow_hidden_side=projected)
+
+    visible = exposed(2 if projected else 2*k+1)
     # With densely spaced projected lines the fringe can turn a curved
     # contour into a false straight edge. Keep a strong but ambiguous fit
     # from the clean interior for temporal confirmation in either direction.
-    initial = [] if k >= 4 else None
-    point = _visible_shape(visible, x, y, box, initial, dense=k >= 4)
+    initial = [] if dense else None
+    point = measure(visible, box, initial)
     if point or visible[y, x].sum() < 100:
         return point
-    opposite = [] if k >= 4 else None
-    if _visible_shape(visible, x, y, not box, opposite, dense=k >= 4) or opposite:
+    opposite = [] if dense else None
+    if measure(visible, not box, opposite) or opposite:
         return None
 
     # A broad stripe can leave too little arc to distinguish the shapes.
@@ -1235,20 +1297,22 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
         margins = ((2 if a == 2 else 1, .9), (3, .9), (5, .9))
     if k >= 4:
         margins = ((k, .9), (k//2, .9), (2*k-1, .9), (1, .95), (1, .8))
+    if projected:
+        margins = ((1, .9), (1, .8), (0, .95))
     provisional = initial or []
     for margin, cutoff in margins:
         near = exposed(margin)
         near[y, x] &= strength >= cutoff*median
         near |= visible
-        point = _visible_shape(near, x, y, box, provisional, dense=k >= 4)
+        point = measure(near, box, provisional)
         if point:
             return point
-        if _visible_shape(near, x, y, not box, dense=k >= 4):
+        if measure(near, not box):
             if initial:
                 break
             return None
-    if candidates is not None and k >= 4 and box and not provisional:
-        for margin in (k, k//2, 1):
+    if candidates is not None and dense and box and not provisional:
+        for margin in ((1, 0) if projected else (k, k//2, 1)):
             near = exposed(margin)
             near[y, x] &= strength >= .9*median
             square = _grid_square(near | visible, x, y)
@@ -1256,7 +1320,7 @@ def _angled_bands(frame, x, y, box, a, slope, candidates=None):
                 provisional.append(square)
     if candidates is not None:
         # Multiple measurements of the same stripes count as one candidate.
-        if k >= 4 and len(provisional) >= 3:
+        if dense and len(provisional) >= 3:
             # Prefer a measured extent close to the median when a stripe
             # clips a side. Never extrapolate a larger hidden rectangle.
             sizes = np.array([point[2][2:] for point in provisional])
@@ -1601,7 +1665,8 @@ def _subject_patch(frame, pixels, *, box=False, candidates=None):
                 return point
         if coverage <= .45:
             point = (_crossed_bands(frame, x, y, box, candidates) or _diagonal_grid(frame, x, y, box, candidates)
-                     or _perspective_grid(frame, x, y, box, candidates))
+                     or _perspective_grid(frame, x, y, box, candidates)
+                     or (not candidates and _projected_grid(frame, x, y, box, candidates)))
             if point:
                 return point
         strength = np.ptp(frame[y, x], axis=1)
