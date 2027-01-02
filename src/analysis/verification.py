@@ -2378,11 +2378,6 @@ def _video(path, wants):
             candidate = candidates[0] if candidates and len(candidates) == 1 else None
             region = point or candidate
             box = region[2] if region else None
-            if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
-                marks = particles(native, wants["weather"], box=box, step=step)
-                if previous_marks is not None:
-                    setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
-                previous_marks = marks
             if "box_width" in measurements and box:
                 measurements["box_width"].append(box[2]/frame.shape[1])
             if "diameter" in measurements and box:
@@ -2492,6 +2487,11 @@ def _video(path, wants):
                     evidence = (aligned_reflection(native, step, pair[0], disk, hues[0])
                                 if wants.get("mirror") else frame.shape[1])
                     paired.append((pair, evidence))
+            if wants.get("weather") and 12 <= fps <= 60 and 120 <= h <= 1080:
+                marks = particles(native, wants["weather"], boxes=[box] if box else pair_boxes, step=step)
+                if previous_marks is not None:
+                    setting_pairs.append(falling(previous_marks, marks, native.shape, fps, wants["weather"]))
+                previous_marks = marks
             if track:
                 observations.append((point, candidate))
             if previous is None:
@@ -3726,6 +3726,12 @@ def verify_output(path: Path, prompt: str, duration: float, *, bindings=(), plan
     check("video_frames", frames == round(duration * fps), frames, round(duration * fps))
     if measured_rate is None:
         return finish()
+    if "tracks" in wants and "beats" not in wants:
+        report["trackRequest"] = {
+            "colors": [list(color) for color in wants["tracks"]], "boxes": list(wants["pair_boxes"]),
+            "directions": wants["directions"], "parallel": wants["parallel"],
+            "pan": wants.get("pan"), "weather": wants.get("weather"),
+        }
     if "paths" in wants or ("path" in wants and "rgb" in wants):
         request = _route_request(wants, fps, duration)
         if request:

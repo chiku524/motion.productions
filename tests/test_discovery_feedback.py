@@ -1417,6 +1417,44 @@ def test_follow_pan_probe_requires_both_subjects_and_landscape(monkeypatch):
     assert feedback.priorities()[0]["outcome"] == "hit"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+@pytest.mark.parametrize("fps,link", [(12, "while"), (60, "then at 1.5 seconds")])
+def test_paired_weather_probe_keeps_the_entire_request(monkeypatch, fps, link):
+    from src.creation.plan import compile_scene_plan
+
+    monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
+    cfg = {"render": {"engine": "photoreal"}, "registry_mappings": [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18),
+        dict(domain="semantic", key="vale", name="Private Vale", target="setting", value="rain")]}
+    prompt = (f"A glossy Private Ember cube moves right, {link} a matte blue ball moves left in the Private Vale. "
+              "Warm light from the right. Fixed camera.")
+    plan = compile_scene_plan(prompt, 4, config=cfg, seed=8)
+    for reason in ("falling_rain", "direction_1", "motion_timing", "finish_2"):
+        feedback.capture(prompt, plan, {"status": "fail", "fps": fps, "checks": {reason: {"status": "fail"}}})
+    row, = [r for r in feedback.priorities() if r["role"] == "balanced"]
+    fields = json.loads(row["target"])
+    assert fields["weather"] == "rain" and fields["studio"] and fields["fps"] == fps
+    assert fields["colors"] == ["#f03012", "blue"] and "private" not in row["target"].lower()
+    assert fields.get("frame") == (None if link == "while" else 45)
+    original = feedback._probe_hit
+
+    def check_pair(target, result):
+        changed = dict(weather="snow", boxes=[False, True], colors=["red", "blue"], directions=["left", "right"],
+                       parallel=not target["parallel"], fps=24)
+        if "frame" in target:
+            changed["frame"] = 46
+        for key, value in changed.items():
+            assert not original({**target, key: value}, result)
+        assert not original(target, dict(result, trackRequest=None))
+        for key in ("falling_rain", "direction_2", "motion_timing", "two_subjects", "finish_1", "light_cast"):
+            assert not original(target, dict(result, checks={k: v for k, v in result["checks"].items() if k != key}))
+        return original(target, result)
+
+    monkeypatch.setattr(feedback, "_probe_hit", check_pair)
+    feedback.balanced_probe(8)
+    assert next(r for r in feedback.priorities() if r["role"] == "balanced")["outcome"] == "hit"
+
+
 def test_joint_camera_pan_probe_keeps_both_moves(monkeypatch):
     monkeypatch.setenv("D1_BUDGET_NAME", "balanced")
     prompt = ("A red ball moves right, then at 1.5 seconds a green cube moves left "

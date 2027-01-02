@@ -114,7 +114,7 @@ def _probe_route(route, duration, start, end):
     return fields
 
 
-def _group_target(wants, failed, duration, *, studio=False):
+def _group_target(wants, failed, duration, *, studio=False, fps=24):
     """Reduce a measured group failure to primitive parameters for the two-second slot."""
     kind = next((k for k in _GROUP_CHECKS if k in wants), None)
     if not kind:
@@ -160,9 +160,26 @@ def _group_target(wants, failed, duration, *, studio=False):
     if pan:
         setting = "skyline" if wants.get("skyline") else "mountain_range"
         required = required | {"camera_pan", setting}
+    moves = kind == "tracks" and "beats" not in wants
+    if moves:
+        if not fps:
+            return None
+        if wants.get("weather"):
+            required = required | {"falling_" + wants["weather"]}
+        if wants.get("camera"):
+            required = required | {"fixed_background"}
     if not failed & required:
         return None
     fields = {"group": kind, "colors": [_probe_color(c) for c in colors]}
+    if moves:
+        if fps != 24:
+            fields["fps"] = fps
+        if wants.get("weather"):
+            fields["weather"] = wants["weather"]
+        if studio:
+            fields["studio"] = True
+        if wants.get("camera") and not (lighting or finishes):
+            fields["fixed"] = True
     if dimensions:
         fields.update(dimensions=dimensions, studio=bool(studio))
     if finishes:
@@ -196,9 +213,10 @@ def _group_target(wants, failed, duration, *, studio=False):
         else:
             fields["directions"] = wants["directions"]
         if wants["boundary"] is not None:
-            # Retain relative timing at 24 fps. Both beats need at least three frames.
-            frame = 48 * wants["boundary"] / duration if duration > 0 else 0
-            if not 3 <= frame <= 45:
+            # Preserve the fraction of the shot at the retry's frame rate.
+            length = 2 * fields.get("fps", 24)
+            frame = length * wants["boundary"] / duration if duration > 0 else 0
+            if not 3 <= frame <= length-3:
                 return None
             fields["frame"] = round(frame)
     elif kind in ("orbit", "mirror_orbit"):
@@ -474,7 +492,8 @@ def _targets(prompt, plan, report):
     contextual = {size, "direction"}
     if studio:
         contextual.update(surface, {"fixed_background"})
-    if weather and fps and (weather_miss or shape in failed or (weather_scene and failed & contextual)):
+    paired_moves = "tracks" in wants and "beats" not in wants
+    if weather and fps and not paired_moves and (weather_miss or shape in failed or (weather_scene and failed & contextual)):
         fields = {"weather": weather, "colors": []}
         if "rgb" in wants and (wants.get("ball") or wants.get("box")):
             fields["colors"] = [_probe_color(wants["rgb"])]
@@ -548,7 +567,7 @@ def _targets(prompt, plan, report):
         if wants.get("box"):
             surface["box"] = True
         yield "balanced", json.dumps({**surface, "colors": [_probe_color(wants["rgb"])]}, sort_keys=True)
-    group = _group_target(wants, failed, plan.duration, studio=studio)
+    group = _group_target(wants, failed, plan.duration, studio=studio, fps=fps)
     if group and (wants.get("mirror") or wants.get("face_pass")):
         if not studio or not studio.get("reflectors"):
             group = None
@@ -831,7 +850,8 @@ def _probe_prompt(fields):
     measure = "box_width" if fields.get("box") else "diameter"
     if "weather" in fields and not fields["colors"]:
         return fields["weather"] + "."
-    if "weather" in fields or "count" in fields or measure in fields or _SURFACE_CHECKS.intersection(fields):
+    if (("weather" in fields and "group" not in fields) or "count" in fields
+            or measure in fields or _SURFACE_CHECKS.intersection(fields)):
         finish = fields["finish"] + " " if "finish" in fields else ""
         cast = fields["light_cast"] + " " if "light_cast" in fields else ""
         softness = fields["shadow_softness"] + " " if "shadow_softness" in fields else ""
@@ -918,7 +938,7 @@ def _probe_prompt(fields):
         return prompt + (sound if fields["impact"] else "") + "."
     first, second = colors
     left, right = shapes
-    backdrop = ""
+    backdrop = f" in the {fields['weather']}" if "weather" in fields else ""
     if fields.get("pan"):
         scene = "city" if fields["landscape"] == "skyline" else "mountain"
         backdrop = f" in a {scene} setting. Camera pans {fields['pan']}"
@@ -928,7 +948,7 @@ def _probe_prompt(fields):
         cast = light["light_cast"] + " " if "light_cast" in light else ""
         softness = light["shadow_softness"] + " " if "shadow_softness" in light else ""
         appearance = f" {cast}{softness}light from the {light['light_side']}."
-    if "dimensions" in fields or appearance or finishes:
+    if "dimensions" in fields or appearance or finishes or fields.get("fixed"):
         appearance += " Fixed camera."
     if kind == "orbit":
         prompt = f"A {first} {left} orbits a {second} {right} {fields['turns']} times {fields['rotation']}{geometry}"
@@ -940,7 +960,7 @@ def _probe_prompt(fields):
             a, b = ("moves " + d for d in fields["directions"])
         link = "while" if fields["parallel"] else "then"
         if "frame" in fields:
-            link += f" at {fields['frame'] / 24:.8f} seconds"
+            link += f" at {fields['frame'] / fields.get('fps', 24):.8f} seconds"
         prompt = f"A {first} {left} {a}, {link} a {second} {right} {b}"
         return prompt + backdrop + "." + appearance
     if kind in ("placement", "following"):
@@ -1102,13 +1122,13 @@ def _probe_hit(fields, result):
         request = result.get("appearanceRequest") or {}
         count = len(fields["colors"]) + int(fields.get("group") == "mirror_orbit")
         boxes = fields.get("boxes", [bool(fields.get("box"))]*count)
-        fps = fields.get("fps", 24) if "weather" in fields else 24
+        fps = fields.get("fps", 24) if "weather" in fields or fields.get("group") == "tracks" else 24
         if (result.get("fps") != fps or result.get("frames") != 2*fps
                 or request.get("controls") != controls or request.get("boxes") != boxes
                 or [_probe_color(rgb) for rgb in request.get("colors", [])] != fields["colors"]):
             return False
     measure = "box_width" if fields.get("box") else "diameter"
-    if "weather" in fields:
+    if "weather" in fields and "group" not in fields:
         request = result.get("weatherRequest") or {}
         colors = [_probe_color(request["rgb"])] if request.get("rgb") is not None else []
         fps = fields.get("fps", 24)
@@ -1163,6 +1183,25 @@ def _probe_hit(fields, result):
     if kind is None:
         return False
     required = _group_checks(kind, len(fields["colors"]), fields.get("windows", ()), fields.get("routes", ()))
+    if kind == "tracks" and "beats" not in fields:
+        fps = fields.get("fps", 24)
+        request = result.get("trackRequest") or {}
+        if (result.get("fps") != fps or result.get("frames") != 2*fps
+                or request.get("directions") != fields["directions"]
+                or request.get("parallel") != fields["parallel"]
+                or request.get("pan") != fields.get("pan") or request.get("weather") != fields.get("weather")
+                or request.get("boxes") != fields.get("boxes", [False, False])
+                or [_probe_color(c) for c in request.get("colors", [])] != fields["colors"]):
+            return False
+        required = required | {"video_frames", "audio_duration"}
+        if "weather" in fields:
+            required = required | {"falling_" + fields["weather"]}
+        if fields.get("fixed"):
+            required = required | {"fixed_background"}
+        if not fields["parallel"]:
+            timing = checks.get("motion_timing", {}).get("expected")
+            if not isinstance(timing, dict) or timing.get("handoffFrame") != fields.get("frame", fps):
+                return False
     if kind in ("tracks", "paths", "following", "orbit") and fields.get("pan"):
         required = required | {"camera_pan", fields["landscape"]}
     if kind in ("orbit", "mirror_orbit") and "radius" in fields:

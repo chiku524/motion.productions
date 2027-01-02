@@ -124,6 +124,16 @@ Moving edges on a glossy cube can look like falling streaks. Two snow clips pass
 
 All 48 two-second [studio weather](STUDIO.md#rain-and-snow) deliveries passed at 256×144 with seed 8. They used a glossy RGB (240, 48, 18) ball or cube moving in four directions, warm light from the right, fixed camera, semantic rain or interpretation snow aliases, and 12, 24 or 60 fps. Four rightward 1280×720 deliveries at 24 fps also passed. All 52 failed when rescored for the opposite weather. These measurements cover a single foreground subject.
 
+### Two moving subjects in weather
+
+Try “A glossy red cube moves down, while a matte blue ball moves up in the snow. Warm light from the right. Fixed camera.”
+
+A descending cube and rising ball in snow previously passed an incorrect rain request at 24 fps. The verifier now excludes every detected foreground box when collecting precipitation evidence. In the same clip the rain check failed and snow passed. A large group can leave too little visible background to measure precipitation.
+
+For two straight moves, `trackRequest` records the requested colors, shapes and directions in order, whether the moves happen together, and any precipitation or camera pan. The separate `two_subjects`, `direction_1`, `direction_2` and `motion_timing` checks depend on decoded frames. For sequential moves the timing check includes the expected handoff frame.
+
+All 96 two-second H.264 deliveries passed locally. The first actor was a registry-colored ball or cube moving right or down. A blue ball moved in the opposite direction either simultaneously or after 0.75 seconds. Tests covered procedural and studio rendering, rain and snow aliases and 12, 24 and 60 fps at 256×144. Studio shots used glossy and matte finishes with warm light from the right. Scoring each clip against the opposite weather failed in all 96 cases. These tests used seed 8 and separate travel lanes.
+
 ## Single subject travel
 
 For a single subject moving left, right, up or down, the verifier measures progress along the requested axis in every decoded frame. During a horizontal camera pan it adds the measured camera offset to each horizontal position. A missing track or camera offset leaves direction unsupported. The existing direction result reports net displacement. The top-level `travel` object gives the largest backward excursion and forward step, their zero-based frame numbers and the forward step limit.

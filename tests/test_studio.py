@@ -599,6 +599,28 @@ def test_decoded_studio_weather(config, tmp_path, setting, domain, shape, travel
     assert wrong["checks"]["falling_" + other]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+def test_paired_motion_cannot_supply_precipitation(config, tmp_path):
+    config["output"].update(width=256, height=144)
+    config["registry_mappings"] = [
+        dict(domain="color", key="ember", name="Private Ember", r=240, g=48, b=18),
+        dict(domain="interpretation", target="setting", key="private", name="Private Vale", value="snow")]
+    prompt = ("A glossy Private Ember cube moves down, while a matte blue ball moves up in the Private Vale. "
+              "Warm light from the right. Fixed camera.")
+    gen = ProceduralVideoGenerator(config=config)
+    plan = gen.prepare(prompt, 2, seed=8)
+    path = generate_full_video(prompt, 2, generator=gen, config=config, seed=8, output_path=tmp_path / "snow.mp4")
+    report = gen.last_verification
+    assert report["status"] == "pass", report
+    request = report["trackRequest"]
+    assert request["colors"][0] == [240, 48, 18]
+    assert request["boxes"] == [True, False]
+    assert request["weather"] == "snow" and request["directions"] == ["down", "up"]
+    wrong = verify_output(path, prompt.replace("Private Vale", "rain"), 2, bindings=plan.bindings)
+    assert wrong["checks"]["two_subjects"]["status"] == "pass"
+    assert wrong["checks"]["falling_rain"]["status"] == "fail"
+
+
 def test_fallback_is_explicit_and_not_used_for_discovery(config):
     cube = compile_scene_plan("A red cube in the snow.", 2, config=config, seed=42)
     assert cube.preview()["studio"]["weather"] == "snow"

@@ -2,7 +2,7 @@
 import numpy as np
 
 
-def particles(frame, weather, *, box=None, step=1):
+def particles(frame, weather, *, boxes=(), step=1):
     """Find small isolated marks on the native grid, keeping the analysis crop bounded."""
     h, w = frame.shape[:2]
     y0, x0 = max(0, h//2 - 160), max(0, w//2 - 240)
@@ -17,7 +17,7 @@ def particles(frame, weather, *, box=None, step=1):
     starts = mask & ~np.roll(mask, 1, axis=0)
     starts[:, 1:] &= ~mask[:, :-1]
     y, x = np.nonzero(starts)
-    if box:
+    for box in boxes:
         # The foreground can move at the same speed as precipitation.
         # Map crop-relative starts back onto the sampled subject bounds,
         # including the horizontal contrast taps and a small codec fringe.
