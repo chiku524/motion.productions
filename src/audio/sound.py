@@ -646,14 +646,18 @@ def generate_audio_from_pure_sounds(
         raise RuntimeError("pydub is required for audio. Install with: pip install pydub") from e
 
     entries = [e for e in (pure_sounds or []) if isinstance(e, dict)]
-    from ..knowledge.keyspace import MAX_MONO_LAYERS
+    from ..knowledge.keyspace import MAX_MONO_LAYERS, SOUND_V2_FIELDS, decode_sound_v2_ordinal, shared_tone_pair
 
     if pairing_kind == "mono_mix" and 2 <= len(entries) <= MAX_MONO_LAYERS:
         import numpy as np
         from .v2_synth import synth_v2_cells
+        cells = [dict(zip(SOUND_V2_FIELDS, decode_sound_v2_ordinal(e["ordinal"]))) for e in entries]
+        halves = [None] * len(cells)
+        if shared_tone_pair(cells):
+            halves = [0, 1] if cells[0]["amp"] < cells[1]["amp"] else [1, 0]
         layers = [synth_v2_cells([entry["ordinal"]], duration_ms, seed=seed or 0,
-                                 periodic=True,
-                                 sample_rate=sample_rate, fps=fps)[0] for entry in entries]
+                                 periodic=True, tone_half=half, sample_rate=sample_rate, fps=fps)[0]
+                  for entry, half in zip(entries, halves)]
         # Average in floating point before quantizing once to avoid clipping
         # and preserve equal gain regardless of registry order.
         mixed = np.mean([np.frombuffer(layer.raw_data, dtype="<i2") for layer in layers], axis=0)

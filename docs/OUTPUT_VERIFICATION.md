@@ -1026,7 +1026,13 @@ We rendered 18 two-second six-layer H.264/AAC clips at 160×96 with attack bin 2
 
 ### Four to six tones
 
-At 44.1 kHz, six distinct band and crossing-rate pairs meet the 120 Hz minimum width in bands 2–6. The verifier separates both regions of band 4 when requested. It requires all layers to match in the same frames. Overlapping regions, timed changes within a mix and multiple independent noise floors remain unsupported.
+At 44.1 kHz, six distinct band and crossing-rate pairs meet the 120 Hz minimum width in bands 2–6. The verifier separates both regions of band 4 when requested. It requires all layers to match in the same frames. Only [two compatible tones](COMPOSITION.md#two-tones-in-one-interval) can share a region. Larger mixes still require distinct regions. Timed changes within a mix and multiple independent noise floors remain unsupported.
+
+### Shared tone interval
+
+For a supported pair, intersect the requested octave with the zero-crossing range at 44.1 kHz. Split that interval at 2400 Hz for band 5 or 4853.75 Hz for band 6. The verifier uses the requested amplitude bins to assign halves independently of render order. It measures all five bins in each half and applies the existing coverage, continuity and competition checks. To pass isolation, the strongest Hann-windowed bin in each half must be a local peak with at least 1% of the frame's maximum spectral power. Peaks must be three or more FFT bins apart. This prevents leakage from one carrier at the split from counting twice.
+
+All 48 two-second procedural MP4s passed after AAC decoding across both regions, four amplitude and attack combinations, and 12, 20, 21, 24, 30 and 60 fps. In four regression clips, replacing both tones with one near the split preserved band coverage and failed isolation and joint matching in every case. A balanced retry also recovered the band 5 pair at 21 fps. Exploratory runs with upper amplitude bins 9 through 11 showed isolation or layer failures at some low frame rates. The planner excludes those bins for shared intervals.
 
 We rendered all 22 subsets of four to six tones from the six-tone example at 12, 21, 24, 30, 48 and 60 fps. All 132 two-second H.264/AAC clips at 160×96 passed. Changing the requested amplitude of the last tone to bin 2 failed that layer and the joint check in all 132 clips. Low-pass filtering the AAC track also failed the high tone and joint check in the regression cases.
 

@@ -129,9 +129,15 @@ For six tones, use the same three mappings plus High Bell, River Flute (`s2.06-3
 
 > Mono mix: sound named Copper Pipe, plus sound named Low Reed, plus sound named Silver Whistle, plus sound named High Bell, plus sound named River Flute, plus sound named Glass Chime. A solid blue frame.
 
-Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Each combination of band and zero-crossing rate bin must be unique. Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
+Choose nonzero amplitude bins, tonal flatness bin zero and octave bands 2–6. Use distinct combinations of band and zero-crossing rate except for the [shared interval pair](#two-tones-in-one-interval). Adjacent bands work. Two tones can share band 4 if they use crossing bins 1 and 2. For example, a local test used `s2.08-4-0-1-1`, `s2.06-3-0-1-1` and `s2.07-4-0-1-2` in the same mix.
 
 The frequency interval compatible with each tone's band and zero-crossing rate must span at least 120 Hz at 44.1 kHz. An unresolved or incompatible layer leaves the whole mix unbound and produces a planning warning. [Decoded verification](OUTPUT_VERIFICATION.md#mono-tone-verification) checks each layer, their simultaneous presence and energy outside the requested intervals. For narrow intervals, check the [frame-rate limits](OUTPUT_VERIFICATION.md#narrow-intervals-at-higher-frame-rates). This syntax does not support timed changes.
+
+### Two tones in one interval
+
+> Mono mix: sound named Low Reed, plus sound named High Bell.
+
+For this example map Low Reed to `s2.06-5-0-1-2` and High Bell to `s2.08-5-0-2-2`. Both share band 5 and crossing bin 2. Band 6 with crossing bin 3 also works. Choose exactly two clean tones with attack bins 1 or 2 and amplitude bins from 1 through 8, one or two bins apart. The quieter tone uses the lower half of the shared frequency interval and the louder one uses the upper half, regardless of prompt order. Both retain equal mix gain. The [decoded peak check](OUTPUT_VERIFICATION.md#shared-tone-interval) requires evidence for two carriers.
 
 ## A tone and a broadband sound in mono
 

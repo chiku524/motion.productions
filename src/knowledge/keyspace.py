@@ -91,6 +91,17 @@ def zcr_bin(zcr: Any) -> int:
 MAX_MONO_LAYERS = 6
 
 
+def shared_tone_pair(cells):
+    """Two clean, steady tones can split a wide region by increasing loudness."""
+    if len(cells) != 2:
+        return False
+    a, b = cells
+    region = a["band"], a["zcr"]
+    return (region in ((5, 2), (6, 3)) and region == (b["band"], b["zcr"])
+            and all(c["flat"] == 0 and c["attack"] in (1, 2) and 1 <= c["amp"] <= 8 for c in cells)
+            and 1 <= abs(a["amp"] - b["amp"]) <= 2)
+
+
 def broadband_mix(cells):
     """Distinct lower tone intervals and one higher noisy carrier."""
     if not 2 <= len(cells) <= MAX_MONO_LAYERS:

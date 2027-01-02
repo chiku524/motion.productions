@@ -19,6 +19,7 @@ from ..audio.timing import inspect_audio
 from ..media_streams import MultipleStreamsError
 from ..knowledge.keyspace import (
     MAX_MONO_LAYERS, SOUND_V2_BAND_EDGES, SOUND_V2_FIELDS, SOUND_V2_RADICES, SOUND_V2_ZCR_EDGES, broadband_mix,
+    shared_tone_pair,
     sound_v2_amp_range, sound_v2_bins, sound_v2_ordinal,
 )
 from .reflection import aligned_reflection, neutral_disk, neutral_face, face_sample, check_face_pass
@@ -205,7 +206,7 @@ def _requirements(prompt, bindings):
                              for a, b in zip(cues, cues[1:]))
                      and (broadband_mix(cells) or all(c["flat"] == 0 and c["amp"] > 0
                                                        and 2 <= c["band"] <= 6 for c in cells))
-                     and len({(c["band"], c["zcr"]) for c in cells}) == len(cells))
+                     and (shared_tone_pair(cells) or len({(c["band"], c["zcr"]) for c in cells}) == len(cells)))
         elif isolated:
             changes = [re.fullmatch(r"\s*,\s*then at (\d+(?:\.\d+)?)\s*(?:s|seconds?)\s+"
                                     r"(?:(left|right) channel only\s*:\s*)?(?:with (?:the )?)?",
@@ -3242,6 +3243,12 @@ def _tone_intervals(cells):
             # requested cells without using the synthesizer's carriers.
             low = max(low, edges[zcr] * RATE / 2)
             high = min(high, edges[zcr+1] * RATE / 2)
+            if shared_tone_pair(cells):
+                middle = (low + high) / 2
+                if cell["amp"] == min(c["amp"] for c in cells):
+                    high = middle
+                else:
+                    low = middle
         yield low, high
 
 
@@ -3258,6 +3265,21 @@ def _local_pair(samples, refined, strongest):
     # Convert squared amplitudes to the same units as raw FFT power.
     powers = np.sum(coefficients**2, axis=0)*(samples.size/2)**2
     return bool(np.all(powers >= .08*max(strongest, powers.max())))
+
+
+def _resolved_pair(chunk, frequencies, intervals):
+    """Reject a single off-bin tone leaking across the shared region's midpoint."""
+    power = np.abs(np.fft.rfft(chunk * np.hanning(chunk.size)))**2
+    peaks = []
+    for low, high in intervals:
+        indices = np.flatnonzero((frequencies >= low) & (frequencies < high))
+        if not indices.size:
+            return False
+        i = indices[np.argmax(power[indices])]
+        if not (power[i-1] < power[i] >= power[i+1] and power[i] >= .01 * power.max()):
+            return False
+        peaks.append(i)
+    return abs(peaks[0] - peaks[1]) >= 3
 
 
 def _competing_tone(chunk, frequencies, intervals, *, local=None, current=None):
@@ -3346,6 +3368,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     if channels != 1:
         return
     noisy = broadband_mix(cells)
+    shared = shared_tone_pair(cells)
     intervals = list(_tone_intervals(cells))
     if noisy:
         # Gaps between clean octaves still carry the broadband layer.
@@ -3381,7 +3404,8 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
         total = chunk.size * np.dot(chunk, chunk)
         if not total:
             continue
-        isolated_tones[i] = not _competing_tone(chunk, frequencies, intervals)
+        isolated_tones[i] = ((not shared or _resolved_pair(chunk, frequencies, intervals))
+                             and not _competing_tone(chunk, frequencies, intervals))
         context = None
         pair_hz = None
         if frames >= 2 and chunk.size >= 2:
@@ -3453,6 +3477,7 @@ def _mono_layers(path, samples, fps, frames, cells, check, *, channels=None):
     start, hits, size = _weakest_window(isolated_tones, fps, frames)
     check("sound_tone_isolation", hits >= .8 * size,
           {"startFrame": start, "matches": hits, "frames": size},
+          "distinct peaks without competition in >= 80% of each window" if shared else
           "no competing peaks inside requested intervals in >= 80% of each window")
     joint = matches.all(axis=0) & explained & isolated_tones
     for key, mask, span in zip([*keys, "sound_mix"], (*matches, joint), [*spans, max(spans)]):

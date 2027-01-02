@@ -819,6 +819,7 @@ def test_mono_layer_failure_selects_only_its_cell():
 
 @pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
 @pytest.mark.parametrize("count,failed,fps,broadband", [
+    (2, "sound_tone_isolation", 21, False),
     (2, "sound_mix", 24, False), (3, "sound_band_coverage", 24, False),
     (3, "sound_tone_isolation", 60, False), (2, "sound_continuity", 30, False),
     (3, "sound_layer_continuity", 30, False),
@@ -831,6 +832,8 @@ def test_balanced_mono_probe_uses_only_cell_ids_and_records_delivery(monkeypatch
     names = ("Secret Chime", "Private Reed", "Quiet Whistle", "Glass Note", "Bass Note", "Sky Bell")[:count]
     keys = ("s2.08-4-0-1-1", "s2.06-3-0-1-1", "s2.07-4-0-1-2",
             "s2.07-5-0-1-2", "s2.06-2-0-1-0", "s2.07-6-0-1-3")[:count]
+    if count == 2 and fps == 21:
+        keys = ("s2.08-5-0-2-2", "s2.06-5-0-1-2")
     if broadband:
         if count == 3:
             keys = ("s2.08-5-3-1-2", "s2.07-3-0-1-1", "s2.06-2-0-1-0")

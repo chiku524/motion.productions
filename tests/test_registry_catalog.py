@@ -652,6 +652,49 @@ def test_mono_adjacent_tone_and_clean_envelopes(config, tmp_path, fps, attack):
     assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
 
 
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="requires mux tools")
+@pytest.mark.parametrize("band,zcr,fps", [(5, 2, 12), (5, 2, 60), (6, 3, 21), (6, 3, 24)])
+def test_shared_tone_pair_requires_distinct_decoded_peaks(config, tmp_path, band, zcr, fps):
+    from src.analysis.verification import _requirements, _tone_intervals, verify_output
+    from src.pipeline import generate_full_video
+    from src.procedural.generator import ProceduralVideoGenerator
+
+    config.pop("api_base")
+    config["output"].update(width=160, height=96, fps=fps)
+    config["render"] = {"engine": "procedural"}
+    config["registry_mappings"] = [dict(TONES[0], key=f"s2.08-{band}-0-2-{zcr}"),
+                                   dict(TONES[1], key=f"s2.06-{band}-0-1-{zcr}")]
+    gen = ProceduralVideoGenerator(config=config)
+    shot = gen.prepare(MONO, 2, seed=8)
+    assert shot.spec.sound_pairing == "mono_mix", shot.warnings
+    cells = _requirements(MONO, shot.bindings[::-1])[0]["mono_mix"]
+    upper, lower = _tone_intervals(cells)
+    assert upper[0] == lower[1] == (2400 if band == 5 else 4853.75)
+    path = generate_full_video(MONO, 2, generator=gen, config=config, output_path=tmp_path / "pair.mp4")
+    assert gen.last_verification["status"] == "pass", gen.last_verification["checks"]
+    reverse = "Mono mix: sound named High Bell, plus sound named Low Reed."
+    assert verify_output(path, reverse, 2, bindings=shot.bindings)["status"] == "pass"
+
+    # A single carrier close to the split can leave energy in both halves.
+    changed = tmp_path / "one.mp4"
+    effect = f"aeval=exprs='0.06*sin(2*PI*{upper[0]-fps/2}*t)',aformat=channel_layouts=mono"
+    subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-c:v", "copy", "-af", effect,
+                    "-c:a", "aac", "-b:a", "192k", str(changed)], check=True)
+    checks = verify_output(changed, MONO, 2, bindings=shot.bindings)["checks"]
+    assert checks["sound_band_coverage"]["status"] == "pass"
+    assert checks["sound_tone_isolation"]["status"] == checks["sound_mix"]["status"] == "fail"
+
+
+@pytest.mark.parametrize("key", ["s2.06-5-0-2-2", "s2.08-5-0-3-2", "s2.09-5-0-1-2", "s2.03-5-0-1-2"])
+def test_shared_tone_pair_limits(config, key):
+    config.pop("api_base")
+    first = "s2.08-5-0-1-2" if key.startswith("s2.09") else "s2.06-5-0-1-2"
+    config["registry_mappings"] = [dict(TONES[0], key=first), dict(TONES[1], key=key)]
+    shot = plan.compile_scene_plan(MONO, 2, config=config, seed=8)
+    assert not any(b["domain"] == "sound" for b in shot.bindings)
+    assert any("Mono mix" in warning for warning in shot.warnings)
+
+
 def test_mono_intervals_follow_prompt_and_require_distinct_regions(config):
     from copy import deepcopy
     from src.analysis.verification import _requirements, _tone_intervals
